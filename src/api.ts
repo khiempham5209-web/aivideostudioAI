@@ -17,7 +17,7 @@ import { toSlug } from "./utils/slug.js";
 import { hashPassword, verifyPassword, generateTotpSecret, verifyTotpCode, buildTotpQrCode } from "./auth/local-auth.js";
 import { FFMPEG_BIN } from "./utils/binaries.js";
 import { getDurationSec } from "./assets/audio-tools.js";
-import { startVeoGeneration, pollVeoOperation, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
+import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
 import { fetchShopeeGallery, deriveShopeeItemId } from "./assets/shopee-gallery.js";
 import { deleteR2Object, downloadR2ToFile, isR2Configured, r2Uri, signedR2UploadUrl, signedR2Url, uploadFileToR2 } from "./cloud/r2-storage.js";
@@ -684,17 +684,50 @@ async function handleStartVideoGen(req: IncomingMessage, res: ServerResponse, pr
   }
 
   try {
-    const { operationName, done } = await startVeoGeneration({ prompt, referenceImage, aspectRatio, durationSeconds });
-    const updated = updateVideoGenJob(job.id, { status: done ? "running" : "running", operation_name: operationName });
-    sendJson(res, 201, { ok: true, job: updated });
+    const result = await generateOmniVideo({ prompt, referenceImage, aspectRatio, durationSeconds });
+    const asset = await saveVideoGenResult(project.id, job.id, result);
+    const updated = updateVideoGenJob(job.id, { status: "completed", asset_id: asset.id });
+    sendJson(res, 201, { ok: true, job: updated, asset });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const updated = updateVideoGenJob(job.id, { status: "failed", error_message: message.slice(0, 500) });
     // 200, not 500 — the request itself succeeded (a job row exists); the
-    // generation attempt failed, which the frontend reads from job.status
-    // exactly the same way it would after a failed poll, no special-casing.
+    // generation attempt failed, which the frontend reads from job.status.
     sendJson(res, 200, { ok: false, job: updated });
   }
+}
+
+// gemini-omni-1.2-flash's Interactions API is synchronous — generateOmniVideo
+// above already has the finished video by the time handleStartVideoGen
+// returns, unlike the old Veo long-running-operation flow this replaced.
+// This just saves that result as a project asset; kept separate from
+// handleStartVideoGen so GET /api/video-gen/:id below can still answer a
+// job's status/asset without re-running generation.
+async function saveVideoGenResult(
+  projectId: string,
+  jobId: string,
+  result: { videoBytes?: Buffer; videoUri?: string },
+) {
+  const targetDir = resolve(STORAGE_DIR, projectId, "video-gen");
+  await mkdir(targetDir, { recursive: true });
+  const fileName = `${jobId}.mp4`;
+  const filePath = join(targetDir, fileName);
+  if (result.videoBytes) {
+    await writeFile(filePath, result.videoBytes);
+  } else if (result.videoUri) {
+    await downloadVeoVideoFromUri(result.videoUri, filePath);
+  } else {
+    throw new Error("Gemini Omni trả về xong nhưng không có video bytes lẫn uri.");
+  }
+  const stats = await stat(filePath);
+  return createAsset({
+    projectId,
+    type: "video",
+    fileName,
+    mimeType: "video/mp4",
+    filePath,
+    fileSize: stats.size,
+  });
 }
 
 async function handlePollVideoGen(req: IncomingMessage, res: ServerResponse, jobId: string) {
@@ -710,48 +743,11 @@ async function handlePollVideoGen(req: IncomingMessage, res: ServerResponse, job
     sendJson(res, 403, { error: "Job does not belong to the current user" });
     return;
   }
-  if (job.status !== "running" || !job.operation_name) {
-    sendJson(res, 200, { ok: true, job });
-    return;
-  }
-  try {
-    const result = await pollVeoOperation(job.operation_name);
-    if (!result.done) {
-      sendJson(res, 200, { ok: true, job });
-      return;
-    }
-    if (result.errorMessage) {
-      const updated = updateVideoGenJob(job.id, { status: "failed", error_message: result.errorMessage });
-      sendJson(res, 200, { ok: true, job: updated });
-      return;
-    }
-    const targetDir = resolve(STORAGE_DIR, project.id, "video-gen");
-    await mkdir(targetDir, { recursive: true });
-    const fileName = `${job.id}.mp4`;
-    const filePath = join(targetDir, fileName);
-    if (result.videoBytes) {
-      await writeFile(filePath, result.videoBytes);
-    } else if (result.videoUri) {
-      await downloadVeoVideoFromUri(result.videoUri, filePath);
-    } else {
-      throw new Error("Veo3 operation done nhưng không có video bytes lẫn uri.");
-    }
-    const stats = await stat(filePath);
-    const asset = createAsset({
-      projectId: project.id,
-      type: "video",
-      fileName,
-      mimeType: "video/mp4",
-      filePath,
-      fileSize: stats.size,
-    });
-    const updated = updateVideoGenJob(job.id, { status: "completed", asset_id: asset.id });
-    sendJson(res, 200, { ok: true, job: updated, asset });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const updated = updateVideoGenJob(job.id, { status: "failed", error_message: message.slice(0, 500) });
-    sendJson(res, 200, { ok: true, job: updated });
-  }
+  // Generation finishes synchronously inside handleStartVideoGen now, so by
+  // the time anything polls, the job is already completed/failed — this
+  // just reports that status, kept around in case a future streaming/retry
+  // path needs a real poll again.
+  sendJson(res, 200, { ok: true, job });
 }
 
 async function handleCreateDirectAssetUpload(req: IncomingMessage, res: ServerResponse, projectId: string) {

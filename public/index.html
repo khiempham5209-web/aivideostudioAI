@@ -1756,7 +1756,7 @@
                   <button class="btn" id="apResetLockButton" type="button">Khôi phục mặc định</button>
                 </div>
                 <audio id="apVoicePreviewPlayer" controls style="display:none;width:100%;margin-top:6px;"></audio>
-                <p class="tiny">Giọng này dùng để <b>app tự tạo file MP3 đọc lời thoại</b> (đã hoạt động ngay bây giờ, không cần chờ API). Video hình ảnh (câm) thì do Veo3 tạo — app sẽ tự ghép 2 phần lại thành 1 clip hoàn chỉnh.</p>
+                <p class="tiny">Giọng này dùng để <b>app tự tạo file MP3 đọc lời thoại</b> (đã hoạt động ngay bây giờ, không cần chờ API). Phần hình ảnh do Gemini Omni tạo (đã có sẵn audio riêng từ model) — app chèn video này thẳng vào Timeline, giọng MP3 bạn tự mix thêm nếu cần.</p>
               </div>
             </div>
             <div class="panel">
@@ -1784,7 +1784,7 @@
               </div>
               <div class="field-stack" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;">
                 <div><label for="apLipsync">Khớp môi</label><select id="apLipsync"><option value="A">Mặt rõ, cần khớp môi</option><option value="B" selected>Không thấy mặt / chỉ voice-over</option></select></div>
-                <div><label for="apDuration">Thời lượng (giây)</label><input type="number" id="apDuration" value="8" min="2" max="60"></div>
+                <div><label for="apDuration">Thời lượng (giây)</label><input type="number" id="apDuration" value="8" min="3" max="15"><p class="tiny">Gemini Omni chỉ nhận 3-15 giây mỗi lần tạo.</p></div>
               </div>
             </div>
           </div>
@@ -1795,8 +1795,8 @@
           <div class="panel" style="margin-top:14px;">
             <div class="panel-head"><h3>Tạo video AI</h3></div>
             <div class="panel-body field-stack">
-              <button class="btn primary" id="apGenerateButton" type="button" style="width:100%;">🎬 Tạo video AI cho cảnh này (Veo3)</button>
-              <p class="tiny">Hiện tại API Veo3 <b>chưa được nối</b> — bấm nút này sẽ chỉ nhắc bạn sao chép prompt và dán sang Flow như bình thường. Khi nối API xong, nút này sẽ tự gọi Veo3, tải video về, ghép với giọng MP3 ở trên, và đặt thẳng vào Timeline của cảnh này — không cần đổi gì khác trên màn này cả.</p>
+              <button class="btn primary" id="apGenerateButton" type="button" style="width:100%;">🎬 Tạo video AI cho cảnh này (Gemini Omni)</button>
+              <p class="tiny">Bấm nút này sẽ gọi thật tới Gemini Omni (model <code>gemini-omni-1.2-flash</code>), tạo video 3-15 giây theo prompt ở trên, rồi tự đặt thẳng vào Timeline của cảnh này tại vị trí playhead — không cần dán tay sang Flow nữa.</p>
             </div>
           </div>
         </section>
@@ -7903,7 +7903,7 @@ A believable, high-retention product advertisement shot that can be edited direc
           button.disabled = true;
           const originalText = button.textContent;
           try {
-            button.textContent = "Đang gửi yêu cầu tới Veo3...";
+            button.textContent = "Đang tạo video (Gemini Omni)... có thể mất 30-60s";
             const refFile = $("#apRefImage")?.files?.[0];
             let referenceImageBase64, referenceImageMimeType;
             if (refFile) {
@@ -7912,33 +7912,23 @@ A believable, high-retention product advertisement shot that can be edited direc
             }
             const durationSeconds = Number($("#apDuration")?.value || 8);
             const sceneId = $("#apSceneId")?.value || null;
+            // Gemini Omni's Interactions API is synchronous — this call
+            // returns once the video is actually ready, no poll loop needed
+            // (unlike the old Veo long-running-operation flow).
             const data = await api(`/api/projects/${state.activeProjectId}/video-gen`, {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ prompt, sceneId, aspectRatio: "9:16", durationSeconds, referenceImageBase64, referenceImageMimeType }),
             });
-            let job = data.job;
+            const job = data.job;
             if (job.status === "failed") throw new Error(job.error_message || "Tạo video thất bại.");
-            let tries = 0;
-            while (job.status === "running" || job.status === "pending") {
-              tries++;
-              button.textContent = `Đang tạo video Veo3... (${tries * 10}s)`;
-              await new Promise((r) => setTimeout(r, 10000));
-              const poll = await api(`/api/video-gen/${job.id}`);
-              job = poll.job;
-              if (job.status === "completed") {
-                if (!poll.asset) throw new Error("Job hoàn tất nhưng không có asset trả về.");
-                const track = await findOrCreateTrack("video", "Video 1");
-                await api(`/api/projects/${state.activeProjectId}/timeline/clips`, {
-                  method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ trackId: track.id, label: "Veo3", sourceAssetId: poll.asset.id, startTime: state.timelinePlayhead || 0, duration: durationSeconds }),
-                });
-                await loadTimeline(state.activeProjectId);
-                toast("🎬 Video Veo3 đã tạo xong, đã thêm vào track Video 1 tại vị trí playhead.");
-              } else if (job.status === "failed") {
-                throw new Error(job.error_message || "Tạo video thất bại.");
-              }
-              if (tries > 60) throw new Error("Chờ quá lâu (>10 phút) — kiểm tra lại ở Hàng đợi render hoặc thử lại.");
-            }
+            if (job.status !== "completed" || !data.asset) throw new Error("Job hoàn tất nhưng không có asset trả về.");
+            const track = await findOrCreateTrack("video", "Video 1");
+            await api(`/api/projects/${state.activeProjectId}/timeline/clips`, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ trackId: track.id, label: "Gemini Omni", sourceAssetId: data.asset.id, startTime: state.timelinePlayhead || 0, duration: durationSeconds }),
+            });
+            await loadTimeline(state.activeProjectId);
+            toast("🎬 Video đã tạo xong, đã thêm vào track Video 1 tại vị trí playhead.");
           } catch (error) {
             showError(error);
           } finally {
