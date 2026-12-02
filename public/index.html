@@ -1131,13 +1131,39 @@
           padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
         }
         .topbar {
-          position: static;
-          margin: -14px -14px 14px;
-          align-items: stretch;
-          flex-direction: column;
+          position: sticky;
+          top: 0;
+          z-index: 30;
+          margin: -14px -14px 12px;
+          padding: 10px 14px;
+          align-items: center;
+          flex-direction: row;
+          flex-wrap: nowrap;
+          gap: 8px;
         }
         .search {
           width: 100%;
+        }
+        /* Mobile topbar keeps ONLY search + notification bell on the right.
+           Server chip, Settings button and profile avatar are hidden here;
+           Settings / Account live in the "Thêm" sheet instead (bound in
+           applyNavConfig). Desktop topbar is outside this breakpoint. */
+        .top-actions {
+          flex-wrap: nowrap;
+          gap: 8px;
+        }
+        #serverChip,
+        #serverErrorDropdown,
+        #settingsButton,
+        #profileButton {
+          display: none;
+        }
+        #notifBellButton {
+          min-width: 44px;
+          min-height: 44px;
+        }
+        #notifDropdown {
+          width: min(320px, 86vw) !important;
         }
         /* Mobile bottom navigation (<=860px only): fixed 5-slot grid,
            no horizontal scrolling. 4 primary pages + a "Thêm" button that
@@ -1248,6 +1274,40 @@
         .media-grid,
         .quality {
           grid-template-columns: 1fr;
+        }
+        /* Readability / touch polish for phones: stacked page heads with a
+           full-width primary action, >=42px touch targets, 16px form text
+           (stops iOS auto-zoom on focus), softer cards. */
+        .page-head {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 10px;
+        }
+        .page-head .btn {
+          width: 100%;
+          min-height: 46px;
+        }
+        .page h2 {
+          font-size: 19px;
+        }
+        .btn {
+          min-height: 42px;
+        }
+        input,
+        select,
+        textarea {
+          font-size: 16px;
+        }
+        input,
+        select {
+          min-height: 44px;
+        }
+        .card,
+        .panel {
+          border-radius: 14px;
+        }
+        .grid {
+          gap: 12px;
         }
         .scene {
           grid-template-columns: 1fr;
@@ -1592,6 +1652,16 @@
             <button class="btn" type="button" id="mobileMoreClose">Đóng</button>
           </div>
           <div class="mobile-more-grid"></div>
+          <div class="mobile-more-head" style="margin-top:16px;">
+            <strong>Tài khoản &amp; cài đặt</strong>
+          </div>
+          <div class="mobile-more-grid" id="mobileMoreActions">
+            <button type="button" id="mobileSettingsBtn">⚙️ Cài đặt</button>
+            <button type="button" data-page="account">👤 Tài khoản &amp; gói</button>
+            <button type="button" data-page="ai-settings">🤖 Cài đặt AI/API</button>
+            <button type="button" id="mobileNavCustomizeBtn">🧭 Tùy chỉnh menu</button>
+            <button type="button" id="mobileLogoutBtn">🚪 Đăng xuất</button>
+          </div>
         </div>
 
         <div class="file-warning" id="fileWarning">
@@ -6070,6 +6140,17 @@
             if (closeBtn && !closeBtn.dataset.bound) {
               closeBtn.dataset.bound = "1";
               closeBtn.addEventListener("click", () => moreSheet.classList.remove("open"));
+            }
+            if (!moreSheet.dataset.actionsBound) {
+              moreSheet.dataset.actionsBound = "1";
+              const actions = $("#mobileMoreActions");
+              if (actions) {
+                bindNavClickHandlers(actions);
+                actions.querySelectorAll("button").forEach((btn) => btn.addEventListener("click", () => moreSheet.classList.remove("open")));
+              }
+              $("#mobileSettingsBtn")?.addEventListener("click", () => $("#settingsButton")?.click());
+              $("#mobileNavCustomizeBtn")?.addEventListener("click", () => $("#openNavCustomizeButton")?.click());
+              $("#mobileLogoutBtn")?.addEventListener("click", () => $("#logoutButton")?.click());
             }
           }
           mobileNav.querySelector(".mobile-more-btn")?.addEventListener("click", () => moreSheet?.classList.toggle("open"));
