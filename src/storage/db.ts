@@ -133,6 +133,7 @@ export interface UserRecord {
   name: string;
   picture: string | null;
   provider: string;
+  google_refresh_token: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -170,6 +171,8 @@ export interface RenderJobRecord {
   script_path: string | null;
   video_path: string | null;
   audio_path: string | null;
+  drive_file_id: string | null;
+  drive_link: string | null;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -334,6 +337,7 @@ db.exec(`
     name TEXT NOT NULL,
     picture TEXT,
     provider TEXT NOT NULL,
+    google_refresh_token TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -398,6 +402,8 @@ db.exec(`
     script_path TEXT,
     video_path TEXT,
     audio_path TEXT,
+    drive_file_id TEXT,
+    drive_link TEXT,
     error_message TEXT,
     started_at TEXT,
     finished_at TEXT,
@@ -557,6 +563,9 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'server'",
   "ALTER TABLE user_settings ADD COLUMN save_root TEXT",
   "ALTER TABLE user_settings ADD COLUMN nav_config TEXT",
+  "ALTER TABLE users ADD COLUMN google_refresh_token TEXT",
+  "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
+  "ALTER TABLE render_jobs ADD COLUMN drive_link TEXT",
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_size REAL NOT NULL DEFAULT 16",
   "ALTER TABLE timeline_clips ADD COLUMN sub_color TEXT NOT NULL DEFAULT '#ffffff'",
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif'",
@@ -726,6 +735,7 @@ async function initPostgresMirror() {
         name TEXT NOT NULL,
         picture TEXT,
         provider TEXT NOT NULL,
+        google_refresh_token TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -788,6 +798,8 @@ async function initPostgresMirror() {
         script_path TEXT,
         video_path TEXT,
         audio_path TEXT,
+        drive_file_id TEXT,
+        drive_link TEXT,
         error_message TEXT,
         started_at TEXT,
         finished_at TEXT,
@@ -1000,6 +1012,9 @@ async function initPostgresMirror() {
     { label: "render_jobs.script_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS script_path TEXT` },
     { label: "render_jobs.video_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS video_path TEXT` },
     { label: "render_jobs.audio_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS audio_path TEXT` },
+    { label: "users.google_refresh_token", sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_refresh_token TEXT` },
+    { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
+    { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.duration", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS duration DOUBLE PRECISION` },
     { label: "assets.local_path", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS local_path TEXT` },
     { label: "scenes.source_asset_id", sql: `ALTER TABLE scenes ADD COLUMN IF NOT EXISTS source_asset_id TEXT` },
@@ -1626,6 +1641,8 @@ export function createRenderJob(projectId: string): RenderJobRecord {
     script_path: null,
     video_path: null,
     audio_path: null,
+    drive_file_id: null,
+    drive_link: null,
     error_message: null,
     started_at: null,
     finished_at: null,
@@ -1634,8 +1651,8 @@ export function createRenderJob(projectId: string): RenderJobRecord {
   };
   db.prepare(`
     INSERT INTO render_jobs
-    (id, project_id, status, progress, current_step, output_dir, script_path, video_path, audio_path, error_message, started_at, finished_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, status, progress, current_step, output_dir, script_path, video_path, audio_path, drive_file_id, drive_link, error_message, started_at, finished_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     job.id,
     job.project_id,
@@ -1646,6 +1663,8 @@ export function createRenderJob(projectId: string): RenderJobRecord {
     job.script_path,
     job.video_path,
     job.audio_path,
+    job.drive_file_id,
+    job.drive_link,
     job.error_message,
     job.started_at,
     job.finished_at,
@@ -2235,7 +2254,7 @@ export function updateRenderJob(jobId: string, data: Partial<Omit<RenderJobRecor
   db.prepare(`
     UPDATE render_jobs
     SET status = ?, progress = ?, current_step = ?, output_dir = ?, script_path = ?, video_path = ?, audio_path = ?,
-        error_message = ?, started_at = ?, finished_at = ?, updated_at = ?
+        drive_file_id = ?, drive_link = ?, error_message = ?, started_at = ?, finished_at = ?, updated_at = ?
     WHERE id = ?
   `).run(
     data.status ?? current.status,
@@ -2245,6 +2264,8 @@ export function updateRenderJob(jobId: string, data: Partial<Omit<RenderJobRecor
     data.script_path ?? current.script_path,
     videoPath,
     data.audio_path ?? current.audio_path,
+    data.drive_file_id ?? current.drive_file_id,
+    data.drive_link ?? current.drive_link,
     data.error_message ?? current.error_message,
     data.started_at ?? current.started_at,
     data.finished_at ?? current.finished_at,
@@ -2337,6 +2358,20 @@ export function upsertUser(data: { email: string; name: string; picture?: string
   const user = db.prepare("SELECT * FROM users WHERE email = ?").get(data.email) as UserRecord;
   mirrorUpsert("users", user as unknown as DbRow, "email");
   return user;
+}
+
+/** Stores the Google OAuth refresh token captured at login — used only for
+ *  the Drive storage feature (scope drive.file). Kept on the user row so it
+ *  follows the same SQLite<->Postgres mirror as the rest of the account. */
+export function setGoogleRefreshToken(email: string, refreshToken: string): void {
+  db.prepare("UPDATE users SET google_refresh_token = ?, updated_at = ? WHERE email = ?").run(refreshToken, nowIso(), email);
+  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRecord | undefined;
+  if (user) mirrorUpsert("users", user as unknown as DbRow, "email");
+}
+
+export function getGoogleRefreshToken(email: string): string | null {
+  const row = db.prepare("SELECT google_refresh_token FROM users WHERE email = ?").get(email) as { google_refresh_token?: string | null } | undefined;
+  return row?.google_refresh_token ?? null;
 }
 
 export function createSession(email: string, ttlDays = 30): SessionRecord {
