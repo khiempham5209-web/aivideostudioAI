@@ -94,6 +94,8 @@ import {
   updateTrack,
   updateUserSettings,
   upsertUser,
+  getGoogleRefreshToken,
+  setGoogleRefreshToken,
   listProducts,
   getProduct,
   listPublicProducts,
@@ -112,6 +114,7 @@ import {
   transferProductProgress,
   type TimelineTrackType,
 } from "./storage/db.js";
+import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -2714,7 +2717,7 @@ async function handlePurgeGhostProducts(req: IncomingMessage, res: ServerRespons
   sendJson(res, 200, { ok: true, deleted });
 }
 
-async function handleGoogleStart(req: IncomingMessage, res: ServerResponse) {
+async function handleGoogleStart(req: IncomingMessage, res: ServerResponse, opts?: { prompt?: string }) {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
     sendJson(res, 501, {
       error: "Google OAuth is not configured",
@@ -2736,9 +2739,9 @@ async function handleGoogleStart(req: IncomingMessage, res: ServerResponse) {
     client_id: GOOGLE_CLIENT_ID,
     redirect_uri: GOOGLE_REDIRECT_URI,
     response_type: "code",
-    scope: "openid email profile",
+    scope: "openid email profile https://www.googleapis.com/auth/drive.file",
     access_type: "offline",
-    prompt: "select_account",
+    prompt: opts?.prompt ?? "select_account",
     state,
   });
   redirect(res, `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -2768,7 +2771,7 @@ async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, u
     sendJson(res, 502, { error: "Google token exchange failed", details: await tokenResp.text() });
     return;
   }
-  const token = (await tokenResp.json()) as { access_token?: string };
+  const token = (await tokenResp.json()) as { access_token?: string; refresh_token?: string };
   const userResp = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
     headers: { Authorization: `Bearer ${token.access_token}` },
   });
@@ -2796,6 +2799,9 @@ async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, u
     picture: googleUser.picture ?? null,
     provider: "google",
   });
+  if (token.refresh_token) {
+    setGoogleRefreshToken(email, token.refresh_token);
+  }
   const session = createSession(user.email);
   setCookie(res, SESSION_COOKIE, session.id);
   clearCookie(res, "avs_oauth_state");
@@ -3265,6 +3271,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/auth/google/start") {
       await handleGoogleStart(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/auth/google/drive") {
+      await handleGoogleStart(req, res, { prompt: "consent" });
       return;
     }
 
@@ -4527,6 +4538,62 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const user = requireUser(req, res);
       if (!user) return;
       sendJson(res, 200, { jobs: listRenderJobsForOwner(user.email) });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/drive/status") {
+      const user = requireUser(req, res);
+      if (!user) return;
+      sendJson(res, 200, { connected: Boolean(getGoogleRefreshToken(user.email)) });
+      return;
+    }
+
+    const driveUploadMatch = url.pathname.match(/^\/api\/render-jobs\/([^/]+)\/drive-upload$/);
+    if (req.method === "POST" && driveUploadMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const job = getRenderJob(driveUploadMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: "Render job not found" });
+        return;
+      }
+      if (!getUserProject(user.email, job.project_id)) {
+        sendJson(res, 403, { error: "Render job does not belong to the current user" });
+        return;
+      }
+      if (job.drive_link) {
+        sendJson(res, 200, { ok: true, alreadyUploaded: true, driveLink: job.drive_link, job: getRenderJob(job.id) });
+        return;
+      }
+      if (!job.video_path) {
+        sendJson(res, 400, { error: "Video này chưa có file xuất." });
+        return;
+      }
+      if (isR2Path(job.video_path)) {
+        sendJson(res, 400, { error: "Video này đã lưu trên cloud R2 rồi, không cần đẩy lên Drive." });
+        return;
+      }
+      if (!existsSync(job.video_path)) {
+        sendJson(res, 400, { error: "File video không nằm trên server này — video được render và lưu ở app PC. Hãy bấm Đẩy lên Drive ngay tại máy đang chứa file (app PC sau khi build lại bản exe có tính năng Drive)." });
+        return;
+      }
+      const refreshToken = getGoogleRefreshToken(user.email);
+      if (!refreshToken) {
+        sendJson(res, 401, { error: "Chưa kết nối Google Drive. Vào Cài đặt → Kết nối Google Drive trước.", code: "DRIVE_NOT_CONNECTED" });
+        return;
+      }
+      try {
+        const accessToken = await getDriveAccessToken(refreshToken);
+        const folderId = await ensureDriveFolder(accessToken, user.email);
+        const project = getProject(job.project_id);
+        const baseName = job.video_path.split(/[\\/]/).pop() || "video.mp4";
+        const displayName = project?.title ? `${project.title} - ${baseName}` : baseName;
+        const uploaded = await uploadFileToDrive(accessToken, folderId, job.video_path, displayName);
+        updateRenderJob(job.id, { drive_file_id: uploaded.id, drive_link: uploaded.webViewLink });
+        sendJson(res, 200, { ok: true, driveLink: uploaded.webViewLink, job: getRenderJob(job.id) });
+      } catch (error) {
+        sendJson(res, 502, { error: `Đẩy lên Google Drive thất bại: ${error instanceof Error ? error.message : String(error)}` });
+      }
       return;
     }
 
