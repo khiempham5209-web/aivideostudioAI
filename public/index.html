@@ -2348,9 +2348,17 @@
           settingsBody.insertAdjacentHTML("beforeend", `
             <div><label for="settingsTheme">Giao diện</label><select id="settingsTheme"><option value="light">Sáng (be/trắng)</option><option value="dark">Tối</option><option value="auto">Tự động (theo hệ thống)</option></select></div>
             <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
-            <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
+            <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
+            <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
           `);
+          $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = "/api/auth/google/drive"; });
+          api("/api/drive/status").then((d) => {
+            const t = $("#driveStatusText");
+            if (t) t.textContent = d.connected ? "✅ Đã kết nối — sẵn sàng đẩy video lên Drive." : "Chưa kết nối — bấm nút Kết nối và đồng ý quyền Drive để bật.";
+            const b = $("#connectDriveButton");
+            if (b && d.connected) b.textContent = "Kết nối lại Google Drive";
+          }).catch(() => {});
         }
         if (!$("#sceneEditorModal")) {
           document.body.insertAdjacentHTML("beforeend", `
@@ -5625,7 +5633,7 @@
               : "";
           return `
           <div class="panel">
-            <video src="${fileUrl(job.video_path)}" controls preload="none" style="width:100%;border-radius:10px;background:#000;max-height:360px;"></video>
+            ${job.drive_link ? `<a href="${job.drive_link}" target="_blank" style="display:flex;align-items:center;justify-content:center;min-height:140px;border-radius:10px;background:rgba(16,185,129,.12);border:1px dashed rgba(16,185,129,.5);text-decoration:none;color:inherit;padding:12px;text-align:center;">☁️ Video đã lưu trên Google Drive — bấm để xem</a>` : `<video src="${fileUrl(job.video_path)}" controls preload="none" style="width:100%;border-radius:10px;background:#000;max-height:360px;"></video>`}
             <div class="panel-body field-stack">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <strong>${job.project_title || "Untitled video"}</strong>
@@ -5643,8 +5651,9 @@
                   <button class="btn review-btn" type="button" data-project-id="${job.project_id}" data-status="needs_fix">✏️ Cần sửa</button>
                 </div>` : ""}
               <div class="top-actions">
-                <a class="btn" href="${fileUrl(job.video_path)}" target="_blank">Mở tab mới</a>
-                <a class="btn" href="${fileUrl(job.video_path)}" download>Tải</a>
+                <a class="btn" href="${job.drive_link || fileUrl(job.video_path)}" target="_blank">Mở tab mới</a>
+                <a class="btn" href="${job.drive_link || fileUrl(job.video_path)}" download>Tải</a>
+                ${job.drive_link ? "" : `<button class="btn drive-upload-btn" type="button" data-job-id="${job.id}">☁️ Đẩy lên Drive</button>`}
                 <button class="btn delete-output-btn" type="button" data-job-id="${job.id}">🗑️ Xóa</button>
               </div>
             </div>
@@ -5660,6 +5669,21 @@
             await loadJobs();
           } catch (error) {
             showError(error);
+          }
+        }));
+
+        grid.querySelectorAll(".drive-upload-btn").forEach((btn) => btn.addEventListener("click", async () => {
+          const oldText = btn.textContent;
+          btn.disabled = true;
+          btn.textContent = "Đang đẩy lên Drive…";
+          try {
+            await api(`/api/render-jobs/${btn.dataset.jobId}/drive-upload`, { method: "POST" });
+            toast("Đã đẩy video lên Google Drive.");
+            await loadJobs();
+          } catch (error) {
+            showError(error);
+            btn.disabled = false;
+            btn.textContent = oldText;
           }
         }));
 
