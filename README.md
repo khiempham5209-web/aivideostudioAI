@@ -417,6 +417,13 @@ If this project saved you time, please consider:
 
 <br/>
 
+## Google Drive — kho online cho video đã xuất
+
+Video đã xuất có thể đẩy lên thư mục “AI Video Studio” trong Google Drive của
+người dùng để xem/tải từ mọi máy (web vẫn update độc lập; bản exe chỉ cần
+build lại từ `main` là có cùng tính năng — không chênh lệch code).
+Hướng dẫn cài đặt và ghi chú kỹ thuật: [docs/GOOGLE_DRIVE.md](docs/GOOGLE_DRIVE.md).
+
 **[⬆ Back to top](#top)**
 
 <sub>Made with ❤️ by <b>AI Coding</b> · <a href="https://aicodingvn.vercel.app/">aicodingvn.vercel.app</a></sub>
