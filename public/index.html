@@ -1594,10 +1594,13 @@
       .editor-stage { grid-area:stage; display:flex; flex-direction:column; min-height:0; }
       .editor-inspector { grid-area:inspector; max-height:400px; overflow-y:auto; }
       .editor-library { grid-area:library; max-height:520px; overflow-y:auto; }
-      .editor-side { grid-area:side; max-height:calc(100vh - 110px); overflow-y:auto; }
+      .editor-side { grid-area:side; height:100%; max-height:none; overflow-y:auto; }
+      .editor-shell { height:calc(100dvh - 185px); min-height:540px; }
+      .cut-marker { position:absolute; top:3px; width:19px; height:19px; margin-left:-10px; border-radius:50%; background:#a855f7; color:#fff; border:2px solid #fff; font-size:13px; font-weight:700; line-height:1; z-index:7; cursor:pointer; display:grid; place-items:center; padding:0; box-shadow:0 1px 6px rgba(0,0,0,.5); }
+      .cut-marker:hover { background:#c084fc; transform:scale(1.15); }
       .side-tabs { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:10px 14px 0; }
       .editor-stage .panel-body { display:flex; flex-direction:column; gap:12px; flex:1; min-height:0; }
-      .editor-preview-wrap { display:grid; place-items:center; height:min(60vh,660px); min-height:280px; border-radius:10px; background:#030712; overflow:hidden; border:1px solid var(--line); }
+      .editor-preview-wrap { display:grid; place-items:center; flex:1; min-height:260px; border-radius:10px; background:#030712; overflow:hidden; border:1px solid var(--line); }
       .editor-stage { align-self:start; }
       .editor-controls { flex-shrink:0; }
       .editor-preview-canvas { height:100%; width:auto; max-width:100%; margin:0 auto; aspect-ratio:16/9; position:relative; display:grid; place-items:center; background:linear-gradient(135deg,#111827,#0f766e 48%,#581c87); border-radius:10px; overflow:hidden; box-shadow:0 12px 44px rgba(0,0,0,.55); }
@@ -1620,7 +1623,7 @@
       .output-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
       .music-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
       @media(max-width:1400px){.screen-cards,.output-grid,.music-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      @media(max-width:860px){.editor-shell{grid-template-columns:1fr;grid-template-areas:"stage" "side"}.editor-side,.editor-stage{min-height:auto}.screen-cards,.output-grid,.music-grid{grid-template-columns:1fr}.job-row{grid-template-columns:1fr}.workspace-grid,.voice-page-grid,.dashboard-grid,.export-grid{grid-template-columns:1fr}.timeline-track-v3{grid-template-columns:120px 1fr !important}.ruler-label-v3{flex-basis:120px !important}}
+      @media(max-width:860px){.editor-shell{grid-template-columns:1fr;grid-template-areas:"stage" "side";height:auto;min-height:0}.editor-side{height:auto;max-height:70vh}.editor-preview-wrap{flex:none;height:min(60vh,520px)}.editor-side,.editor-stage{min-height:auto}.screen-cards,.output-grid,.music-grid{grid-template-columns:1fr}.job-row{grid-template-columns:1fr}.workspace-grid,.voice-page-grid,.dashboard-grid,.export-grid{grid-template-columns:1fr}.timeline-track-v3{grid-template-columns:120px 1fr !important}.ruler-label-v3{flex-basis:120px !important}}
 
       /* BUILD V3 — fixed shell, professional editor and extra workspaces */
       body { width:100%; max-width:100%; }
@@ -2447,7 +2450,7 @@
             </div></div><div id="sidePageInspector" style="display:none;"><div class="panel-body field-stack" id="clipInspectorPanel" style="display:none;"><audio id="clipInspectorAudioPreview" controls style="display:none;width:100%;margin-bottom:4px;"></audio><div><label>Scale <span id="clipScaleValue">100</span>%</label><input id="clipScale" type="range" min="10" max="200" value="100"></div><div><label>Rotation <span id="clipRotationValue">0</span>°</label><input id="clipRotation" type="range" min="-180" max="180" value="0"></div><div><label>Opacity <span id="clipOpacityValue">100</span>%</label><input id="clipOpacity" type="range" min="0" max="100" value="100"></div><div><label>Animation</label><select id="clipAnimation"><option value="none">Không</option><option value="fade-in">Fade in</option><option value="fade-out">Fade out</option><option value="zoom-in">Zoom in</option><option value="slide-up">Slide up</option><option value="slide-down">Slide down</option><option value="slide-left">Slide left</option><option value="slide-right">Slide right</option><option value="ken-burns">Ken Burns (zoom + pan)</option><option value="shake">Shake (rung)</option><option value="pulse">Pulse (phập phồng)</option></select></div>
 <div class="insp-group"><p class="tiny insp-group-title">🎨 Chỉnh màu</p><div><label>Sáng <span id="clipBrightnessValue">100</span></label><input id="clipBrightness" type="range" min="0" max="200" value="100"></div><div><label>Tương phản <span id="clipContrastValue">100</span></label><input id="clipContrast" type="range" min="0" max="200" value="100"></div><div><label>Bão hòa màu <span id="clipSaturationValue">100</span></label><input id="clipSaturation" type="range" min="0" max="200" value="100"></div><div><label>Nhiệt màu <span id="clipTemperatureValue">0</span></label><input id="clipTemperature" type="range" min="-100" max="100" value="0"></div><div class="segmented" id="clipColorPresets" style="flex-wrap:wrap;"><button type="button" data-color-preset="chuan">Chuẩn</button><button type="button" data-color-preset="am">Ấm</button><button type="button" data-color-preset="lanh">Lạnh</button><button type="button" data-color-preset="ruc">Rực</button><button type="button" data-color-preset="codien">Cổ điển</button><button type="button" data-color-preset="dentrang">Đen trắng</button></div></div>
 <div class="insp-group"><p class="tiny insp-group-title">✨ Hiệu ứng</p><div style="margin-bottom:8px;"><label>Mẫu hiệu ứng sẵn</label><select id="clipFxPreset"><option value="">— Chọn mẫu để nạp nhanh —</option><option value="product">🎥 Quay sản phẩm (ken-burns + màu tươi)</option><option value="punch">💥 Nhấn mạnh (pulse)</option><option value="fun">😂 Sốc hài (rung)</option><option value="intro">🚀 Mở đầu hút (zoom-in + fade)</option><option value="outro">🌙 Kết thúc mềm (fade-out)</option><option value="cinema">🎬 Điện ảnh (tương phản, lạnh)</option></select></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Fade in (giây)</label><input id="clipFadeIn" type="number" min="0" max="10" step="0.1" value="0"></div><div><label>Fade out (giây)</label><input id="clipFadeOut" type="number" min="0" max="10" step="0.1" value="0"></div></div><div><label>Lật hình</label><select id="clipFlip"><option value="none">Không lật</option><option value="h">Lật ngang (gương)</option><option value="v">Lật dọc</option><option value="hv">Lật cả hai</option></select></div><label class="check-row"><input type="checkbox" id="clipReverse"> Đảo ngược clip (reverse)</label><label class="check-row"><input type="checkbox" id="clipBgBlur"> Nền mờ lấp khung (khi clip lệch tỷ lệ)</label><label class="check-row"><input type="checkbox" id="clipNormalize"> Chuẩn hóa âm lượng (clip tiếng)</label><label class="check-row"><input type="checkbox" id="clipDenoise"> Giảm nhiễu tiếng (clip tiếng)</label><div style="margin-top:8px;"><label>Hiệu ứng hình ảnh (kiểu CapCut)</label><select id="clipFxEffect"><option value="none">Không</option><option value="vignette">🌑 Vignette — tối 4 góc</option><option value="grain">🎞️ Nhiễu hạt phim</option><option value="glitch">⚡ Glitch — lệch màu RGB</option><option value="pixelize">🔲 Pixel — che mờ (mosaic)</option></select></div><label class="check-row"><input type="checkbox" id="clipFreeze"> 🧊 Đóng băng khung hình (giữ khung đầu clip đứng yên)</label></div>
-<div class="insp-group" id="clipAudioFxGroup" style="display:none;"><p class="tiny insp-group-title">🎙️ Âm thanh</p><div><label>Hiệu ứng giọng</label><select id="clipVoiceFx"><option value="none">Không</option><option value="echo">🔊 Vang (echo)</option><option value="deep">🎤 Giọng trầm</option><option value="chipmunk">🐿️ Giọng nhí (chipmunk)</option><option value="radio">📻 Đài radio</option></select></div><div style="margin-top:8px;"><label>EQ — cân bằng âm</label><select id="clipEqPreset"><option value="none">Không</option><option value="bass">🔉 Bass mạnh</option><option value="treble">🔊 Treble sáng</option><option value="clear">🎧 Giọng rõ (clear voice)</option></select></div><button class="btn" id="fitVoiceButton" type="button" style="width:100%;margin-top:10px;">⏱ Kéo giãn clip tiếng này khớp độ dài video chính</button><p class="tiny" style="margin:6px 0 0;">Tự tính tốc độ cần thiết (0.5x–2x) và đặt lại độ dài clip bằng đúng video chính.</p></div><div class="insp-group"><p class="tiny insp-group-title">🔑 Keyframe 2 điểm</p><label class="check-row"><input type="checkbox" id="clipKfEnable"> Bật keyframe (đầu → cuối clip)</label><div id="clipKfFields" style="display:none;"><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Scale đầu %</label><input id="clipKfScaleFrom" type="number" min="10" max="400" step="1"></div><div><label>Scale cuối %</label><input id="clipKfScaleTo" type="number" min="10" max="400" step="1"></div><div><label>X đầu (px)</label><input id="clipKfXFrom" type="number" step="1"></div><div><label>X cuối (px)</label><input id="clipKfXTo" type="number" step="1"></div><div><label>Y đầu (px)</label><input id="clipKfYFrom" type="number" step="1"></div><div><label>Y cuối (px)</label><input id="clipKfYTo" type="number" step="1"></div></div><p class="tiny" style="margin:6px 0 0;">Máy tự chạy mượt giữa 2 điểm trong suốt thời lượng clip. Để trống một ô = giữ giá trị tĩnh tương ứng.</p></div></div><div><label>Speed — kéo để chỉnh mịn (0.5x – 2x)</label><div class="segmented" id="clipSpeedGroup"><button type="button" data-speed="0.5">0.5x</button><button type="button" class="active" data-speed="1">1x</button><button type="button" data-speed="2">2x</button></div><div style="display:flex;gap:8px;align-items:center;margin-top:6px;"><input id="clipSpeedRange" type="range" min="0.5" max="2" step="0.05" value="1" style="flex:1;"><input id="clipSpeedNumber" type="number" min="0.5" max="2" step="0.05" value="1" style="width:78px;"><span class="tiny">x</span></div></div><div><label>Kiểu tốc độ</label><select id="clipSpeedMode"><option value="constant">Đều (constant)</option><option value="ramp-up">📈 Tăng tốc dần (chậm → nhanh)</option><option value="ramp-down">📉 Giảm tốc dần (nhanh → chậm)</option></select></div><div><label>Volume <span id="clipVolumeValue">100</span>%</label><input id="clipVolume" type="range" min="0" max="150" value="100"></div><div id="clipTextContentGroup" style="display:none;"><label>Nội dung chữ / phụ đề</label><textarea id="clipTextContent" rows="2" placeholder="Chữ hiện trên video..."></textarea></div><div id="clipSubStyleGroup" style="display:none;"><p class="tiny" id="clipSubStyleNote" style="margin:0 0 8px;">Áp dụng cho TẤT CẢ phụ đề trong dự án (không riêng clip này).</p><div style="margin-bottom:8px;"><label>Mẫu phụ đề sẵn (kiểu CapCut)</label><select id="clipSubPreset"><option value="">— Chọn mẫu để nạp nhanh —</option><option value="tiktok">TikTok vàng nổi bật</option><option value="minimal">Trắng tối giản (không nền)</option><option value="boldbg">Nền đen đậm dễ đọc</option><option value="pink">Hồng neon</option><option value="mint">Xanh mint</option><option value="big">Chữ lớn cho người lớn tuổi</option></select></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Cỡ chữ (px)</label><input id="clipSubFontSize" type="number" min="10" max="48" value="16"></div><div><label>Màu chữ</label><input id="clipSubColor" type="color" value="#ffffff" style="height:38px;padding:2px;"></div></div><div id="clipSubBgGroup" class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Màu nền khung</label><input id="clipSubBgColor" type="color" value="#000000" style="height:38px;padding:2px;"></div><div><label>Độ mờ nền <span id="clipSubBgOpacityValue">55</span>%</label><input id="clipSubBgOpacity" type="range" min="0" max="100" value="55"></div></div><div><label>Font chữ</label><select id="clipSubFontFamily"><option value="Segoe UI, Arial, sans-serif">Segoe UI (mặc định)</option><option value="Arial, sans-serif">Arial</option><option value="'Times New Roman', serif">Times New Roman</option><option value="'Courier New', monospace">Courier New</option><option value="Georgia, serif">Georgia</option><option value="Verdana, sans-serif">Verdana</option></select></div></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Trim start (giây)</label><input id="clipTrimStart" type="number" value="0" step="0.1"></div><div><label>Trim end (giây)</label><input id="clipTrimEnd" type="number" value="0" step="0.1"></div></div><button class="btn primary" id="applyClipInspectorButton" type="button">Áp dụng thay đổi</button><button class="btn" id="deleteClipInspectorButton" type="button">Xóa clip</button></div><div class="empty" id="clipInspectorEmpty">Chọn 1 clip trên timeline để chỉnh thuộc tính.</div></div></section>
+<div class="insp-group" id="clipAudioFxGroup" style="display:none;"><p class="tiny insp-group-title">🎙️ Âm thanh</p><div><label>Hiệu ứng giọng</label><select id="clipVoiceFx"><option value="none">Không</option><option value="echo">🔊 Vang (echo)</option><option value="deep">🎤 Giọng trầm</option><option value="chipmunk">🐿️ Giọng nhí (chipmunk)</option><option value="radio">📻 Đài radio</option></select></div><div style="margin-top:8px;"><label>EQ — cân bằng âm</label><select id="clipEqPreset"><option value="none">Không</option><option value="bass">🔉 Bass mạnh</option><option value="treble">🔊 Treble sáng</option><option value="clear">🎧 Giọng rõ (clear voice)</option></select></div><button class="btn" id="fitVoiceButton" type="button" style="width:100%;margin-top:10px;">⏱ Kéo giãn clip tiếng này khớp độ dài video chính</button><p class="tiny" style="margin:6px 0 0;">Tự tính tốc độ cần thiết (0.5x–2x) và đặt lại độ dài clip bằng đúng video chính.</p></div><div class="insp-group"><p class="tiny insp-group-title">🔑 Keyframe 2 điểm</p><label class="check-row"><input type="checkbox" id="clipKfEnable"> Bật keyframe (đầu → cuối clip)</label><div id="clipKfFields" style="display:none;"><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Scale đầu %</label><input id="clipKfScaleFrom" type="number" min="10" max="400" step="1"></div><div><label>Scale cuối %</label><input id="clipKfScaleTo" type="number" min="10" max="400" step="1"></div><div><label>X đầu (px)</label><input id="clipKfXFrom" type="number" step="1"></div><div><label>X cuối (px)</label><input id="clipKfXTo" type="number" step="1"></div><div><label>Y đầu (px)</label><input id="clipKfYFrom" type="number" step="1"></div><div><label>Y cuối (px)</label><input id="clipKfYTo" type="number" step="1"></div></div><p class="tiny" style="margin:6px 0 0;">Máy tự chạy mượt giữa 2 điểm trong suốt thời lượng clip. Để trống một ô = giữ giá trị tĩnh tương ứng.</p></div></div><div><label>Speed — kéo để chỉnh mịn (0.5x – 2x)</label><div class="segmented" id="clipSpeedGroup"><button type="button" data-speed="0.5">0.5x</button><button type="button" class="active" data-speed="1">1x</button><button type="button" data-speed="2">2x</button></div><div style="display:flex;gap:8px;align-items:center;margin-top:6px;"><input id="clipSpeedRange" type="range" min="0.5" max="2" step="0.05" value="1" style="flex:1;"><input id="clipSpeedNumber" type="number" min="0.5" max="2" step="0.05" value="1" style="width:78px;"><span class="tiny">x</span></div></div><div><label>Kiểu tốc độ</label><select id="clipSpeedMode"><option value="constant">Đều (constant)</option><option value="ramp-up">📈 Tăng tốc dần (chậm → nhanh)</option><option value="ramp-down">📉 Giảm tốc dần (nhanh → chậm)</option></select></div><div><label>Volume <span id="clipVolumeValue">100</span>%</label><input id="clipVolume" type="range" min="0" max="150" value="100"></div><div id="clipTextContentGroup" style="display:none;"><label>Nội dung chữ / phụ đề</label><textarea id="clipTextContent" rows="2" placeholder="Chữ hiện trên video..."></textarea></div><div id="clipSubStyleGroup" style="display:none;"><p class="tiny" id="clipSubStyleNote" style="margin:0 0 8px;">Áp dụng cho TẤT CẢ phụ đề trong dự án (không riêng clip này).</p><div style="margin-bottom:8px;"><label>Mẫu phụ đề sẵn (kiểu CapCut)</label><select id="clipSubPreset"><option value="">— Chọn mẫu để nạp nhanh —</option><option value="tiktok">TikTok vàng nổi bật</option><option value="minimal">Trắng tối giản (không nền)</option><option value="boldbg">Nền đen đậm dễ đọc</option><option value="pink">Hồng neon</option><option value="mint">Xanh mint</option><option value="big">Chữ lớn cho người lớn tuổi</option><option value="karaoke">🎤 Karaoke vàng chữ to</option><option value="salered">🛒 Đỏ sale nổi bật</option><option value="cleanwhite">⚪ Trắng sạch không nền</option></select></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Cỡ chữ (px)</label><input id="clipSubFontSize" type="number" min="10" max="48" value="16"></div><div><label>Màu chữ</label><input id="clipSubColor" type="color" value="#ffffff" style="height:38px;padding:2px;"></div></div><div id="clipSubBgGroup" class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Màu nền khung</label><input id="clipSubBgColor" type="color" value="#000000" style="height:38px;padding:2px;"></div><div><label>Độ mờ nền <span id="clipSubBgOpacityValue">55</span>%</label><input id="clipSubBgOpacity" type="range" min="0" max="100" value="55"></div></div><div><label>Font chữ</label><select id="clipSubFontFamily"><option value="Segoe UI, Arial, sans-serif">Segoe UI (mặc định)</option><option value="Arial, sans-serif">Arial</option><option value="'Times New Roman', serif">Times New Roman</option><option value="'Courier New', monospace">Courier New</option><option value="Georgia, serif">Georgia</option><option value="Verdana, sans-serif">Verdana</option></select></div></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Trim start (giây)</label><input id="clipTrimStart" type="number" value="0" step="0.1"></div><div><label>Trim end (giây)</label><input id="clipTrimEnd" type="number" value="0" step="0.1"></div></div><button class="btn primary" id="applyClipInspectorButton" type="button">Áp dụng thay đổi</button><button class="btn" id="deleteClipInspectorButton" type="button">Xóa clip</button></div><div class="empty" id="clipInspectorEmpty">Chọn 1 clip trên timeline để chỉnh thuộc tính.</div></div></section>
             <section class="panel editor-stage"><div class="panel-head"><div><h3>Program Preview</h3><p class="tiny" id="editorAspectBadge">Canvas 9:16 · 1080×1920</p></div><span style="display:flex;gap:6px;align-items:center;"><button class="btn" id="previewGridToggle" type="button" title="Hiện lưới 1/3">▦ Lưới</button><button class="btn" id="previewSafeToggle" type="button" title="Hiện vùng an toàn TikTok (chỗ bị nút bấm/caption che)">🛡️ An toàn</button><span class="pill" id="editorPreviewStatus">Scene 02</span></span></div><div class="panel-body"><div class="editor-preview-wrap"><div class="editor-preview-canvas preview-frame" id="editorPreviewFrame" style="--art:linear-gradient(135deg,#172554,#581c87 52%,#7c2d12);"><div style="z-index:2;text-align:center;padding:24px;"><span class="pill">REVIEW</span><h2 style="margin-top:12px;">Hành trình của Chiến binh Rồng</h2><p class="muted" style="margin-top:8px;">Subtitle preview đang bật</p></div></div></div><div class="editor-controls"><button class="btn" id="previewSkipStartButton" type="button">⏮</button><button class="btn primary" id="previewPlayButton" type="button">▶</button><button class="btn" id="previewSkipEndButton" type="button">⏭</button><input id="timelinePlayheadSlider" type="range" min="0" max="120" value="0" style="flex:1;min-width:60px;"><span class="editor-time" id="timelinePlayheadLabel">00:00 / 00:00</span><select id="previewRateSelect" title="Tốc độ phát xem trước" style="width:74px;"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option></select><div class="editor-controls-group"><button class="btn" id="previewFitButton" type="button" title="Đổi cách khớp khung hình">Fit</button><select id="previewAspectSelect" title="Đổi tỷ lệ khung hình"><option value="9:16">9:16</option><option value="16:9">16:9</option><option value="1:1">1:1</option></select><button class="btn" id="previewFullscreenButton" type="button" title="Xem toàn màn hình">⛶</button></div></div></div></section>
             
           </div>
@@ -4660,6 +4663,7 @@
         if (empty) empty.style.display = "none";
         const track = (state.timelineTracks || []).find((t) => t.id === clip.track_id);
         if (badge) badge.textContent = `${clip.label}${track ? " · " + track.label : ""}`;
+        applyInspectorContext(track?.track_type || "");
         $("#clipScale").value = clip.scale;
         $("#clipScaleValue").textContent = String(Math.round(clip.scale));
         $("#clipRotation").value = clip.rotation;
@@ -5710,6 +5714,19 @@
             <span class="clip-resize-handle" data-clip-id="${clip.id}" data-edge="right" style="right:0;left:auto;"></span>
           </div>`;
         };
+        const cutMarkersFor = (track, trackClips) => {
+          if (track.track_type !== "video" && track.track_type !== "overlay") return "";
+          const sorted = [...trackClips].sort((a, b) => a.start_time - b.start_time);
+          let out = "";
+          for (let i = 1; i < sorted.length; i++) {
+            const prevEnd = sorted[i - 1].start_time + sorted[i - 1].duration;
+            const start = sorted[i].start_time;
+            if (Math.abs(start - prevEnd) <= 0.06) {
+              out += `<button type="button" class="cut-marker" data-cut-time="${Math.round(start * 100) / 100}" title="Chèn chuyển cảnh tại điểm nối này" style="left:${Math.round(start * pxPerSec)}px;">+</button>`;
+            }
+          }
+          return out;
+        };
         const trackRow = (track) => {
           const trackClips = clips.filter((c) => c.track_id === track.id);
           return `<div class="timeline-track-v3 type-${track.track_type}" data-track-id="${track.id}" style="${track.muted ? "opacity:.55;" : ""}">
@@ -5717,7 +5734,7 @@
               <button type="button" class="track-mute-btn" data-track-id="${track.id}" title="Tắt/bật track (ẩn khỏi xem trước)">${track.muted ? "🔇" : "◉"}</button>
               <button type="button" class="track-lock-btn" data-track-id="${track.id}" title="Khóa track">${track.locked ? "🔒" : "🔓"}</button>
             </div></div>
-            <div class="track-lane-v3" data-track-id="${track.id}" style="width:${fullContentWidth}px;background-size:${pxPerSec}px 100%;${track.locked ? "pointer-events:none;" : ""}">${trackClips.map(clipHtml).join("")}</div>
+            <div class="track-lane-v3" data-track-id="${track.id}" style="width:${fullContentWidth}px;background-size:${pxPerSec}px 100%;${track.locked ? "pointer-events:none;" : ""}">${trackClips.map(clipHtml).join("")}${cutMarkersFor(track, trackClips)}</div>
           </div>`;
         };
         root.innerHTML = `
@@ -5839,6 +5856,11 @@
             await addAssetToTrackAtTime(asset, targetTrack.id, startTime);
           });
         });
+        $$(".cut-marker").forEach((marker) => marker.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const rect = marker.getBoundingClientRect();
+          openTransitionPopup(rect.left, rect.bottom + 6, Number(marker.dataset.cutTime));
+        }));
         $("#timelineV3SplitButton")?.addEventListener("click", splitSelectedClipAtPlayhead);
         $("#timelineV3KeepBeforeButton")?.addEventListener("click", () => trimSelectedClipToPlayhead("before"));
         $("#timelineV3KeepAfterButton")?.addEventListener("click", () => trimSelectedClipToPlayhead("after"));
@@ -8469,6 +8491,9 @@
       $("#clipSubBgOpacity")?.addEventListener("input", (e) => { $("#clipSubBgOpacityValue").textContent = e.target.value; });
       const SUB_PRESETS = {
         tiktok: { size: 20, color: "#ffd60a", bg: "#000000", opacity: 55, font: "Verdana, sans-serif" },
+        karaoke: { size: 22, color: "#facc15", bg: "#000000", opacity: 65, font: "Verdana, sans-serif" },
+        salered: { size: 20, color: "#ffffff", bg: "#dc2626", opacity: 88, font: "Verdana, sans-serif" },
+        cleanwhite: { size: 18, color: "#ffffff", bg: "#000000", opacity: 0, font: "Segoe UI, Arial, sans-serif" },
         minimal: { size: 16, color: "#ffffff", bg: "#000000", opacity: 0, font: "Segoe UI, Arial, sans-serif" },
         boldbg: { size: 18, color: "#ffffff", bg: "#000000", opacity: 85, font: "Arial, sans-serif" },
         pink: { size: 18, color: "#ff5da2", bg: "#1a0b2e", opacity: 60, font: "Verdana, sans-serif" },
@@ -8514,6 +8539,43 @@
       // Only affects the preview when the selected clip is the one actually
       // visible at the current playhead position; otherwise there's nothing
       // on screen to update, same as before this existed.
+      function applyInspectorContext(trackType) {
+        const wrapOf = (input) => input?.closest("div") || null;
+        const show = (el, on) => { if (el) el.style.display = on ? "" : "none"; };
+        const isVideo = trackType === "video" || trackType === "overlay";
+        const isAudio = trackType === "voice" || trackType === "music" || trackType === "sfx";
+        const isText = trackType === "text";
+        const isSub = trackType === "subtitle";
+        show(wrapOf($("#clipScale")), isVideo);
+        show(wrapOf($("#clipRotation")), isVideo || isText);
+        show(wrapOf($("#clipOpacity")), isVideo || isText);
+        show(wrapOf($("#clipAnimation")), isVideo || isText);
+        show($("#clipGradeGroup"), isVideo);
+        show($("#clipKfEnable")?.closest(".insp-group"), isVideo);
+        show($("#clipAudioFxGroup"), isAudio);
+        show($("#clipTextContentGroup"), isText || isSub);
+        show($("#clipSubStyleGroup"), isText || isSub);
+        show(wrapOf($("#clipSpeedGroup")), isVideo || isAudio);
+        show(wrapOf($("#clipSpeedMode")), isVideo || isAudio);
+        show(wrapOf($("#clipVolume")), isVideo || isAudio);
+        show(wrapOf($("#clipTrimStart")), isVideo || isAudio);
+        show($("#clipFxGroup"), isVideo || isAudio);
+        if (isAudio) {
+          show(wrapOf($("#clipFlip")), false);
+          show(wrapOf($("#clipFxEffect")), false);
+          show($("#clipFreeze")?.closest("label"), false);
+          show($("#clipBgBlur")?.closest("label"), false);
+        } else if (isVideo) {
+          show(wrapOf($("#clipFlip")), true);
+          show(wrapOf($("#clipFxEffect")), true);
+          show($("#clipFreeze")?.closest("label"), true);
+          show($("#clipBgBlur")?.closest("label"), true);
+        }
+        const icons = { video: "🎬", overlay: "🖼️", voice: "🎙️", music: "🎵", sfx: "🔊", text: "🔤", subtitle: "💬", transition: "🔀" };
+        const badge = $("#clipInspectorBadge");
+        const clip = selectedClip();
+        if (badge && clip) badge.textContent = `${icons[trackType] || "🎞️"} ${clip.label}`;
+      }
       function collectInspectorDraft() {
         const clip = selectedClip();
         if (!clip) return null;
@@ -8552,6 +8614,14 @@
         const draft = collectInspectorDraft();
         if (!draft) return;
         state.inspDraft = draft;
+        const selClip = selectedClip();
+        if (selClip) {
+          const barEl = document.querySelector(`.clip-v3[data-clip-id="${selClip.id}"]`);
+          if (barEl) {
+            const nd = (Number(selClip.duration) || 0) * (Number(selClip.speed) || 1) / (draft.values.speed || 1);
+            barEl.style.width = `${Math.max(24, Math.round(nd * timelinePxPerSecond()))}px`;
+          }
+        }
         const dot = $("#inspDirtyDot");
         if (dot) dot.style.display = "";
         renderProgramPreviewAtPlayhead();
@@ -8605,6 +8675,17 @@
         }
         if (track?.track_type === "text" || track?.track_type === "subtitle") {
           clipPayload.textContent = $("#clipTextContent")?.value ?? "";
+        }
+        const newSpeed = clipPayload.speed;
+        const oldSpeed = Number(clip.speed) || 1;
+        if (Math.abs(newSpeed - oldSpeed) > 0.001) {
+          let nd = (Number(clip.duration) || 0) * oldSpeed / newSpeed;
+          const asset = clip.source_asset_id ? state.assets.find((a) => a.id === clip.source_asset_id) : null;
+          if (asset?.duration) {
+            const maxSpan = Number(asset.duration) - Number(clip.trim_in || 0);
+            if (maxSpan > 0) nd = Math.min(nd, maxSpan / newSpeed);
+          }
+          clipPayload.duration = Math.round(nd * 100) / 100;
         }
         await updateClipRemote(clip.id, clipPayload);
         clearInspectorDraft();
@@ -8757,7 +8838,7 @@
         const track = (state.timelineTracks || []).find((t) => t.track_type === "transition");
         if (!track) return;
         const label = button.closest(".template-card")?.querySelector("h3")?.textContent || button.textContent.trim() || "Transition";
-        const startTime = state.timelinePlayhead || 0;
+        const startTime = Math.max(0, Math.round(((state.timelinePlayhead || 0) - 0.5) * 100) / 100);
         try {
           const data = await api(`/api/projects/${state.activeProjectId}/timeline/clips`, {
             method: "POST",
@@ -8765,11 +8846,13 @@
             body: JSON.stringify({ trackId: track.id, label, textContent: button.dataset.transition, startTime, duration: 1 }),
           });
           state.timelineClips.push(data.clip);
-          toast(`Đã thêm transition "${label}" vào timeline tại ${formatTimecode(startTime)}. Mở Edit V3 để kéo đúng vị trí giữa 2 clip.`);
+          renderTimelineV3($("#timelineV3Root"));
+          selectClip(data.clip.id);
+          toast(`Đã thêm transition "${label}" giữa tại ${formatTimecode(startTime + 0.5)} — nó nằm trên track Transition, kéo để chỉnh vị trí.`);
         } catch (error) { showError(error); }
       }));
-      $$(".lib-tab").forEach((tab) => tab.addEventListener("click", () => {
-        $$(".lib-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      $$(".lib-tab[data-lib-tab]").forEach((tab) => tab.addEventListener("click", () => {
+        $$(".lib-tab[data-lib-tab]").forEach((t) => t.classList.toggle("active", t === tab));
         $$("[data-lib-page]").forEach((page) => { page.style.display = page.dataset.libPage === tab.dataset.libTab ? "" : "none"; });
       }));
       $$("[data-lib-page]").forEach((page) => { if (page.dataset.libPage !== "media") page.style.display = "none"; });
@@ -9343,6 +9426,14 @@ A believable, high-retention product advertisement shot that can be edited direc
         { name: "👑 Vàng hoàng gia", sample: "Đẳng cấp khác biệt", size: 26, color: "#f5c518", font: "Georgia, serif", animation: "slide-down", posY: -30, duration: 3 },
         { name: "💜 Tím mộng", sample: "Nhẹ nhàng, mơ màng", size: 24, color: "#c4b5fd", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 3 },
         { name: "⚡ Trắng lớn", sample: "NHÌN KỸ ĐI!", size: 28, color: "#ffffff", font: "Arial, sans-serif", animation: "slide-right", posY: -30, duration: 3 },
+        { name: "🚨 Giá sốc", sample: "CHỈ 99K HÔM NAY", size: 30, color: "#ff2d2d", font: "Verdana, sans-serif", animation: "zoom-in", posY: -32, duration: 3 },
+        { name: "💛 Vàng đen", sample: "Lưu ý quan trọng!", size: 24, color: "#facc15", font: "Arial, sans-serif", animation: "fade-in", posY: 30, duration: 3 },
+        { name: "📺 Tin nóng", sample: "BREAKING: cập nhật mới", size: 20, color: "#ffffff", font: "Verdana, sans-serif", animation: "slide-left", posY: 38, duration: 4 },
+        { name: "🩷 Neon hồng", sample: "Xinh xỉu luôn á!", size: 26, color: "#ff71ce", font: "Verdana, sans-serif", animation: "pulse", posY: -24, duration: 3 },
+        { name: "🧊 Xanh dương sâu", sample: "Thông tin chính xác", size: 22, color: "#38bdf8", font: "Segoe UI, Arial, sans-serif", animation: "slide-down", posY: 34, duration: 3 },
+        { name: "🍊 Cam sale lớn", sample: "SALE 50% TOÀN SHOP", size: 28, color: "#fb923c", font: "Verdana, sans-serif", animation: "zoom-in", posY: -30, duration: 3 },
+        { name: "🤍 Trắng serif", sample: "Thanh lịch, sang trọng", size: 24, color: "#ffffff", font: "Georgia, serif", animation: "fade-in", posY: 0, duration: 3 },
+        { name: "✅ Xanh tin cậy", sample: "Đã kiểm chứng 100%", size: 22, color: "#4ade80", font: "Arial, sans-serif", animation: "slide-up", posY: 30, duration: 3 },
       ];
       const INTRO_TEMPLATES = [
         { name: "🚀 Intro kênh", kind: "intro", text: "Chào mừng đến với kênh!", size: 30, color: "#ffd60a", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 2.5 },
@@ -9351,6 +9442,9 @@ A believable, high-retention product advertisement shot that can be edited direc
         { name: "🎬 Outro Follow", kind: "outro", text: "Follow để xem thêm nhé!", size: 26, color: "#ffd60a", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 3 },
         { name: "❤️ Outro cảm ơn", kind: "outro", text: "Cảm ơn bạn đã xem!", size: 24, color: "#ffffff", font: "Georgia, serif", animation: "fade-in", posY: 0, duration: 3 },
         { name: "🛒 Outro mua hàng", kind: "outro", text: "Link mua hàng ở giỏ nhé!", size: 24, color: "#ff4d2e", font: "Arial, sans-serif", animation: "slide-up", posY: 30, duration: 3 },
+        { name: "🚨 Intro cảnh báo giá", kind: "intro", text: "Khoan! Đừng mua vội…", size: 28, color: "#ff2d2d", font: "Verdana, sans-serif", animation: "zoom-in", posY: -10, duration: 2.5 },
+        { name: "🏷️ Intro nhãn sale", kind: "intro", text: "SALE HÔM NAY", size: 26, color: "#facc15", font: "Verdana, sans-serif", animation: "slide-down", posY: -32, duration: 2 },
+        { name: "👍 Outro Like & Share", kind: "outro", text: "Thấy hay thì Like & Share nhé!", size: 24, color: "#7dd3fc", font: "Verdana, sans-serif", animation: "pulse", posY: 0, duration: 3 },
       ];
       const FRAME_TEMPLATES = [["frame-gold", "Viền vàng"], ["frame-phone", "Khung điện thoại"], ["frame-neon", "Viền neon"]];
       const PROJECT_TEMPLATES = [
@@ -9359,6 +9453,9 @@ A believable, high-retention product advertisement shot that can be edited direc
         { name: "Trước – Sau", desc: "Khung TRƯỚC rồi SAU đối lập", duration: 20, hook: "TRƯỚC", cta: "SAU — khác hẳn chưa?" },
         { name: "Top 5", desc: "Khung xếp hạng sẵn hook + kết", duration: 45, hook: "Top 5 đáng mua nhất", cta: "Bạn chọn số mấy? Comment nhé" },
         { name: "Tin nhanh", desc: "Chữ bản tin ở phần dưới màn hình", duration: 30, hook: "TIN MỚI NHẤT", cta: "Theo dõi để cập nhật" },
+        { name: "Bán hàng 15s", desc: "Hook giá sốc → demo nhanh → chốt đơn", duration: 15, hook: "CHỈ 15 GIÂY — xem hết nhé", cta: "Chốt đơn ngay kẻo hết!" },
+        { name: "Unboxing 30s", desc: "Mở hộp → cận cảnh chi tiết → cảm nhận", duration: 30, hook: "Đập hộp xem có gì hot", cta: "Link sản phẩm ở giỏ hàng" },
+        { name: "So sánh giá", desc: "Giá thị trường vs giá hôm nay", duration: 25, hook: "Chỗ khác bán đắt hơn hẳn", cta: "Giá này chỉ có hôm nay" },
       ];
       async function insertStyledTextClip({ text, size, color, font, animation, posY, startTime, duration }) {
         const track = await findOrCreateTrack("text", "Text");
@@ -9486,6 +9583,35 @@ A believable, high-retention product advertisement shot that can be edited direc
           toast(`Đã chia phụ đề thành ${made} câu ngắn kiểu karaoke.`);
         } catch (error) { showError(error); }
       }
+      const ONE_TOUCH_FX = [
+        { id: "punch", name: "🔍 Punch-in", desc: "Zoom nhẹ 100→118% cho sinh động" },
+        { id: "freezzoom", name: "📸 Đóng băng + zoom", desc: "Giữ khung đầu clip + phóng nhẹ" },
+        { id: "cinema", name: "🎬 Tông điện ảnh", desc: "Tương phản + tối góc (vignette)" },
+        { id: "bright", name: "☀️ Sáng rõ bán hàng", desc: "Sáng + bão hòa cho sản phẩm nổi" },
+        { id: "slowmo", name: "🐢 Slow-mo 0.5x", desc: "Chậm một nửa — clip dài gấp đôi" },
+        { id: "fast", name: "⚡ Tua nhanh 2x", desc: "Nhanh gấp đôi — clip ngắn một nửa" },
+      ];
+      async function applyOneTouchFx(id) {
+        const clip = selectedClip();
+        if (!clip) return toast("Hãy chọn 1 clip trên timeline trước.");
+        pushUndoSnapshot();
+        try {
+          if (id === "punch") await updateClipRemote(clip.id, { kfEnable: 1, kfScaleFrom: 100, kfScaleTo: 118 });
+          else if (id === "freezzoom") await updateClipRemote(clip.id, { freeze: 1, kfEnable: 1, kfScaleFrom: 100, kfScaleTo: 112 });
+          else if (id === "cinema") await updateClipRemote(clip.id, { brightness: 103, contrast: 114, saturation: 92, temperature: -6, fxEffect: "vignette" });
+          else if (id === "bright") await updateClipRemote(clip.id, { brightness: 110, contrast: 106, saturation: 118, temperature: 4 });
+          else if (id === "slowmo" || id === "fast") {
+            const ns = id === "slowmo" ? 0.5 : 2;
+            const os = Number(clip.speed) || 1;
+            let nd = (Number(clip.duration) || 0) * os / ns;
+            const asset = clip.source_asset_id ? state.assets.find((a) => a.id === clip.source_asset_id) : null;
+            if (asset?.duration) { const ms = Number(asset.duration) - Number(clip.trim_in || 0); if (ms > 0) nd = Math.min(nd, ms / ns); }
+            await updateClipRemote(clip.id, { speed: ns, duration: Math.round(nd * 100) / 100 });
+          }
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          toast("Đã áp hiệu ứng 1 chạm vào clip.");
+        } catch (error) { showError(error); }
+      }
       function renderTemplateLibrary() {
         const body = $("#templateLibraryBody");
         if (!body) return;
@@ -9499,6 +9625,8 @@ A believable, high-retention product advertisement shot that can be edited direc
           <div style="display:flex;gap:8px;flex-wrap:wrap;">${FRAME_TEMPLATES.map(([name, label]) => `<div style="text-align:center;width:64px;"><img src="assets/frames/${name}.png" alt="${label}" width="36" height="64" style="display:block;margin:0 auto 4px;object-fit:cover;border-radius:4px;background:#111827;"><button class="btn" style="padding:3px 6px;font-size:11px;width:100%;" data-tpl-frame="${name}" title="${label}">➕</button><div class="tiny">${label}</div></div>`).join("")}</div>
           <p class="tiny" style="font-weight:600;margin:12px 0 6px;">🗂️ Mẫu bố cục dự án — tạo dự án có sẵn khung chữ</p>
           <div style="display:grid;grid-template-columns:1fr;gap:6px;">${PROJECT_TEMPLATES.map((t, i) => card(`data-tpl-project="${i}"`, t.name, t.desc)).join("")}</div>
+          <p class="tiny" style="font-weight:600;margin:12px 0 6px;">🪄 Hiệu ứng 1 chạm — áp thẳng vào clip đang chọn (render thật)</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">${ONE_TOUCH_FX.map((f) => card(`data-tpl-fx="${f.id}"`, f.name, f.desc)).join("")}</div>
           <p class="tiny" style="font-weight:600;margin:12px 0 6px;">💾 Mẫu của tôi — lưu định dạng của 1 clip để dùng lại</p>
           <button class="btn" id="saveMyTemplateButton" type="button" style="width:100%;">💾 Lưu định dạng clip đang chọn thành mẫu</button>
           <div style="display:grid;gap:6px;margin-top:6px;">${myClipTemplates().map((t) => `<div style="display:flex;gap:6px;align-items:center;"><span class="tiny" style="flex:1;">${t.name}</span><button class="btn" data-tpl-apply="${t.id}">Áp vào clip đang chọn</button><button class="btn" data-tpl-del="${t.id}">Xóa</button></div>`).join("") || '<p class="tiny">Chưa có mẫu nào — chỉnh đẹp 1 clip rồi bấm Lưu.</p>'}</div>
@@ -9512,6 +9640,7 @@ A believable, high-retention product advertisement shot that can be edited direc
         body.querySelectorAll("[data-tpl-del]").forEach((b) => b.addEventListener("click", () => deleteMyTemplate(b.dataset.tplDel)));
         body.querySelector("#saveMyTemplateButton")?.addEventListener("click", saveMyTemplate);
         body.querySelector("#karaokeSplitButton")?.addEventListener("click", karaokeSplitSubtitles);
+        body.querySelectorAll("[data-tpl-fx]").forEach((b) => b.addEventListener("click", () => applyOneTouchFx(b.dataset.tplFx)));
       }
 
       async function audioBufferToWavBlob(buffer) {
@@ -9564,6 +9693,55 @@ A believable, high-retention product advertisement shot that can be edited direc
           await addSpecificAssetToTrack(newAsset, "voice");
           toast("Đã tách tiếng và thêm file audio vào track Voice.");
         } catch (error) { showError(error); }
+      }
+      async function createTransitionAt(atTime, type, dur) {
+        if (!state.activeProjectId && !(await ensureActiveProject())) return;
+        const track = (state.timelineTracks || []).find((t) => t.track_type === "transition") || (await ensureTransitionTrack());
+        if (!track) return toast("Chưa có track Transition.");
+        pushUndoSnapshot();
+        try {
+          const data = await api(`/api/projects/${state.activeProjectId}/timeline/clips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trackId: track.id, label: TRANSITION_LABELS[type] || "Fade", textContent: type, startTime: Math.max(0, Math.round((atTime - dur / 2) * 100) / 100), duration: dur }) });
+          state.timelineClips.push(data.clip);
+          renderTimelineV3($("#timelineV3Root"));
+          toast(`Đã chèn chuyển cảnh ${TRANSITION_LABELS[type] || type} (${dur}s) tại điểm nối ${formatTimecode(atTime)}.`);
+        } catch (error) { showError(error); }
+      }
+      function openTransitionPopup(x, y, atTime) {
+        hideClipContextMenu();
+        let dur = 0.5;
+        const menu = document.createElement("div");
+        menu.className = "clip-context-menu";
+        menu.style.minWidth = "238px";
+        menu.innerHTML = `
+          <p class="tiny" style="margin:2px 4px 6px;font-weight:700;">🔀 Chuyển cảnh tại ${formatTimecode(atTime)}</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+            <button type="button" data-ttype="fade">Fade</button>
+            <button type="button" data-ttype="flash">Flash trắng</button>
+            <button type="button" data-ttype="zoom">Zoom</button>
+            <button type="button" data-ttype="slide">Slide</button>
+            <button type="button" data-ttype="blur">Blur</button>
+            <button type="button" data-ttype="spin">Spin</button>
+          </div>
+          <p class="tiny" style="margin:8px 4px 4px;">Độ dài:</p>
+          <div style="display:flex;gap:4px;">
+            <button type="button" data-tdur="0.3">0.3s</button>
+            <button type="button" data-tdur="0.5" style="background:rgba(124,58,237,.35);">0.5s</button>
+            <button type="button" data-tdur="0.8">0.8s</button>
+            <button type="button" data-tdur="1">1s</button>
+          </div>`;
+        menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - 250))}px`;
+        menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - 260))}px`;
+        document.body.appendChild(menu);
+        menu.querySelectorAll("[data-tdur]").forEach((btn) => btn.addEventListener("click", () => {
+          dur = Number(btn.dataset.tdur) || 0.5;
+          menu.querySelectorAll("[data-tdur]").forEach((b) => { b.style.background = b === btn ? "rgba(124,58,237,.35)" : ""; });
+        }));
+        menu.querySelectorAll("[data-ttype]").forEach((btn) => btn.addEventListener("click", async () => {
+          hideClipContextMenu();
+          await createTransitionAt(atTime, btn.dataset.ttype, dur);
+        }));
+        const dismiss = (event) => { if (!menu.contains(event.target)) { hideClipContextMenu(); document.removeEventListener("pointerdown", dismiss); } };
+        setTimeout(() => document.addEventListener("pointerdown", dismiss), 0);
       }
       async function fitSelectedAudioToVideo() {
         const clip = (state.timelineClips || []).find((c) => c.id === state.selectedClipId);
