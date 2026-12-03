@@ -4471,6 +4471,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sub_color: trackStringField("subColor"),
         sub_bg_color: trackStringField("subBgColor"),
         sub_font_family: trackStringField("subFontFamily"),
+        sub_stroke_width: trackNumberField("subStrokeWidth"),
+        sub_stroke_color: trackStringField("subStrokeColor"),
       });
       sendJson(res, 200, { ok: true, track: updated });
       return;
