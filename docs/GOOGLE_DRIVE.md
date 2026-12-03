@@ -60,3 +60,18 @@
   dùng cho đăng nhập Google của bản desktop).
 - Refresh token lưu vào DB của server đang xử lý callback — tức DB local của
   exe khác với DB của backend web; mỗi môi trường kết nối Drive một lần riêng.
+
+## Web voices (Piper) + Drive
+
+The web build can synthesize speech with exactly two light Piper voices —
+`PRODUCTION_PIPER_VOICES` in `scripts/install-edge-tts.mjs` (`ngochuyen` =
+Piper - Ngoc Huyen, female; `adam1` = Piper - Adam, male) — installed
+fail-soft during the Render build (venv + piper-tts + just those two
+models; a failure never breaks the deploy). VieNeu/Supertonic stay
+desktop-only. Standalone voices (Voices page → "Tạo Voice từ Text ngoài
+kịch bản", `POST /api/voices/generate-adhoc`, 8,000-char cap ≈ ~10 min of
+speech) are temporary by design: download the MP3, or use the "Đẩy lên
+Drive" button (`POST /api/voices/adhoc-drive-upload`) to push it into the
+same "AI Video Studio" Drive folder — the local temp copy is deleted
+after a successful upload and leftover temp files are swept after 24h.
+The desktop build path of the install script is untouched by all of this.
