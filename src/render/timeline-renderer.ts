@@ -257,8 +257,30 @@ async function renderVisualComposite(
     if (tempVal !== 0) eqParts.push(`colortemperature=temperature=${Math.round(6500 + tempVal * 30)}`);
     const colorSteps = eqParts.length ? `,${eqParts.join(",")}` : "";
     const flipStep = clip.flip === "h" ? ",hflip" : clip.flip === "v" ? ",vflip" : clip.flip === "hv" ? ",hflip,vflip" : "";
+    const fxSteps =
+      clip.fx_effect === "vignette" ? ",vignette=angle=0.55"
+      : clip.fx_effect === "grain" ? ",noise=alls=16:allf=t+u"
+      : clip.fx_effect === "glitch" ? ",format=rgb24,rgbashift=rh=10:bh=-10"
+      : clip.fx_effect === "pixelize" ? ",pixelize=width=26:height=26"
+      : "";
+    // Speed ramps use the exact integral of an exponential speed curve so
+    // the rendered segment still fills the clip's timeline slot precisely.
+    const RAMP_K = 1.1;
+    let setptsExpr = `(PTS-STARTPTS)/${speed}`;
+    if ((clip.speed_mode === "ramp-up" || clip.speed_mode === "ramp-down") && asset.type !== "image") {
+      const sLow = (speed * (1 - Math.exp(-RAMP_K))) / RAMP_K;
+      const sHigh = (speed * (Math.exp(RAMP_K) - 1)) / RAMP_K;
+      setptsExpr =
+        clip.speed_mode === "ramp-up"
+          ? `((${sourceSpan.toFixed(3)}/TB/(${sLow.toFixed(4)}*${RAMP_K}))*(1-exp(-${RAMP_K}*(PTS-STARTPTS)/(${sourceSpan.toFixed(3)}/TB))))`
+          : `((${sourceSpan.toFixed(3)}/TB/(${sHigh.toFixed(4)}*${RAMP_K}))*(exp(${RAMP_K}*(PTS-STARTPTS)/(${sourceSpan.toFixed(3)}/TB))-1))`;
+    }
     // Reverse buffers the whole trimmed segment in memory — cap it.
     const reverseStepV = clip.reverse && asset.type === "video" && sourceSpan <= 60 ? ",reverse" : "";
+    const freezeActive = Boolean(clip.freeze) && asset.type !== "image";
+    const mainTrim = freezeActive
+      ? `trim=${trimIn.toFixed(3)}:${(trimIn + 0.04).toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB,fps=30,tpad=stop_mode=clone:stop_duration=${clip.duration.toFixed(3)}`
+      : `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${reverseStepV},setpts=${setptsExpr}+${startExpr}/TB`;
 
     // Fades: the clip's own animation + its fade_in/fade_out fields + any
     // transition fade. A white (flash) transition replaces the alpha fade
@@ -377,11 +399,11 @@ async function renderVisualComposite(
 
     if (asset.type === "image") {
       filterParts.push(
-        `${head}trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB${colorSteps},${scaleFilter},setsar=1${flipStep}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
+        `${head}trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB${colorSteps},${scaleFilter},setsar=1${flipStep}${fxSteps}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
       );
     } else {
       filterParts.push(
-        `${head}trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${reverseStepV},setpts=(PTS-STARTPTS)/${speed}+${startExpr}/TB${colorSteps},${scaleFilter},setsar=1${flipStep}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
+        `${head}${mainTrim}${colorSteps},${scaleFilter},setsar=1${flipStep}${fxSteps}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
       );
     }
 
@@ -430,6 +452,25 @@ async function renderVisualComposite(
   await run(FFMPEG_BIN, ffArgs);
 }
 
+function voiceFxSteps(clip: TimelineClipRecord): string {
+  switch (clip.voice_fx) {
+    case "echo": return "aecho=0.8:0.88:60:0.35,";
+    case "deep": return "asetrate=44100*0.85,atempo=1.176,";
+    case "chipmunk": return "asetrate=44100*1.28,atempo=0.781,";
+    case "radio": return "highpass=f=400,lowpass=f=3400,";
+    default: return "";
+  }
+}
+
+function eqSteps(clip: TimelineClipRecord): string {
+  switch (clip.eq_preset) {
+    case "bass": return ",bass=g=8:f=120";
+    case "treble": return ",treble=g=8:f=3000";
+    case "clear": return ",highpass=f=70,equalizer=f=2800:width_type=o:width=1.2:g=5";
+    default: return "";
+  }
+}
+
 async function mixTimelineAudio(
   audioClips: TimelineClipRecord[],
   durationSec: number,
@@ -458,9 +499,9 @@ async function mixTimelineAudio(
       (fadeInA > 0 ? `,afade=t=in:st=0:d=${fadeInA.toFixed(3)}` : "") +
       (fadeOutA > 0 ? `,afade=t=out:st=${(clip.duration - fadeOutA).toFixed(3)}:d=${fadeOutA.toFixed(3)}` : "");
     filterParts.push(
-      `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS,atempo=${speed},` +
+      `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS,atempo=${speed},${voiceFxSteps(clip)}` +
         `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${volume}${audioFadeSteps}` +
-        `${clip.denoise ? ",afftdn=nf=-25" : ""}${clip.normalize ? ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100" : ""},adelay=${delayMs}|${delayMs}[${label}]`,
+        `${clip.denoise ? ",afftdn=nf=-25" : ""}${clip.normalize ? ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100" : ""}${eqSteps(clip)},adelay=${delayMs}|${delayMs}[${label}]`,
     );
     labels.push(`[${label}]`);
     idx++;
