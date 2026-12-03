@@ -1595,9 +1595,10 @@
       .editor-inspector { grid-area:inspector; max-height:400px; overflow-y:auto; }
       .editor-library { grid-area:library; max-height:520px; overflow-y:auto; }
       .editor-stage .panel-body { display:flex; flex-direction:column; gap:12px; flex:1; min-height:0; }
-      .editor-preview-wrap { display:grid; place-items:center; flex:1; min-height:280px; border-radius:10px; background:#030712; overflow:hidden; border:1px solid var(--line); }
+      .editor-preview-wrap { display:grid; place-items:center; height:min(60vh,660px); min-height:280px; border-radius:10px; background:#030712; overflow:hidden; border:1px solid var(--line); }
+      .editor-stage { align-self:start; }
       .editor-controls { flex-shrink:0; }
-      .editor-preview-canvas { height:100%; width:auto; max-width:100%; aspect-ratio:16/9; position:relative; display:grid; place-items:center; background:linear-gradient(135deg,#111827,#0f766e 48%,#581c87); }
+      .editor-preview-canvas { height:100%; width:auto; max-width:100%; margin:0 auto; aspect-ratio:16/9; position:relative; display:grid; place-items:center; background:linear-gradient(135deg,#111827,#0f766e 48%,#581c87); border-radius:10px; overflow:hidden; box-shadow:0 12px 44px rgba(0,0,0,.55); }
       .editor-controls { display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; }
       .editor-controls-group { display:flex; align-items:center; gap:8px; flex-wrap:nowrap; flex-shrink:0; }
       .editor-controls-group select { padding:0 8px; }
@@ -2434,7 +2435,7 @@
                 <div class="field-stack" id="builtinSfxList"></div>
               </div>
             </div></section>
-            <section class="panel editor-stage"><div class="panel-head"><div><h3>Program Preview</h3><p class="tiny" id="editorAspectBadge">Canvas 9:16 · 1080×1920</p></div><span class="pill" id="editorPreviewStatus">Scene 02</span></div><div class="panel-body"><div class="editor-preview-wrap"><div class="editor-preview-canvas preview-frame" id="editorPreviewFrame" style="--art:linear-gradient(135deg,#172554,#581c87 52%,#7c2d12);"><div style="z-index:2;text-align:center;padding:24px;"><span class="pill">REVIEW</span><h2 style="margin-top:12px;">Hành trình của Chiến binh Rồng</h2><p class="muted" style="margin-top:8px;">Subtitle preview đang bật</p></div></div></div><div class="editor-controls"><button class="btn" id="previewSkipStartButton" type="button">⏮</button><button class="btn primary" id="previewPlayButton" type="button">▶</button><button class="btn" id="previewSkipEndButton" type="button">⏭</button><input id="timelinePlayheadSlider" type="range" min="0" max="120" value="0" style="flex:1;min-width:60px;"><span class="editor-time" id="timelinePlayheadLabel">00:00 / 00:00</span><div class="editor-controls-group"><button class="btn" id="previewFitButton" type="button" title="Đổi cách khớp khung hình">Fit</button><select id="previewAspectSelect" title="Đổi tỷ lệ khung hình"><option value="9:16">9:16</option><option value="16:9">16:9</option><option value="1:1">1:1</option></select><button class="btn" id="previewFullscreenButton" type="button" title="Xem toàn màn hình">⛶</button></div></div></div></section>
+            <section class="panel editor-stage"><div class="panel-head"><div><h3>Program Preview</h3><p class="tiny" id="editorAspectBadge">Canvas 9:16 · 1080×1920</p></div><span style="display:flex;gap:6px;align-items:center;"><button class="btn" id="previewGridToggle" type="button" title="Hiện lưới 1/3">▦ Lưới</button><button class="btn" id="previewSafeToggle" type="button" title="Hiện vùng an toàn TikTok (chỗ bị nút bấm/caption che)">🛡️ An toàn</button><span class="pill" id="editorPreviewStatus">Scene 02</span></span></div><div class="panel-body"><div class="editor-preview-wrap"><div class="editor-preview-canvas preview-frame" id="editorPreviewFrame" style="--art:linear-gradient(135deg,#172554,#581c87 52%,#7c2d12);"><div style="z-index:2;text-align:center;padding:24px;"><span class="pill">REVIEW</span><h2 style="margin-top:12px;">Hành trình của Chiến binh Rồng</h2><p class="muted" style="margin-top:8px;">Subtitle preview đang bật</p></div></div></div><div class="editor-controls"><button class="btn" id="previewSkipStartButton" type="button">⏮</button><button class="btn primary" id="previewPlayButton" type="button">▶</button><button class="btn" id="previewSkipEndButton" type="button">⏭</button><input id="timelinePlayheadSlider" type="range" min="0" max="120" value="0" style="flex:1;min-width:60px;"><span class="editor-time" id="timelinePlayheadLabel">00:00 / 00:00</span><select id="previewRateSelect" title="Tốc độ phát xem trước" style="width:74px;"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option></select><div class="editor-controls-group"><button class="btn" id="previewFitButton" type="button" title="Đổi cách khớp khung hình">Fit</button><select id="previewAspectSelect" title="Đổi tỷ lệ khung hình"><option value="9:16">9:16</option><option value="16:9">16:9</option><option value="1:1">1:1</option></select><button class="btn" id="previewFullscreenButton" type="button" title="Xem toàn màn hình">⛶</button></div></div></div></section>
             <section class="panel editor-inspector"><div class="panel-head"><div><h3>Inspector</h3><p class="tiny">Đổi thuộc tính theo clip đang chọn</p></div><span class="pill ok" id="clipInspectorBadge">Chưa chọn clip</span></div><div class="panel-body field-stack" id="clipInspectorPanel" style="display:none;"><audio id="clipInspectorAudioPreview" controls style="display:none;width:100%;margin-bottom:4px;"></audio><div><label>Scale <span id="clipScaleValue">100</span>%</label><input id="clipScale" type="range" min="10" max="200" value="100"></div><div><label>Rotation <span id="clipRotationValue">0</span>°</label><input id="clipRotation" type="range" min="-180" max="180" value="0"></div><div><label>Opacity <span id="clipOpacityValue">100</span>%</label><input id="clipOpacity" type="range" min="0" max="100" value="100"></div><div><label>Animation</label><select id="clipAnimation"><option value="none">Không</option><option value="fade-in">Fade in</option><option value="fade-out">Fade out</option><option value="zoom-in">Zoom in</option><option value="slide-up">Slide up</option><option value="slide-down">Slide down</option><option value="slide-left">Slide left</option><option value="slide-right">Slide right</option><option value="ken-burns">Ken Burns (zoom + pan)</option><option value="shake">Shake (rung)</option><option value="pulse">Pulse (phập phồng)</option></select></div>
 <div class="insp-group"><p class="tiny insp-group-title">🎨 Chỉnh màu</p><div><label>Sáng <span id="clipBrightnessValue">100</span></label><input id="clipBrightness" type="range" min="0" max="200" value="100"></div><div><label>Tương phản <span id="clipContrastValue">100</span></label><input id="clipContrast" type="range" min="0" max="200" value="100"></div><div><label>Bão hòa màu <span id="clipSaturationValue">100</span></label><input id="clipSaturation" type="range" min="0" max="200" value="100"></div><div><label>Nhiệt màu <span id="clipTemperatureValue">0</span></label><input id="clipTemperature" type="range" min="-100" max="100" value="0"></div><div class="segmented" id="clipColorPresets" style="flex-wrap:wrap;"><button type="button" data-color-preset="chuan">Chuẩn</button><button type="button" data-color-preset="am">Ấm</button><button type="button" data-color-preset="lanh">Lạnh</button><button type="button" data-color-preset="ruc">Rực</button><button type="button" data-color-preset="codien">Cổ điển</button><button type="button" data-color-preset="dentrang">Đen trắng</button></div></div>
 <div class="insp-group"><p class="tiny insp-group-title">✨ Hiệu ứng</p><div style="margin-bottom:8px;"><label>Mẫu hiệu ứng sẵn</label><select id="clipFxPreset"><option value="">— Chọn mẫu để nạp nhanh —</option><option value="product">🎥 Quay sản phẩm (ken-burns + màu tươi)</option><option value="punch">💥 Nhấn mạnh (pulse)</option><option value="fun">😂 Sốc hài (rung)</option><option value="intro">🚀 Mở đầu hút (zoom-in + fade)</option><option value="outro">🌙 Kết thúc mềm (fade-out)</option><option value="cinema">🎬 Điện ảnh (tương phản, lạnh)</option></select></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Fade in (giây)</label><input id="clipFadeIn" type="number" min="0" max="10" step="0.1" value="0"></div><div><label>Fade out (giây)</label><input id="clipFadeOut" type="number" min="0" max="10" step="0.1" value="0"></div></div><div><label>Lật hình</label><select id="clipFlip"><option value="none">Không lật</option><option value="h">Lật ngang (gương)</option><option value="v">Lật dọc</option><option value="hv">Lật cả hai</option></select></div><label class="check-row"><input type="checkbox" id="clipReverse"> Đảo ngược clip (reverse)</label><label class="check-row"><input type="checkbox" id="clipBgBlur"> Nền mờ lấp khung (khi clip lệch tỷ lệ)</label><label class="check-row"><input type="checkbox" id="clipNormalize"> Chuẩn hóa âm lượng (clip tiếng)</label><label class="check-row"><input type="checkbox" id="clipDenoise"> Giảm nhiễu tiếng (clip tiếng)</label></div>
@@ -4325,6 +4326,15 @@
         renderProgramPreviewAtPlayhead();
       }
 
+      function showCodecNotice(frame) {
+        if (!frame || frame.querySelector(".codec-note")) return;
+        const note = document.createElement("div");
+        note.className = "codec-note";
+        note.style.cssText = "position:absolute;left:8px;right:8px;bottom:8px;z-index:6;background:rgba(120,53,15,.94);color:#fde68a;border:1px solid #f59e0b;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;";
+        note.textContent = "⚠️ Video này dùng codec HEVC (thường do iPhone quay) — trình duyệt không xem trước được nên khung hình đen. Render ra video cuối vẫn có hình bình thường.";
+        frame.appendChild(note);
+      }
+
       function renderProgramPreviewAtPlayhead() {
         const frame = $("#editorPreviewFrame") || $("#timelinePreviewFrame");
         if (!frame) return;
@@ -4368,13 +4378,30 @@
           ["e", "top:50%;right:-7px;margin-top:-6px;cursor:ew-resize;"],
         ].map(([corner, pos]) => `<span class="subtitle-resize-handle" data-corner="${corner}" title="Kéo để đổi độ rộng khung" style="position:absolute;${pos}width:12px;height:12px;border-radius:50%;background:#a855f7;border:2px solid #fff;"></span>`).join("");
         const subtitleHtml = subtitleClip ? `<div id="programSubtitleBox" style="position:absolute;z-index:3;top:calc(88% + ${subPosY}px);left:calc(50% + ${subPosX}px);transform:translate(-50%,-50%);width:${subWidthPct}%;background:${subBgColor};color:${subColor};padding:6px 14px;border-radius:8px;text-align:center;font-size:${subFontSize}px;font-family:${subFontFamily};cursor:move;user-select:none;">${subtitleClip.text_content || subtitleClip.label}${subtitleHandles}</div>` : "";
-        frame.innerHTML = mediaHtml + overlayHtml + textHtml + subtitleHtml;
-        $("#editorInlineAddVideoButton")?.addEventListener("click", triggerVideoUpload);
-        if (subtitleTrack) wireSubtitleDrag(frame, subtitleTrack, subPosX, subPosY, subWidthPct);
-        const videoEl = $("#programPreviewVideo");
-        if (videoEl) {
-          videoEl.addEventListener("loadedmetadata", () => { videoEl.currentTime = Number(videoEl.dataset.seek || 0); }, { once: true });
-          attachMediaErrorHandlers(frame);
+        const gridOverlay = state.showGrid ? `<div style="position:absolute;inset:0;z-index:4;pointer-events:none;background:linear-gradient(90deg,transparent calc(33.33% - 1px),rgba(255,255,255,.35) 33.33%,transparent calc(33.33% + 1px)),linear-gradient(90deg,transparent calc(66.66% - 1px),rgba(255,255,255,.35) 66.66%,transparent calc(66.66% + 1px)),linear-gradient(0deg,transparent calc(33.33% - 1px),rgba(255,255,255,.35) 33.33%,transparent calc(33.33% + 1px)),linear-gradient(0deg,transparent calc(66.66% - 1px),rgba(255,255,255,.35) 66.66%,transparent calc(66.66% + 1px));"></div>` : "";
+        const safeOverlay = state.showSafeZones ? `<div style="position:absolute;inset:0;z-index:4;pointer-events:none;"><div style="position:absolute;top:0;left:0;right:0;height:11%;background:rgba(244,63,94,.20);border-bottom:1px dashed rgba(244,63,94,.7);"><span style="position:absolute;bottom:2px;left:6px;font-size:10px;color:#fda4af;">Vùng thanh trên TikTok</span></div><div style="position:absolute;top:0;right:0;bottom:0;width:13%;background:rgba(244,63,94,.16);border-left:1px dashed rgba(244,63,94,.7);"><span style="position:absolute;top:40%;right:2px;font-size:10px;color:#fda4af;writing-mode:vertical-rl;">Nút like / share</span></div><div style="position:absolute;bottom:0;left:0;right:0;height:21%;background:rgba(244,63,94,.20);border-top:1px dashed rgba(244,63,94,.7);"><span style="position:absolute;top:2px;left:6px;font-size:10px;color:#fda4af;">Vùng caption / tên nhạc</span></div></div>` : "";
+        const sig = [videoClip?.id || "", videoClip?.pos_x || 0, videoClip?.pos_y || 0, videoClip?.scale || 0, videoClip?.rotation || 0, videoClip?.opacity || 0, state.previewFit, overlayClips.map((c) => c.id).join(","), textClips.map((c) => `${c.id}:${c.text_content || ""}:${c.sub_color || ""}`).join(","), subtitleClip?.id || "", subtitleClip?.text_content || "", subPosX, subPosY, subWidthPct, state.showGrid ? 1 : 0, state.showSafeZones ? 1 : 0].join("|");
+        const existingVideo = $("#programPreviewVideo");
+        if (frame.dataset.sig === sig && (existingVideo || !videoClip)) {
+          if (existingVideo && videoClip) {
+            const want = Math.max(0, t - videoClip.start_time + videoClip.trim_in);
+            if (Math.abs(existingVideo.currentTime - want) > 0.4 && !existingVideo.seeking) { try { existingVideo.currentTime = want; } catch {} }
+            existingVideo.playbackRate = state.previewRate || 1;
+            if (timelineIsPlaying && existingVideo.paused) existingVideo.play().catch(() => {});
+            if (!timelineIsPlaying && !existingVideo.paused) existingVideo.pause();
+          }
+        } else {
+          frame.dataset.sig = sig;
+          frame.innerHTML = mediaHtml + overlayHtml + textHtml + subtitleHtml + gridOverlay + safeOverlay;
+          $("#editorInlineAddVideoButton")?.addEventListener("click", triggerVideoUpload);
+          if (subtitleTrack) wireSubtitleDrag(frame, subtitleTrack, subPosX, subPosY, subWidthPct);
+          const videoEl = $("#programPreviewVideo");
+          if (videoEl) {
+            videoEl.addEventListener("loadedmetadata", () => { videoEl.currentTime = Number(videoEl.dataset.seek || 0); videoEl.playbackRate = state.previewRate || 1; if (timelineIsPlaying) videoEl.play().catch(() => {}); }, { once: true });
+            videoEl.addEventListener("loadeddata", () => { if (!videoEl.videoWidth) showCodecNotice(frame); }, { once: true });
+            window.setTimeout(() => { const v = $("#programPreviewVideo"); if (v && videoClip && v.dataset.clipId === videoClip.id && !v.videoWidth && v.readyState < 2) showCodecNotice(frame); }, 1800);
+            attachMediaErrorHandlers(frame);
+          }
         }
         if ($("#editorPreviewStatus")) $("#editorPreviewStatus").textContent = videoClip ? videoClip.label : "Chưa có video";
         ["voice", "music", "sfx"].forEach((trackType) => syncTimelineAudioTrack(trackType, t));
@@ -4528,7 +4555,7 @@
         function tick(now) {
           const dt = (now - last) / 1000;
           last = now;
-          state.timelinePlayhead = Math.min(duration, (state.timelinePlayhead || 0) + dt);
+          state.timelinePlayhead = Math.min(duration, (state.timelinePlayhead || 0) + dt * (state.previewRate || 1));
           setRangeValue($("#timelinePlayheadSlider"), state.timelinePlayhead);
           syncPlayheadUi();
           renderProgramPreviewAtPlayhead();
@@ -8434,6 +8461,19 @@
         syncPlayheadUi();
         renderProgramPreviewAtPlayhead();
       });
+      $("#previewRateSelect")?.addEventListener("change", (event) => { state.previewRate = Number(event.target.value) || 1; const v = $("#programPreviewVideo"); if (v) v.playbackRate = state.previewRate; });
+      const gridBtn = $("#previewGridToggle");
+      if (gridBtn) {
+        state.showGrid = localStorage.getItem("pv-grid") === "1";
+        gridBtn.classList.toggle("primary", state.showGrid);
+        gridBtn.addEventListener("click", () => { state.showGrid = !state.showGrid; localStorage.setItem("pv-grid", state.showGrid ? "1" : "0"); gridBtn.classList.toggle("primary", state.showGrid); renderProgramPreviewAtPlayhead(); });
+      }
+      const safeBtn = $("#previewSafeToggle");
+      if (safeBtn) {
+        state.showSafeZones = localStorage.getItem("pv-safe") === "1";
+        safeBtn.classList.toggle("primary", state.showSafeZones);
+        safeBtn.addEventListener("click", () => { state.showSafeZones = !state.showSafeZones; localStorage.setItem("pv-safe", state.showSafeZones ? "1" : "0"); safeBtn.classList.toggle("primary", state.showSafeZones); renderProgramPreviewAtPlayhead(); });
+      }
       $("#previewFitButton")?.addEventListener("click", () => {
         state.previewFit = state.previewFit === "contain" ? "cover" : "contain";
         toast(state.previewFit === "contain" ? "Hiện đủ khung hình (Fit)" : "Lấp đầy khung hình (Fill)");
