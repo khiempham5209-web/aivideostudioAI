@@ -2555,6 +2555,7 @@
         if (!$("#timelineProjectSelect")) {
           document.querySelector("#timeline .ai-edit-card")?.insertAdjacentHTML("beforebegin", `<div class="panel" style="margin-bottom:12px;"><div class="panel-body field-stack"><label for="timelineProjectSelect">Dự án đang chỉnh sửa</label><select id="timelineProjectSelect"><option value="">Chọn dự án để thao tác</option></select></div></div>`);
           $("#timelineProjectSelect")?.addEventListener("change", () => {
+            if (!$("#timelineProjectSelect").value) return clearProjectSelection();
             const project = state.projects.find((p) => p.id === $("#timelineProjectSelect").value);
             if (project) selectProject(project, { skipPageSwitch: true });
           });
@@ -3961,6 +3962,28 @@
         } catch (error) {
           showError(error);
         }
+      }
+
+      // Deselect entirely (owner's request): the project pickers may stay
+      // empty — no project is auto-selected on boot, and choosing the
+      // blank "Chưa chọn dự án" option in any picker clears the current
+      // selection, so project-scoped actions can't silently hit the
+      // wrong project. The loaders already treat "" as "render the
+      // empty state", and project-scoped buttons already guard on it.
+      function clearProjectSelection() {
+        state.activeProjectId = "";
+        state.activeProject = null;
+        state.activeJobId = "";
+        if ($("#projectName")) $("#projectName").value = "";
+        if ($("#scriptTitle")) $("#scriptTitle").textContent = "Tiêu đề: —";
+        if ($("#scriptHook")) $("#scriptHook").textContent = "Đề tài: ";
+        syncProjectControls();
+        updateApproveContentPanel();
+        resetJobPanel();
+        renderProjects();
+        loadAssets("").catch(showError);
+        loadScenes("").catch(showError);
+        loadTimeline("").catch(showError);
       }
 
       function selectProject(project, options = {}) {
@@ -5555,17 +5578,10 @@
         renderProjects();
         renderDashboard();
         syncProjectControls();
-        if (!state.activeProjectId && state.projects.length) {
-          const project = state.projects[0];
-          state.activeProjectId = project.id;
-          state.activeProject = project;
-          state.activeJobId = project.latestJob ? project.latestJob.id : "";
-          $("#scriptTitle").textContent = `Tiêu đề: ${project.title || "Untitled video"}`;
-          $("#scriptHook").textContent = `Đề tài: ${project.topic || ""}`;
-          updateApproveContentPanel();
-          if (project.latestJob) setJob(project, project.latestJob);
-          await Promise.all([loadAssets(project.id), loadScenes(project.id), loadTimeline(project.id)]);
-        }
+        // No auto-select on boot (owner's request): the project pickers
+        // stay on "Chưa chọn dự án" until the owner explicitly picks one.
+        // This block used to force-select state.projects[0], which made
+        // every visit open inside an arbitrary project.
         // The picker slots (Kịch bản AI / Giọng đọc AI quick-switch cards)
         // only ever get filled by selectProject() — the active project
         // restored here on boot (or defaulted to the first project) never
@@ -6299,10 +6315,12 @@
         if (wrap) wrap.style.display = state.voiceMode === "2" ? "block" : "none";
       });
       $("#activeProjectSelect").addEventListener("change", () => {
+        if (!$("#activeProjectSelect").value) return clearProjectSelection();
         const project = state.projects.find((p) => p.id === $("#activeProjectSelect").value);
         if (project) selectProject(project);
       });
       $("#exportProjectSelect").addEventListener("change", () => {
+        if (!$("#exportProjectSelect").value) return clearProjectSelection();
         const project = state.projects.find((p) => p.id === $("#exportProjectSelect").value);
         if (project) {
           selectProject(project);
@@ -6310,10 +6328,12 @@
         }
       });
       $("#scriptPageProjectSelect")?.addEventListener("change", () => {
+        if (!$("#scriptPageProjectSelect").value) return clearProjectSelection();
         const project = state.projects.find((p) => p.id === $("#scriptPageProjectSelect").value);
         if (project) selectProject(project, { skipPageSwitch: true });
       });
       $("#voicePageProjectSelect")?.addEventListener("change", () => {
+        if (!$("#voicePageProjectSelect").value) return clearProjectSelection();
         const project = state.projects.find((p) => p.id === $("#voicePageProjectSelect").value);
         if (project) selectProject(project, { skipPageSwitch: true });
       });
