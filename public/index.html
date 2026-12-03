@@ -1384,6 +1384,71 @@
         .scene {
           grid-template-columns: 1fr;
         }
+        /* Products warehouse (Kho sản phẩm) — compact on phones only. The
+           page's action rows reuse .top-actions, which the topbar rule
+           above forces to nowrap, so the long buttons overflowed the
+           screen; wrapping is re-enabled for this page only. The card
+           grid's inline minmax(280px,1fr) is also relaxed to a single
+           fluid column. Desktop layout is outside this breakpoint. */
+        #products .top-actions {
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        #products .top-actions .btn {
+          flex: 1 1 45%;
+          min-height: 40px;
+          font-size: 13px;
+          padding: 0 8px;
+        }
+        #products .top-actions > span {
+          flex: 1 1 100%;
+          margin-left: 0 !important;
+        }
+        #warehouseTabPicker {
+          grid-template-columns: 1fr 1fr;
+        }
+        #shopViewPicker {
+          grid-template-columns: 1fr 1fr;
+          flex: 1 1 45%;
+        }
+        #productList,
+        #contentQueueList {
+          grid-template-columns: minmax(0, 1fr) !important;
+          gap: 10px;
+        }
+        #productList .panel-head,
+        #contentQueueList .panel-head {
+          flex-wrap: wrap;
+          gap: 6px;
+          padding: 10px 12px;
+        }
+        #productList .pill,
+        #contentQueueList .pill {
+          font-size: 10px;
+          padding: 2px 7px;
+        }
+        #productList .panel img {
+          height: 96px !important;
+        }
+        #productList .panel-body,
+        #contentQueueList .panel-body {
+          padding: 12px;
+          gap: 8px;
+        }
+        #productList .panel-body strong {
+          font-size: 14px;
+          line-height: 1.35;
+        }
+        #productList .product-actions {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+        }
+        #productList .product-actions .btn {
+          min-height: 36px;
+          font-size: 12px;
+          white-space: normal;
+        }
       }
 
       /* ===== Editor V2 + additional screens ===== */
