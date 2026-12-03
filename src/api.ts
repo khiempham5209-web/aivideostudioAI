@@ -4556,6 +4556,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         }
       }
       const numberField = (key: string) => (typeof body[key] === "number" ? (body[key] as number) : undefined);
+      const nullableNumberField = (key: string) => (body[key] === null ? null : numberField(key));
       const stringField = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : undefined);
       const updated = updateClip(clip.id, {
         track_id: stringField("trackId"),
@@ -4577,6 +4578,23 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sub_font_size: numberField("subFontSize"),
         sub_color: stringField("subColor"),
         sub_font_family: stringField("subFontFamily"),
+        brightness: numberField("brightness"),
+        contrast: numberField("contrast"),
+        saturation: numberField("saturation"),
+        temperature: numberField("temperature"),
+        fade_in: numberField("fadeIn"),
+        fade_out: numberField("fadeOut"),
+        reverse: numberField("reverse"),
+        bg_blur: numberField("bgBlur"),
+        normalize: numberField("normalize"),
+        denoise: numberField("denoise"),
+        flip: stringField("flip"),
+        kf_scale_from: nullableNumberField("kfScaleFrom"),
+        kf_scale_to: nullableNumberField("kfScaleTo"),
+        kf_x_from: nullableNumberField("kfXFrom"),
+        kf_x_to: nullableNumberField("kfXTo"),
+        kf_y_from: nullableNumberField("kfYFrom"),
+        kf_y_to: nullableNumberField("kfYTo"),
       });
       sendJson(res, 200, { ok: true, clip: updated });
       return;
