@@ -9173,6 +9173,191 @@ A believable, high-retention product advertisement shot that can be edited direc
         ["ding", "🔔 Ding — thông báo"], ["pop", "🔘 Pop — bật lên"], ["whoosh", "💨 Whoosh — chuyển cảnh"],
         ["error", "⚠️ Error — sai/thiếu"], ["success", "✅ Success — hoàn thành"], ["click", "🖱️ Click — bấm nút"],
       ];
+
+      const TEXT_TEMPLATES = [
+        { name: "🎯 Hook vàng", sample: "Ngừng lướt! Xem cái này", size: 30, color: "#ffd60a", font: "Verdana, sans-serif", animation: "fade-in", posY: -30, duration: 3 },
+        { name: "🔥 Sale đỏ", sample: "GIẢM SỐC HÔM NAY", size: 28, color: "#ff4d2e", font: "Arial, sans-serif", animation: "slide-up", posY: -30, duration: 3 },
+        { name: "📰 Bản tin", sample: "Thông tin mới nhất hôm nay", size: 18, color: "#ffffff", font: "Arial, sans-serif", animation: "slide-left", posY: 35, duration: 4 },
+        { name: "💬 Chữ nổi trắng", sample: "Chữ dễ đọc trên mọi nền", size: 20, color: "#ffffff", font: "Verdana, sans-serif", animation: "fade-in", posY: 32, duration: 3 },
+        { name: "🌸 Hồng pastel", sample: "Dịu dàng mà nổi bật", size: 24, color: "#ffb7d5", font: "Georgia, serif", animation: "fade-in", posY: -20, duration: 3 },
+        { name: "❄️ Xanh băng", sample: "Mát mắt, hiện đại", size: 24, color: "#7dd3fc", font: "Verdana, sans-serif", animation: "slide-down", posY: -20, duration: 3 },
+        { name: "🖤 Tối giản", sample: "Ít chữ, đúng ý", size: 18, color: "#ffffff", font: "Segoe UI, Arial, sans-serif", animation: "none", posY: 35, duration: 3 },
+        { name: "🟢 Mint tươi", sample: "Tươi mới mỗi ngày", size: 24, color: "#7cffcb", font: "Arial, sans-serif", animation: "slide-up", posY: 0, duration: 3 },
+        { name: "🟠 Cam năng lượng", sample: "Nhanh tay kẻo hết!", size: 26, color: "#ffa940", font: "Verdana, sans-serif", animation: "fade-in", posY: -30, duration: 3 },
+        { name: "👑 Vàng hoàng gia", sample: "Đẳng cấp khác biệt", size: 26, color: "#f5c518", font: "Georgia, serif", animation: "slide-down", posY: -30, duration: 3 },
+        { name: "💜 Tím mộng", sample: "Nhẹ nhàng, mơ màng", size: 24, color: "#c4b5fd", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 3 },
+        { name: "⚡ Trắng lớn", sample: "NHÌN KỸ ĐI!", size: 28, color: "#ffffff", font: "Arial, sans-serif", animation: "slide-right", posY: -30, duration: 3 },
+      ];
+      const INTRO_TEMPLATES = [
+        { name: "🚀 Intro kênh", kind: "intro", text: "Chào mừng đến với kênh!", size: 30, color: "#ffd60a", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 2.5 },
+        { name: "⏱️ Đếm ngược 3-2-1", kind: "countdown", text: "", size: 64, color: "#ffffff", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 0.8 },
+        { name: "👋 Chào mở đầu", kind: "intro", text: "Xin chào mọi người!", size: 26, color: "#ffffff", font: "Verdana, sans-serif", animation: "slide-up", posY: -20, duration: 3 },
+        { name: "🎬 Outro Follow", kind: "outro", text: "Follow để xem thêm nhé!", size: 26, color: "#ffd60a", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, duration: 3 },
+        { name: "❤️ Outro cảm ơn", kind: "outro", text: "Cảm ơn bạn đã xem!", size: 24, color: "#ffffff", font: "Georgia, serif", animation: "fade-in", posY: 0, duration: 3 },
+        { name: "🛒 Outro mua hàng", kind: "outro", text: "Link mua hàng ở giỏ nhé!", size: 24, color: "#ff4d2e", font: "Arial, sans-serif", animation: "slide-up", posY: 30, duration: 3 },
+      ];
+      const FRAME_TEMPLATES = [["frame-gold", "Viền vàng"], ["frame-phone", "Khung điện thoại"], ["frame-neon", "Viền neon"]];
+      const PROJECT_TEMPLATES = [
+        { name: "Review sản phẩm 30s", desc: "Hook 3s → giới thiệu → CTA ở cuối", duration: 30, hook: "Ngừng lướt! Sản phẩm này đáng xem", cta: "Bấm giỏ hàng để xem giá" },
+        { name: "Kể chuyện 60s", desc: "Mở đầu gây tò mò → kết mở", duration: 60, hook: "Chuyện là thế này…", cta: "Follow để nghe phần tiếp theo" },
+        { name: "Trước – Sau", desc: "Khung TRƯỚC rồi SAU đối lập", duration: 20, hook: "TRƯỚC", cta: "SAU — khác hẳn chưa?" },
+        { name: "Top 5", desc: "Khung xếp hạng sẵn hook + kết", duration: 45, hook: "Top 5 đáng mua nhất", cta: "Bạn chọn số mấy? Comment nhé" },
+        { name: "Tin nhanh", desc: "Chữ bản tin ở phần dưới màn hình", duration: 30, hook: "TIN MỚI NHẤT", cta: "Theo dõi để cập nhật" },
+      ];
+      async function insertStyledTextClip({ text, size, color, font, animation, posY, startTime, duration }) {
+        const track = await findOrCreateTrack("text", "Text");
+        const data = await api(`/api/projects/${state.activeProjectId}/timeline/clips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trackId: track.id, label: text.slice(0, 24), textContent: text, startTime, duration }) });
+        await updateClipRemote(data.clip.id, { animation, subFontSize: size, subColor: color, subFontFamily: font, posY });
+        return data.clip;
+      }
+      async function applyTextTemplate(index) {
+        if (!(await ensureActiveProject())) return;
+        const tpl = TEXT_TEMPLATES[index];
+        const text = window.prompt("Nội dung chữ:", tpl.sample);
+        if (text == null) return;
+        pushUndoSnapshot();
+        try {
+          const clip = await insertStyledTextClip({ text: text.trim() || tpl.sample, size: tpl.size, color: tpl.color, font: tpl.font, animation: tpl.animation, posY: tpl.posY, startTime: state.timelinePlayhead || 0, duration: tpl.duration });
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          selectClip(clip.id);
+          toast("Đã chèn mẫu chữ vào timeline.");
+        } catch (error) { showError(error); }
+      }
+      async function applyIntroTemplate(index) {
+        if (!(await ensureActiveProject())) return;
+        const tpl = INTRO_TEMPLATES[index];
+        try {
+          if (tpl.kind === "countdown") {
+            pushUndoSnapshot();
+            for (let i = 0; i < 3; i++) await insertStyledTextClip({ text: String(3 - i), size: 64, color: "#ffffff", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, startTime: i * 0.8, duration: 0.8 });
+          } else {
+            const text = window.prompt("Nội dung chữ:", tpl.text);
+            if (text == null) return;
+            pushUndoSnapshot();
+            await insertStyledTextClip({ text: text.trim() || tpl.text, size: tpl.size, color: tpl.color, font: tpl.font, animation: tpl.animation, posY: tpl.posY, startTime: tpl.kind === "outro" ? timelineDuration() : 0, duration: tpl.duration });
+          }
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          toast("Đã chèn mẫu intro/outro.");
+        } catch (error) { showError(error); }
+      }
+      async function applyFrameTemplate(name) {
+        if (!(await ensureActiveProject())) return;
+        pushUndoSnapshot();
+        try {
+          const { asset } = await api(`/api/projects/${state.activeProjectId}/assets/from-library`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ libraryPath: `assets/frames/${name}.png` }) });
+          await loadTimeline(state.activeProjectId);
+          let track = (state.timelineTracks || []).find((t) => t.track_type === "overlay");
+          if (!track) {
+            const created = await api(`/api/projects/${state.activeProjectId}/timeline/tracks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "overlay", label: "Overlay" }) });
+            track = created.track;
+          }
+          await api(`/api/projects/${state.activeProjectId}/timeline/clips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trackId: track.id, label: asset.file_name, startTime: 0, duration: Math.max(1, timelineDuration()), sourceAssetId: asset.id }) });
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          toast("Đã chèn khung hình phủ toàn video.");
+        } catch (error) { showError(error); }
+      }
+      async function applyProjectTemplate(index) {
+        const tpl = PROJECT_TEMPLATES[index];
+        try {
+          const name = `${tpl.name} ${new Date().toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`;
+          const data = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectName: name, prompt: tpl.name, voiceId: state.selectedVoiceId || "", voiceSpeed: 1, ratio: "9:16", durationSec: tpl.duration, durationMode: "fixed", mode: "content" }) });
+          await loadProjects();
+          selectProject(data.project);
+          await loadTimeline(state.activeProjectId);
+          await insertStyledTextClip({ text: tpl.hook, size: 28, color: "#ffd60a", font: "Verdana, sans-serif", animation: "fade-in", posY: -30, startTime: 0, duration: 3 });
+          await insertStyledTextClip({ text: tpl.cta, size: 20, color: "#ffffff", font: "Arial, sans-serif", animation: "fade-in", posY: 35, startTime: Math.max(4, tpl.duration - 5), duration: 4 });
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          switchPage("timeline");
+          toast(`Đã tạo dự án mẫu "${tpl.name}" — thêm video/voice của bạn vào là xong.`);
+        } catch (error) { showError(error); }
+      }
+      function myClipTemplates() { try { return JSON.parse(localStorage.getItem("my-clip-templates") || "[]"); } catch { return []; } }
+      function clipStyleFields(clip) {
+        return { animation: clip.animation || "none", brightness: clip.brightness ?? 100, contrast: clip.contrast ?? 100, saturation: clip.saturation ?? 100, temperature: clip.temperature ?? 0, fadeIn: clip.fade_in ?? 0, fadeOut: clip.fade_out ?? 0, flip: clip.flip || "none", reverse: clip.reverse ?? 0, bgBlur: clip.bg_blur ?? 0, normalize: clip.normalize ?? 0, denoise: clip.denoise ?? 0, speed: clip.speed ?? 1, scale: clip.scale ?? 100, subFontSize: clip.sub_font_size ?? 18, subColor: clip.sub_color || "#ffffff", subFontFamily: clip.sub_font_family || "Segoe UI, Arial, sans-serif" };
+      }
+      function saveMyTemplate() {
+        const clip = (state.timelineClips || []).find((c) => c.id === state.selectedClipId);
+        if (!clip) return toast("Hãy chọn 1 clip trên timeline trước.");
+        const name = window.prompt("Tên mẫu của bạn:", clip.label || "Mẫu của tôi");
+        if (name == null) return;
+        const list = myClipTemplates();
+        list.push({ id: String(Date.now()), name: name.trim() || "Mẫu của tôi", fields: clipStyleFields(clip) });
+        localStorage.setItem("my-clip-templates", JSON.stringify(list));
+        renderTemplateLibrary();
+        toast("Đã lưu mẫu — chọn clip khác rồi bấm Áp dụng để dùng lại định dạng này.");
+      }
+      async function applyMyTemplate(id) {
+        const tpl = myClipTemplates().find((t) => t.id === id);
+        const clip = (state.timelineClips || []).find((c) => c.id === state.selectedClipId);
+        if (!tpl) return;
+        if (!clip) return toast("Hãy chọn 1 clip trên timeline để áp mẫu.");
+        try {
+          await updateClipRemote(clip.id, tpl.fields);
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          toast(`Đã áp mẫu "${tpl.name}" vào clip đang chọn.`);
+        } catch (error) { showError(error); }
+      }
+      function deleteMyTemplate(id) {
+        localStorage.setItem("my-clip-templates", JSON.stringify(myClipTemplates().filter((t) => t.id !== id)));
+        renderTemplateLibrary();
+      }
+      async function karaokeSplitSubtitles() {
+        if (!(await ensureActiveProject())) return;
+        const track = (state.timelineTracks || []).find((t) => t.track_type === "subtitle");
+        if (!track) return toast("Chưa có track phụ đề.");
+        const clips = (state.timelineClips || []).filter((c) => c.track_id === track.id).sort((a, b) => a.start_time - b.start_time);
+        const jobs = [];
+        clips.forEach((clip) => {
+          const sentences = ((clip.text_content || clip.label || "").match(/[^.!?…]+[.!?…]*/g) || []).map((s) => s.trim()).filter(Boolean);
+          if (sentences.length >= 2) jobs.push({ clip, sentences });
+        });
+        if (!jobs.length) return toast("Không có clip phụ đề dài nào để chia — các clip hiện tại đã là câu ngắn.");
+        pushUndoSnapshot();
+        try {
+          let made = 0;
+          for (const { clip, sentences } of jobs) {
+            await api(`/api/timeline-clips/${clip.id}`, { method: "DELETE" });
+            const totalChars = sentences.reduce((sum, s) => sum + s.length, 0) || 1;
+            let cursor = Number(clip.start_time || 0);
+            for (const sentence of sentences) {
+              const dur = Math.max(0.8, Math.round(Number(clip.duration || 3) * (sentence.length / totalChars) * 10) / 10);
+              await api(`/api/projects/${state.activeProjectId}/timeline/clips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trackId: track.id, label: sentence.slice(0, 24), textContent: sentence, startTime: Math.round(cursor * 10) / 10, duration: dur }) });
+              cursor += dur;
+              made += 1;
+            }
+          }
+          await loadTimeline(state.activeProjectId, { keepSelection: true });
+          toast(`Đã chia phụ đề thành ${made} câu ngắn kiểu karaoke.`);
+        } catch (error) { showError(error); }
+      }
+      function renderTemplateLibrary() {
+        const body = $("#templateLibraryBody");
+        if (!body) return;
+        const card = (attrs, title, sub) => `<button class="btn" style="text-align:left;height:auto;padding:8px 10px;" ${attrs}><strong style="display:block;font-size:12.5px;">${title}</strong><span class="tiny">${sub}</span></button>`;
+        body.innerHTML = `
+          <p class="tiny" style="font-weight:600;margin:8px 0 6px;">📝 Mẫu chữ — chèn tại vị trí playhead</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">${TEXT_TEMPLATES.map((t, i) => card(`data-tpl-text="${i}"`, t.name, t.sample)).join("")}</div>
+          <p class="tiny" style="font-weight:600;margin:12px 0 6px;">🎬 Intro / Outro</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">${INTRO_TEMPLATES.map((t, i) => card(`data-tpl-intro="${i}"`, t.name, t.kind === "outro" ? "Chèn ở cuối video" : t.kind === "countdown" ? "3 số đếm ở đầu video" : "Chèn ở đầu video")).join("")}</div>
+          <p class="tiny" style="font-weight:600;margin:12px 0 6px;">🖼️ Khung hình — phủ toàn cảnh</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">${FRAME_TEMPLATES.map(([name, label]) => `<div style="text-align:center;width:64px;"><img src="assets/frames/${name}.png" alt="${label}" width="36" height="64" style="display:block;margin:0 auto 4px;object-fit:cover;border-radius:4px;background:#111827;"><button class="btn" style="padding:3px 6px;font-size:11px;width:100%;" data-tpl-frame="${name}" title="${label}">➕</button><div class="tiny">${label}</div></div>`).join("")}</div>
+          <p class="tiny" style="font-weight:600;margin:12px 0 6px;">🗂️ Mẫu bố cục dự án — tạo dự án có sẵn khung chữ</p>
+          <div style="display:grid;grid-template-columns:1fr;gap:6px;">${PROJECT_TEMPLATES.map((t, i) => card(`data-tpl-project="${i}"`, t.name, t.desc)).join("")}</div>
+          <p class="tiny" style="font-weight:600;margin:12px 0 6px;">💾 Mẫu của tôi — lưu định dạng của 1 clip để dùng lại</p>
+          <button class="btn" id="saveMyTemplateButton" type="button" style="width:100%;">💾 Lưu định dạng clip đang chọn thành mẫu</button>
+          <div style="display:grid;gap:6px;margin-top:6px;">${myClipTemplates().map((t) => `<div style="display:flex;gap:6px;align-items:center;"><span class="tiny" style="flex:1;">${t.name}</span><button class="btn" data-tpl-apply="${t.id}">Áp vào clip đang chọn</button><button class="btn" data-tpl-del="${t.id}">Xóa</button></div>`).join("") || '<p class="tiny">Chưa có mẫu nào — chỉnh đẹp 1 clip rồi bấm Lưu.</p>'}</div>
+          <p class="tiny" style="font-weight:600;margin:12px 0 6px;">🎤 Công cụ phụ đề</p>
+          <button class="btn" id="karaokeSplitButton" type="button" style="width:100%;">🎤 Chia phụ đề dài thành từng câu (kiểu karaoke)</button>`;
+        body.querySelectorAll("[data-tpl-text]").forEach((b) => b.addEventListener("click", () => applyTextTemplate(Number(b.dataset.tplText))));
+        body.querySelectorAll("[data-tpl-intro]").forEach((b) => b.addEventListener("click", () => applyIntroTemplate(Number(b.dataset.tplIntro))));
+        body.querySelectorAll("[data-tpl-frame]").forEach((b) => b.addEventListener("click", () => applyFrameTemplate(b.dataset.tplFrame)));
+        body.querySelectorAll("[data-tpl-project]").forEach((b) => b.addEventListener("click", () => applyProjectTemplate(Number(b.dataset.tplProject))));
+        body.querySelectorAll("[data-tpl-apply]").forEach((b) => b.addEventListener("click", () => applyMyTemplate(b.dataset.tplApply)));
+        body.querySelectorAll("[data-tpl-del]").forEach((b) => b.addEventListener("click", () => deleteMyTemplate(b.dataset.tplDel)));
+        body.querySelector("#saveMyTemplateButton")?.addEventListener("click", saveMyTemplate);
+        body.querySelector("#karaokeSplitButton")?.addEventListener("click", karaokeSplitSubtitles);
+      }
+
       function renderBuiltinLibrary() {
         const stickerGrid = $("#builtinStickerGrid");
         if (stickerGrid) {
@@ -9229,6 +9414,7 @@ A believable, high-retention product advertisement shot that can be edited direc
         if (btn) apInsertBuiltinAsset(btn.dataset.insertSfx, "sfx");
       });
       renderBuiltinLibrary();
+      renderTemplateLibrary();
 
       // ---------- Timeline: lăn chuột để cuộn ngang (trước đây không có) ----------
       // Gắn 1 lần — .timeline-v3 là khung tĩnh, không bị vẽ lại mỗi lần
