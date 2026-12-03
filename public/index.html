@@ -2020,7 +2020,7 @@
               </div>
               <audio id="adhocVoicePlayer" style="display:none;width:100%;margin-top:8px;" controls></audio>
               <div id="adhocVoiceProgress" style="display:none;margin-top:10px;">
-                <div style="display:flex;align-items:center;gap:8px;"><span class="spinner"></span><span class="tiny" id="adhocVoiceProgressText" style="font-weight:600;">Đang tạo voice… 0%</span></div>
+                <div style="display:flex;align-items:center;gap:8px;"><span class="spinner"></span><span class="tiny" id="adhocVoiceProgressText" style="font-weight:600;">Đang tạo voice… 0%</span><button class="btn" id="adhocVoiceCancelButton" type="button" style="margin-left:auto;min-height:30px;padding:0 10px;font-size:12px;">Hủy tạo</button></div>
                 <div style="height:8px;border-radius:99px;background:rgba(127,127,127,0.25);overflow:hidden;margin-top:6px;"><div id="adhocVoiceProgressBar" style="height:100%;width:0%;background:linear-gradient(90deg,#0f766e,#14b8a6);transition:width 0.3s ease;"></div></div>
               </div>
             </div>
@@ -6877,17 +6877,27 @@
           if (progressBox) progressBox.style.display = "block";
           if (progressBar) progressBar.style.width = `${pct}%`;
           if (progressText) progressText.textContent = `Đang tạo voice… ${pct}%`;
+          const cancelBtn = $("#adhocVoiceCancelButton");
+          if (cancelBtn) cancelBtn.style.display = pct >= 100 ? "none" : "inline-block";
         };
         setProgress(0);
         try {
           // Job-based flow: start, poll real per-chunk progress, then fetch
           // the finished MP3 — drives the spinner + % display above.
           const started = await api("/api/voices/generate-adhoc/start", { method: "POST", body: JSON.stringify({ voiceId, text, speed }) });
+          state.adhocVoiceJobId = started.jobId;
           let status = started;
           while (status.status === "running") {
             await new Promise((r) => setTimeout(r, 700));
             status = await api(`/api/voices/generate-adhoc/status/${started.jobId}`);
+            if (status.status === "cancelled") break;
             setProgress(status.progress || 0);
+          }
+          if (status.status === "cancelled") {
+            if (progressText) progressText.textContent = "Đã hủy — các đoạn đã đọc được giữ lại, bấm Tạo lại với đúng nội dung này sẽ tiếp tục từ đó.";
+            const cancelBtn = $("#adhocVoiceCancelButton");
+            if (cancelBtn) cancelBtn.style.display = "none";
+            return;
           }
           if (status.status !== "done") throw { error: status.error || "Tạo giọng đọc thất bại." };
           setProgress(100);
@@ -6917,6 +6927,15 @@
         } finally {
           button.disabled = false;
           button.textContent = "🎙️ Tạo voice từ text này";
+        }
+      });
+      $("#adhocVoiceCancelButton")?.addEventListener("click", async () => {
+        const jobId = state.adhocVoiceJobId;
+        if (!jobId) return;
+        try {
+          await api(`/api/voices/generate-adhoc/cancel/${jobId}`, { method: "POST" });
+        } catch (error) {
+          showError(error);
         }
       });
       $("#adhocVoiceDriveButton")?.addEventListener("click", async () => {
