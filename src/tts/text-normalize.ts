@@ -15,7 +15,12 @@
  *   2. Any other all-caps ASCII token of 2+ letters is spelled out with
  *      Vietnamese letter names (TPCN → "tê pê cê nờ") — the owner's
  *      requested default for Vietnamese abbreviations.
- *   3. A tiny respell list for common English sales words in lowercase
+ *   3. Dotted abbreviations are the owner's explicit marker: writing
+ *      "C.A" (all-caps, dots between letters) means "read this as an
+ *      abbreviation" and is spelled with ENGLISH letter names
+ *      (C.A → "xi ây", A.I → "ây ai"). Only all-caps dotted forms count,
+ *      so Vietnamese dotted abbreviations like "v.v" stay untouched.
+ *   4. A tiny respell list for common English sales words in lowercase
  *      (sale → "seo"). Every entry was checked to NOT be a Vietnamese
  *      word, so normal Vietnamese text is never rewritten by this tier.
  *
@@ -40,6 +45,7 @@ export const LETTER_NAMES: Record<string, string> = {
 /** All-caps token → how it should actually be spoken. Wins over spelling. */
 export const SPEECH_EXCEPTIONS: Record<string, string> = {
   AI: "ây ai",
+  CA: "ca",
   IT: "ai ti",
   TPHCM: "thành phố Hồ Chí Minh",
   "VNĐ": "việt nam đồng",
@@ -76,9 +82,26 @@ export function spellAbbreviation(word: string): string {
   return [...word].map((ch) => LETTER_NAMES[ch] ?? ch.toLowerCase()).join(" ");
 }
 
+/** English letter names as Vietnamese speakers say them — used only for
+ *  dotted abbreviations (C.A → "xi ây"), the owner's explicit marker. */
+export const ENGLISH_LETTER_NAMES: Record<string, string> = {
+  A: "ây", B: "bi", C: "xi", D: "đi", E: "i", F: "ép", G: "di", H: "ếch",
+  I: "ai", J: "dây", K: "kây", L: "eo", M: "em", N: "en", O: "âu", P: "pi",
+  Q: "kiu", R: "a", S: "ét", T: "ti", U: "iu", V: "vi", W: "đáp liu",
+  X: "ếch xì", Y: "oai", Z: "di",
+};
+
+export function spellAbbreviationEnglish(word: string): string {
+  return [...word].map((ch) => ENGLISH_LETTER_NAMES[ch] ?? ch.toLowerCase()).join(" ");
+}
+
 export function normalizeTextForSpeech(input: string): string {
   const text = input.normalize("NFC");
-  return text.replace(/[\p{L}]+/gu, (token) => {
+  return text.replace(/\b[A-Za-z](?:\.[A-Za-z])+\b|[\p{L}]+/gu, (token) => {
+    if (token.includes(".")) {
+      if (token !== token.toUpperCase()) return token;
+      return spellAbbreviationEnglish(token.replace(/\./g, "").toUpperCase());
+    }
     if (token.length >= 2 && token === token.toUpperCase()) {
       const exception = SPEECH_EXCEPTIONS[token];
       if (exception) return exception;
