@@ -4595,6 +4595,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         kf_x_to: nullableNumberField("kfXTo"),
         kf_y_from: nullableNumberField("kfYFrom"),
         kf_y_to: nullableNumberField("kfYTo"),
+        freeze: numberField("freeze"),
+        fx_effect: stringField("fxEffect"),
+        speed_mode: stringField("speedMode"),
+        voice_fx: stringField("voiceFx"),
+        eq_preset: stringField("eqPreset"),
       });
       sendJson(res, 200, { ok: true, clip: updated });
       return;
