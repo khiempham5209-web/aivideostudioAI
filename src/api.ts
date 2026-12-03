@@ -3416,6 +3416,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const speed = Math.min(2, Math.max(0.5, Number((body as { speed?: unknown }).speed) || 1));
       const adhocDir = resolve("storage", "voice-adhoc");
       await mkdir(adhocDir, { recursive: true });
+      // Temp-storage hygiene (owner's rule: generated voices are not kept
+      // on the server — download them or push them to Drive, otherwise
+      // they are cleared): opportunistically remove adhoc files older
+      // than 24h on each call.
+      try {
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        for (const name of await readdir(adhocDir)) {
+          const p = join(adhocDir, name);
+          const s = await stat(p).catch(() => null);
+          if (s && s.mtimeMs < cutoff) await rm(p, { force: true }).catch(() => {});
+        }
+      } catch { /* best-effort sweep */ }
       const textHash = createHash("sha1").update(`${voice.id}:${speed}:${text}`).digest("hex").slice(0, 16);
       const outPath = join(adhocDir, `${textHash}.mp3`);
       try {
@@ -3433,6 +3445,54 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         res.end(audioBuffer);
       } catch (error) {
         sendJson(res, 502, { error: `Tạo giọng đọc thất bại: ${error instanceof Error ? error.message : String(error)}` });
+      }
+      return;
+    }
+
+    // Push a standalone generated voice (the same cache file
+    // /api/voices/generate-adhoc produces) to the user's Google Drive,
+    // then delete the local temp copy — generated voices are not kept on
+    // the server: download them or push them to Drive, otherwise they
+    // expire via the 24h sweep in generate-adhoc.
+    if (req.method === "POST" && url.pathname === "/api/voices/adhoc-drive-upload") {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const body = await readJsonBody(req);
+      const voiceId = String((body as { voiceId?: unknown }).voiceId || "");
+      const voice = getEffectiveVoiceOptions().find((item) => item.id === voiceId);
+      if (!voice) {
+        sendJson(res, 404, { error: "Voice not found" });
+        return;
+      }
+      const rawText = typeof (body as { text?: unknown }).text === "string" ? (body as { text: string }).text : "";
+      const text = rawText.trim().slice(0, 8000);
+      if (!text) {
+        sendJson(res, 400, { error: "Chưa có văn bản để tạo giọng đọc." });
+        return;
+      }
+      const speed = Math.min(2, Math.max(0.5, Number((body as { speed?: unknown }).speed) || 1));
+      const refreshToken = getGoogleRefreshToken(user.email);
+      if (!refreshToken) {
+        sendJson(res, 401, { error: "Chưa kết nối Google Drive. Vào Cài đặt → Kết nối Google Drive trước.", code: "DRIVE_NOT_CONNECTED" });
+        return;
+      }
+      const adhocDir = resolve("storage", "voice-adhoc");
+      await mkdir(adhocDir, { recursive: true });
+      const textHash = createHash("sha1").update(`${voice.id}:${speed}:${text}`).digest("hex").slice(0, 16);
+      const outPath = join(adhocDir, `${textHash}.mp3`);
+      try {
+        if (!existsSync(outPath)) {
+          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed });
+          await client.generate(text, outPath);
+        }
+        const accessToken = await getDriveAccessToken(refreshToken);
+        const folderId = await ensureDriveFolder(accessToken, user.email);
+        const uploaded = await uploadFileToDrive(accessToken, folderId, outPath, `voice-${voice.id}-${textHash}.mp3`);
+        // Local temp copy has served its purpose — clear it (owner's rule).
+        await rm(outPath, { force: true }).catch(() => {});
+        sendJson(res, 200, { ok: true, driveFileId: uploaded.id, driveLink: uploaded.webViewLink });
+      } catch (error) {
+        sendJson(res, 502, { error: `Đẩy voice lên Drive thất bại: ${error instanceof Error ? error.message : String(error)}` });
       }
       return;
     }
