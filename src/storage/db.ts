@@ -282,6 +282,23 @@ export interface TimelineClipRecord {
   sub_font_size: number;
   sub_color: string;
   sub_font_family: string;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  temperature: number;
+  fade_in: number;
+  fade_out: number;
+  reverse: number;
+  bg_blur: number;
+  normalize: number;
+  denoise: number;
+  flip: string;
+  kf_scale_from: number | null;
+  kf_scale_to: number | null;
+  kf_x_from: number | null;
+  kf_x_to: number | null;
+  kf_y_from: number | null;
+  kf_y_to: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -549,6 +566,23 @@ db.exec(`
     sub_font_size REAL NOT NULL DEFAULT 16,
     sub_color TEXT NOT NULL DEFAULT '#ffffff',
     sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif',
+    brightness REAL NOT NULL DEFAULT 100,
+    contrast REAL NOT NULL DEFAULT 100,
+    saturation REAL NOT NULL DEFAULT 100,
+    temperature REAL NOT NULL DEFAULT 0,
+    fade_in REAL NOT NULL DEFAULT 0,
+    fade_out REAL NOT NULL DEFAULT 0,
+    reverse INTEGER NOT NULL DEFAULT 0,
+    bg_blur INTEGER NOT NULL DEFAULT 0,
+    normalize INTEGER NOT NULL DEFAULT 0,
+    denoise INTEGER NOT NULL DEFAULT 0,
+    flip TEXT NOT NULL DEFAULT 'none',
+    kf_scale_from REAL,
+    kf_scale_to REAL,
+    kf_x_from REAL,
+    kf_x_to REAL,
+    kf_y_from REAL,
+    kf_y_to REAL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(track_id) REFERENCES timeline_tracks(id),
@@ -572,6 +606,23 @@ for (const statement of [
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_size REAL NOT NULL DEFAULT 16",
   "ALTER TABLE timeline_clips ADD COLUMN sub_color TEXT NOT NULL DEFAULT '#ffffff'",
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif'",
+  "ALTER TABLE timeline_clips ADD COLUMN brightness REAL NOT NULL DEFAULT 100",
+  "ALTER TABLE timeline_clips ADD COLUMN contrast REAL NOT NULL DEFAULT 100",
+  "ALTER TABLE timeline_clips ADD COLUMN saturation REAL NOT NULL DEFAULT 100",
+  "ALTER TABLE timeline_clips ADD COLUMN temperature REAL NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN fade_in REAL NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN fade_out REAL NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN reverse INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN bg_blur INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN normalize INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN denoise INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE timeline_clips ADD COLUMN flip TEXT NOT NULL DEFAULT 'none'",
+  "ALTER TABLE timeline_clips ADD COLUMN kf_scale_from REAL",
+  "ALTER TABLE timeline_clips ADD COLUMN kf_scale_to REAL",
+  "ALTER TABLE timeline_clips ADD COLUMN kf_x_from REAL",
+  "ALTER TABLE timeline_clips ADD COLUMN kf_x_to REAL",
+  "ALTER TABLE timeline_clips ADD COLUMN kf_y_from REAL",
+  "ALTER TABLE timeline_clips ADD COLUMN kf_y_to REAL",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_pos_x REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_pos_y REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_width_pct REAL NOT NULL DEFAULT 70",
@@ -916,6 +967,23 @@ async function initPostgresMirror() {
         sub_font_size DOUBLE PRECISION NOT NULL DEFAULT 16,
         sub_color TEXT NOT NULL DEFAULT '#ffffff',
         sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif',
+        brightness DOUBLE PRECISION NOT NULL DEFAULT 100,
+        contrast DOUBLE PRECISION NOT NULL DEFAULT 100,
+        saturation DOUBLE PRECISION NOT NULL DEFAULT 100,
+        temperature DOUBLE PRECISION NOT NULL DEFAULT 0,
+        fade_in DOUBLE PRECISION NOT NULL DEFAULT 0,
+        fade_out DOUBLE PRECISION NOT NULL DEFAULT 0,
+        reverse INTEGER NOT NULL DEFAULT 0,
+        bg_blur INTEGER NOT NULL DEFAULT 0,
+        normalize INTEGER NOT NULL DEFAULT 0,
+        denoise INTEGER NOT NULL DEFAULT 0,
+        flip TEXT NOT NULL DEFAULT 'none',
+        kf_scale_from DOUBLE PRECISION,
+        kf_scale_to DOUBLE PRECISION,
+        kf_x_from DOUBLE PRECISION,
+        kf_x_to DOUBLE PRECISION,
+        kf_y_from DOUBLE PRECISION,
+        kf_y_to DOUBLE PRECISION,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1030,6 +1098,23 @@ async function initPostgresMirror() {
     { label: "timeline_clips.sub_font_size", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS sub_font_size DOUBLE PRECISION NOT NULL DEFAULT 16` },
     { label: "timeline_clips.sub_color", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS sub_color TEXT NOT NULL DEFAULT '#ffffff'` },
     { label: "timeline_clips.sub_font_family", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif'` },
+    { label: "timeline_clips.brightness", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS brightness DOUBLE PRECISION NOT NULL DEFAULT 100` },
+    { label: "timeline_clips.contrast", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS contrast DOUBLE PRECISION NOT NULL DEFAULT 100` },
+    { label: "timeline_clips.saturation", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS saturation DOUBLE PRECISION NOT NULL DEFAULT 100` },
+    { label: "timeline_clips.temperature", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS temperature DOUBLE PRECISION NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.fade_in", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS fade_in DOUBLE PRECISION NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.fade_out", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS fade_out DOUBLE PRECISION NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.reverse", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS reverse INTEGER NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.bg_blur", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS bg_blur INTEGER NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.normalize", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS normalize INTEGER NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.denoise", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS denoise INTEGER NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.flip", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS flip TEXT NOT NULL DEFAULT 'none'` },
+    { label: "timeline_clips.kf_scale_from", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_scale_from DOUBLE PRECISION` },
+    { label: "timeline_clips.kf_scale_to", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_scale_to DOUBLE PRECISION` },
+    { label: "timeline_clips.kf_x_from", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_x_from DOUBLE PRECISION` },
+    { label: "timeline_clips.kf_x_to", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_x_to DOUBLE PRECISION` },
+    { label: "timeline_clips.kf_y_from", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_y_from DOUBLE PRECISION` },
+    { label: "timeline_clips.kf_y_to", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_y_to DOUBLE PRECISION` },
     { label: "timeline_tracks.sub_pos_x", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_pos_x DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_pos_y", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_pos_y DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_width_pct", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_width_pct DOUBLE PRECISION NOT NULL DEFAULT 70` },
@@ -2087,19 +2172,41 @@ export function createClip(data: {
     sub_font_size: 16,
     sub_color: "#ffffff",
     sub_font_family: "Segoe UI, Arial, sans-serif",
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+    temperature: 0,
+    fade_in: 0,
+    fade_out: 0,
+    reverse: 0,
+    bg_blur: 0,
+    normalize: 0,
+    denoise: 0,
+    flip: "none",
+    kf_scale_from: null,
+    kf_scale_to: null,
+    kf_x_from: null,
+    kf_x_to: null,
+    kf_y_from: null,
+    kf_y_to: null,
     created_at: created,
     updated_at: created,
   };
   db.prepare(`
     INSERT INTO timeline_clips
     (id, track_id, project_id, scene_id, source_asset_id, label, text_content, start_time, duration, trim_in, trim_out,
-     pos_x, pos_y, scale, rotation, opacity, volume, speed, animation, sub_font_size, sub_color, sub_font_family, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     pos_x, pos_y, scale, rotation, opacity, volume, speed, animation, sub_font_size, sub_color, sub_font_family,
+     brightness, contrast, saturation, temperature, fade_in, fade_out, reverse, bg_blur, normalize, denoise, flip,
+     kf_scale_from, kf_scale_to, kf_x_from, kf_x_to, kf_y_from, kf_y_to, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     row.id, row.track_id, row.project_id, row.scene_id, row.source_asset_id, row.label, row.text_content,
     row.start_time, row.duration, row.trim_in, row.trim_out,
     row.pos_x, row.pos_y, row.scale, row.rotation, row.opacity, row.volume, row.speed, row.animation,
     row.sub_font_size, row.sub_color, row.sub_font_family,
+    row.brightness, row.contrast, row.saturation, row.temperature, row.fade_in, row.fade_out,
+    row.reverse, row.bg_blur, row.normalize, row.denoise, row.flip,
+    row.kf_scale_from, row.kf_scale_to, row.kf_x_from, row.kf_x_to, row.kf_y_from, row.kf_y_to,
     row.created_at, row.updated_at,
   );
   mirrorUpsert("timeline_clips", row as unknown as DbRow, "id");
@@ -2130,6 +2237,23 @@ export function updateClip(
       | "sub_font_size"
       | "sub_color"
       | "sub_font_family"
+      | "brightness"
+      | "contrast"
+      | "saturation"
+      | "temperature"
+      | "fade_in"
+      | "fade_out"
+      | "reverse"
+      | "bg_blur"
+      | "normalize"
+      | "denoise"
+      | "flip"
+      | "kf_scale_from"
+      | "kf_scale_to"
+      | "kf_x_from"
+      | "kf_x_to"
+      | "kf_y_from"
+      | "kf_y_to"
     >
   >,
 ): TimelineClipRecord | undefined {
@@ -2141,12 +2265,18 @@ export function updateClip(
     UPDATE timeline_clips
     SET track_id = ?, label = ?, text_content = ?, source_asset_id = ?, start_time = ?, duration = ?, trim_in = ?, trim_out = ?,
         pos_x = ?, pos_y = ?, scale = ?, rotation = ?, opacity = ?, volume = ?, speed = ?, animation = ?,
-        sub_font_size = ?, sub_color = ?, sub_font_family = ?, updated_at = ?
+        sub_font_size = ?, sub_color = ?, sub_font_family = ?,
+        brightness = ?, contrast = ?, saturation = ?, temperature = ?, fade_in = ?, fade_out = ?,
+        reverse = ?, bg_blur = ?, normalize = ?, denoise = ?, flip = ?,
+        kf_scale_from = ?, kf_scale_to = ?, kf_x_from = ?, kf_x_to = ?, kf_y_from = ?, kf_y_to = ?, updated_at = ?
     WHERE id = ?
   `).run(
     next.track_id, next.label, next.text_content, next.source_asset_id, next.start_time, next.duration, next.trim_in, next.trim_out,
     next.pos_x, next.pos_y, next.scale, next.rotation, next.opacity, next.volume, next.speed, next.animation,
-    next.sub_font_size, next.sub_color, next.sub_font_family, next.updated_at,
+    next.sub_font_size, next.sub_color, next.sub_font_family,
+    next.brightness, next.contrast, next.saturation, next.temperature, next.fade_in, next.fade_out,
+    next.reverse, next.bg_blur, next.normalize, next.denoise, next.flip,
+    next.kf_scale_from, next.kf_scale_to, next.kf_x_from, next.kf_x_to, next.kf_y_from, next.kf_y_to, next.updated_at,
     clipId,
   );
   mirrorUpsert("timeline_clips", next as unknown as DbRow, "id");
@@ -2170,6 +2300,16 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
     duration: current.duration - offset,
     trimIn: current.trim_in + offset,
     trimOut: current.trim_out,
+  });
+  // The right half inherits the look/sound settings of the original clip
+  // (createClip starts from defaults) — keyframes are dropped on split
+  // because their 2 points span the original, un-split duration.
+  updateClip(right.id, {
+    pos_x: current.pos_x, pos_y: current.pos_y, scale: current.scale, rotation: current.rotation,
+    opacity: current.opacity, volume: current.volume, speed: current.speed, animation: current.animation,
+    brightness: current.brightness, contrast: current.contrast, saturation: current.saturation,
+    temperature: current.temperature, reverse: current.reverse, bg_blur: current.bg_blur,
+    normalize: current.normalize, denoise: current.denoise, flip: current.flip,
   });
   return { left, right };
 }
