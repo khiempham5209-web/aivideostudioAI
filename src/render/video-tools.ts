@@ -208,12 +208,46 @@ export async function concatVideos(clipPaths: string[], outPath: string): Promis
  * Mux an audio track onto a silent video. The video length wins (no -shortest),
  * so an outro visual hold past the end of narration is preserved as silent tail.
  */
+export interface SubtitleStyleInput {
+  fontFamily?: string;
+  fontSizePx?: number;
+  color?: string;
+  bgColor?: string;
+  strokeWidth?: number;
+  strokeColor?: string;
+}
+
+function parseColourParts(input?: string): { r: number; g: number; b: number; a: number } {
+  const fallback = { r: 255, g: 255, b: 255, a: 1 };
+  if (!input) return fallback;
+  const s = input.trim();
+  const hex = s.match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+  }
+  const rgba = s.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgba) {
+    const parts = rgba[1].split(",").map((x) => Number(x.trim()));
+    if (parts.length >= 3) return { r: parts[0] || 0, g: parts[1] || 0, b: parts[2] || 0, a: parts.length >= 4 ? Math.min(1, Math.max(0, parts[3])) : 1 };
+  }
+  return fallback;
+}
+
+function toAssColour(input: string | undefined, alphaOverride?: number): string {
+  const { r, g, b, a } = parseColourParts(input);
+  const alpha = Math.round((1 - (alphaOverride ?? a)) * 255);
+  const h2 = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0").toUpperCase();
+  return `&H${h2(alpha)}${h2(b)}${h2(g)}${h2(r)}&`;
+}
+
 export async function muxAudioOntoVideo(
   videoPath: string,
   audioPath: string,
   outPath: string,
   subtitlePath?: string,
   aspect: "16:9" | "9:16" | "1:1" = "9:16",
+  subtitleStyle?: SubtitleStyleInput,
 ): Promise<void> {
   const args = [
     "-y",
@@ -241,11 +275,33 @@ export async function muxAudioOntoVideo(
     // against that (much smaller) default and comes out several times too
     // large on our actual 1080x1920/1920x1080 output, burying the frame.
     const [w, h] = ASPECT_RESOLUTION[aspect];
-    const fontSize = Math.round(h * 0.032);
     const escapedSubtitle = resolve(subtitlePath).replace(/\\/g, "/").replace(/:/g, "\\:");
+    // The preview's canonical frame height is 660px (the bounded preview
+    // wrap) — Inspector subtitle sizes are CSS px at that scale, so render
+    // sizes scale by h/660 to look the same in the exported video.
+    const scale = h / 660;
+    let forceStyle: string;
+    if (subtitleStyle) {
+      const fontName = (subtitleStyle.fontFamily || "Arial").split(",")[0].replace(/["']/g, "").trim() || "Arial";
+      const fontSize = Math.max(10, Math.round((subtitleStyle.fontSizePx || 16) * scale));
+      const bg = parseColourParts(subtitleStyle.bgColor);
+      const useBox = bg.a > 0.02;
+      const primary = toAssColour(subtitleStyle.color || "#ffffff", 1);
+      const back = toAssColour(subtitleStyle.bgColor, bg.a);
+      const outlineColour = toAssColour(subtitleStyle.strokeColor || "#000000", 1);
+      const outline = useBox ? 0 : Math.max(0, Math.round((subtitleStyle.strokeWidth ?? 2) * scale * 10) / 10);
+      const shadow = useBox ? 0 : 1;
+      // MarginV stays at the long-proven 60: in libass's SRT script space a
+      // larger MarginV throws the text far up the frame (verified by frame
+      // extraction), so the preview's drag offset is not mapped onto it.
+      forceStyle = `FontName=${fontName},FontSize=${fontSize},PrimaryColour=${primary},OutlineColour=${outlineColour},BackColour=${back},BorderStyle=${useBox ? 3 : 1},Outline=${outline},Shadow=${shadow},Alignment=2,MarginV=60`;
+    } else {
+      const fontSize = Math.round(h * 0.032);
+      forceStyle = `FontName=Arial,FontSize=${fontSize},PrimaryColour=&H00FFFFFF&,OutlineColour=&H80000000&,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=60`;
+    }
     args.push(
       "-vf",
-      `subtitles='${escapedSubtitle}':original_size=${w}x${h}:force_style='FontName=Arial,FontSize=${fontSize},PrimaryColour=&H00FFFFFF&,OutlineColour=&H80000000&,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=60'`,
+      `subtitles='${escapedSubtitle}':original_size=${w}x${h}:force_style='${forceStyle}'`,
       "-c:v", "libx264",
       "-preset", "veryfast",
       "-crf", "23",

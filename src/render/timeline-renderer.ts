@@ -127,7 +127,24 @@ export async function renderProjectTimeline(
 
   report("Ghép video + audio + subtitle", 90);
   const videoPath = join(outputDir, "video.mp4");
-  await muxAudioOntoVideo(silentVideoPath, audioPath, videoPath, subtitlePath ?? undefined);
+  const subtitleTrack = tracks.find((t) => t.track_type === "subtitle");
+  await muxAudioOntoVideo(
+    silentVideoPath,
+    audioPath,
+    videoPath,
+    subtitlePath ?? undefined,
+    aspect,
+    subtitlePath && subtitleTrack
+      ? {
+          fontFamily: subtitleTrack.sub_font_family,
+          fontSizePx: subtitleTrack.sub_font_size,
+          color: subtitleTrack.sub_color,
+          bgColor: subtitleTrack.sub_bg_color,
+          strokeWidth: subtitleTrack.sub_stroke_width,
+          strokeColor: subtitleTrack.sub_stroke_color,
+        }
+      : undefined,
+  );
 
   report("Hoàn tất", 100);
   return { outputDir, videoPath, audioPath, subtitlePath, durationSec };
