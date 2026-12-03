@@ -3553,12 +3553,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
               if (!existsSync(partPath)) await client.generate(chunks[i], partPath);
               partPaths.push(partPath);
               job.progress = Math.min(95, Math.round(((i + 1) / chunks.length) * 95));
+              // Cancel takes effect between chunks; finished parts stay
+              // cached on disk, so a later identical request resumes
+              // from them instead of starting over.
+              if (job.status === "cancelled") return;
             }
             const listPath = join(partsDir, "concat.txt");
             await writeFile(listPath, partPaths.map((pp) => `file '${pp.replace(/'/g, "'\\''")}'`).join("\n"), "utf-8");
             await runProcess(FFMPEG_BIN, ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c:a", "libmp3lame", "-q:a", "4", outPath]);
             await rm(partsDir, { recursive: true, force: true }).catch(() => {});
           }
+          if (job.status === "cancelled") return;
           job.progress = 100;
           job.status = "done";
         } catch (error) {
@@ -3580,6 +3585,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         return;
       }
       sendJson(res, 200, { status: job.status, progress: job.progress, error: job.error });
+      return;
+    }
+
+    const adhocCancelMatch = url.pathname.match(/^\/api\/voices\/generate-adhoc\/cancel\/([\w-]+)$/);
+    if (req.method === "POST" && adhocCancelMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const job = adhocVoiceJobs.get(adhocCancelMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: "Job not found" });
+        return;
+      }
+      if (job.status === "running") job.status = "cancelled";
+      sendJson(res, 200, { ok: true, status: job.status });
       return;
     }
 
@@ -4938,7 +4957,7 @@ async function warmVoicePreviewCache() {
 // restart is served from that cache instead of re-synthesizing).
 type AdhocVoiceJob = {
   id: string;
-  status: "running" | "done" | "error";
+  status: "running" | "done" | "error" | "cancelled";
   progress: number;
   error?: string;
   outPath: string;
