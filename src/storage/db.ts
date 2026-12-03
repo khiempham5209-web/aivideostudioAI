@@ -2198,7 +2198,7 @@ export function createClip(data: {
      pos_x, pos_y, scale, rotation, opacity, volume, speed, animation, sub_font_size, sub_color, sub_font_family,
      brightness, contrast, saturation, temperature, fade_in, fade_out, reverse, bg_blur, normalize, denoise, flip,
      kf_scale_from, kf_scale_to, kf_x_from, kf_x_to, kf_y_from, kf_y_to, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     row.id, row.track_id, row.project_id, row.scene_id, row.source_asset_id, row.label, row.text_content,
     row.start_time, row.duration, row.trim_in, row.trim_out,
@@ -2304,14 +2304,14 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
   // The right half inherits the look/sound settings of the original clip
   // (createClip starts from defaults) — keyframes are dropped on split
   // because their 2 points span the original, un-split duration.
-  updateClip(right.id, {
+  const rightUpdated = updateClip(right.id, {
     pos_x: current.pos_x, pos_y: current.pos_y, scale: current.scale, rotation: current.rotation,
     opacity: current.opacity, volume: current.volume, speed: current.speed, animation: current.animation,
     brightness: current.brightness, contrast: current.contrast, saturation: current.saturation,
     temperature: current.temperature, reverse: current.reverse, bg_blur: current.bg_blur,
     normalize: current.normalize, denoise: current.denoise, flip: current.flip,
   });
-  return { left, right };
+  return { left, right: rightUpdated ?? right };
 }
 
 export function deleteClip(clipId: string): TimelineClipRecord | undefined {
