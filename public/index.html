@@ -587,15 +587,20 @@
         accent-color: var(--purple-2);
         -webkit-appearance: none;
         appearance: none;
-        height: 6px;
-        border-radius: 999px;
-        background: rgba(148, 163, 184, 0.22);
+        width: 100%;
+        height: 28px;
+        min-height: 0;
+        padding: 0;
+        border: none;
+        border-radius: 0;
+        background: transparent;
         cursor: pointer;
+        --p: 50%;
       }
       input[type="range"]::-webkit-slider-runnable-track {
         height: 6px;
         border-radius: 999px;
-        background: transparent;
+        background: linear-gradient(90deg, var(--purple-2) var(--p), rgba(148, 163, 184, 0.22) var(--p));
       }
       input[type="range"]::-moz-range-track {
         height: 6px;
@@ -609,20 +614,22 @@
       }
       input[type="range"]::-webkit-slider-thumb {
         -webkit-appearance: none;
-        width: 14px;
-        height: 14px;
-        margin-top: -4px;
+        width: 18px;
+        height: 18px;
+        margin-top: -6px;
         border-radius: 50%;
         background: #fff;
         border: 2px solid var(--purple-2);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
         cursor: pointer;
       }
       input[type="range"]::-moz-range-thumb {
-        width: 14px;
-        height: 14px;
+        width: 18px;
+        height: 18px;
         border-radius: 50%;
         background: #fff;
         border: 2px solid var(--purple-2);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
         cursor: pointer;
       }
 
@@ -1398,6 +1405,40 @@
         .voice-table .btn {
           min-height: 36px;
           padding: 0 8px;
+        }
+        .voice-table {
+          table-layout: fixed;
+        }
+        .voice-table th:nth-child(2),
+        .voice-table td:nth-child(2) {
+          width: 40px;
+        }
+        .voice-table th:nth-child(3),
+        .voice-table td:nth-child(3) {
+          width: 19%;
+        }
+        .voice-table th:nth-child(4),
+        .voice-table td:nth-child(4) {
+          width: 16%;
+        }
+        .voice-table th:nth-child(5),
+        .voice-table td:nth-child(5) {
+          width: 70px;
+        }
+        .voice-table th:nth-child(6),
+        .voice-table td:nth-child(6) {
+          width: 56px;
+        }
+        .voice-table .pill {
+          white-space: nowrap;
+          font-size: 10.5px;
+          padding: 2px 6px;
+        }
+        .voice-table td:last-child .btn {
+          white-space: nowrap;
+          min-height: 34px;
+          padding: 0 6px;
+          font-size: 12px;
         }
         .table {
           font-size: 13px;
@@ -2495,6 +2536,35 @@
       const ASPECT_PX = { "16:9": "1920×1080", "9:16": "1080×1920", "1:1": "1080×1080" };
       const $ = (s) => document.querySelector(s);
       const $$ = (s) => Array.from(document.querySelectorAll(s));
+      // Range-slider fill: keep the --p CSS var (accent fill up to the
+      // thumb) in sync for every slider — static ones, ones created
+      // later by renders (MutationObserver), and while dragging.
+      function paintRange(input) {
+        const min = Number(input.min || 0);
+        const max = Number(input.max || 100);
+        const val = Number(input.value || 0);
+        const pct = max > min ? Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100)) : 0;
+        input.style.setProperty("--p", `${pct}%`);
+      }
+      function paintAllRanges(root = document) {
+        root.querySelectorAll?.('input[type="range"]').forEach(paintRange);
+      }
+      document.addEventListener("input", (event) => {
+        if (event.target?.matches?.('input[type="range"]')) paintRange(event.target);
+      });
+      document.addEventListener("change", (event) => {
+        if (event.target?.matches?.('input[type="range"]')) paintRange(event.target);
+      });
+      new MutationObserver((records) => {
+        for (const record of records) {
+          record.addedNodes.forEach((node) => {
+            if (node.nodeType !== 1) return;
+            if (node.matches?.('input[type="range"]')) paintRange(node);
+            paintAllRanges(node);
+          });
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+      paintAllRanges();
       const labels = { female: "Nữ", male: "Nam", north: "Miền Bắc", central: "Miền Trung", south: "Miền Nam", neutral: "Trung tính", story: "Kể chuyện", news: "Tin tức", warm: "Ấm", dramatic: "Kịch tính", calm: "Trầm", sales: "Bán hàng", completed: "Hoàn thành", rendering: "Đang render", draft: "Bản nháp", failed: "Lỗi", ready: "Sẵn sàng" };
       const art = ["linear-gradient(135deg,#581c87,#f97316)", "linear-gradient(135deg,#0f766e,#0f172a)", "linear-gradient(135deg,#1d4ed8,#7c2d12)", "linear-gradient(135deg,#334155,#7c3aed)", "linear-gradient(135deg,#164e63,#be123c)", "linear-gradient(135deg,#713f12,#1e293b)"];
       const label = (v) => labels[v] || v || "-";
@@ -4058,7 +4128,16 @@
           }
         });
         $("#voiceList").innerHTML = "";
-        state.voices.filter(voiceMatches).forEach((v) => {
+        const filteredVoices = state.voices.filter(voiceMatches);
+        // Phones only: voices that can actually be used right now
+        // (status "ready" — on web, the installed Piper pair) float to
+        // the top of the table so the owner does not scroll past dozens
+        // of "Cần server" rows. Stable sort keeps catalog order inside
+        // each group; the voice <select> and the PC table are untouched.
+        if (window.matchMedia("(max-width: 860px)").matches) {
+          filteredVoices.sort((a, b) => (a.status === "ready" ? 0 : 1) - (b.status === "ready" ? 0 : 1));
+        }
+        filteredVoices.forEach((v) => {
           const row = document.createElement("tr");
           row.className = `voice-row ${v.id === state.selectedVoiceId ? "selected" : ""} ${v.status !== "ready" ? "not-ready" : ""}`;
           row.dataset.voiceId = v.id;
