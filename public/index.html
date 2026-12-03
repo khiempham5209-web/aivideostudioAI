@@ -5433,8 +5433,10 @@
         // clips are both positioned inside their own content area (scale
         // div / lane), so no manual +180 offset is needed for either.
         const contentWidth = Math.max(320, Math.round(duration * pxPerSec) + 60);
+        const viewW = root.closest(".timeline-v3")?.clientWidth || 0;
         const labelW = timelineLabelWidth();
-        const totalWidth = labelW + contentWidth;
+        const totalWidth = Math.max(labelW + contentWidth, viewW);
+        const fullContentWidth = totalWidth - labelW;
         // Adaptive ruler: the major step follows the zoom so labels stay
         // ~64px+ apart (0.5s zoomed far in, up to 120s far out); minor
         // ticks subdivide the major step by 5.
@@ -5473,7 +5475,7 @@
               <button type="button" class="track-mute-btn" data-track-id="${track.id}" title="Mute/Ẩn">${track.muted ? "🔇" : "◉"}</button>
               <button type="button" class="track-lock-btn" data-track-id="${track.id}" title="Khóa track">${track.locked ? "🔒" : "🔓"}</button>
             </div></div>
-            <div class="track-lane-v3" data-track-id="${track.id}" style="width:${contentWidth}px;background-size:${pxPerSec}px 100%;${track.locked ? "pointer-events:none;" : ""}">${trackClips.map(clipHtml).join("")}</div>
+            <div class="track-lane-v3" data-track-id="${track.id}" style="width:${fullContentWidth}px;background-size:${pxPerSec}px 100%;${track.locked ? "pointer-events:none;" : ""}">${trackClips.map(clipHtml).join("")}</div>
           </div>`;
         };
         root.innerHTML = `
@@ -5502,9 +5504,9 @@
               <span class="pill">${formatTimecode(duration)}</span>
             </div>
           </div>
-          <div class="time-ruler-v3" style="width:${totalWidth}px;"><div class="ruler-label-v3">Track / Time</div><div class="ruler-scale-v3" style="width:${contentWidth}px;">${rulerMarks.join("")}${markerMarks.join("")}</div></div>
+          <div class="time-ruler-v3" style="width:${totalWidth}px;"><div class="ruler-label-v3">Track / Time</div><div class="ruler-scale-v3" style="width:${fullContentWidth}px;">${rulerMarks.join("")}${markerMarks.join("")}</div></div>
           <div class="playhead-v3" id="timelinePlayheadV3" style="left:${labelW + (state.timelinePlayhead || 0) * pxPerSec}px;"></div>
-          ${tracks.length ? tracks.map(trackRow).join("") : ["Video 1", "Voice", "Text", "Subtitle"].map((label) => `<div class="timeline-track-v3 is-placeholder"><div class="track-label-v3"><strong>${label}</strong></div><div class="track-lane-v3" style="width:${contentWidth}px;"></div></div>`).join("")}
+          ${tracks.length ? tracks.map(trackRow).join("") : ["Video 1", "Voice", "Text", "Subtitle"].map((label) => `<div class="timeline-track-v3 is-placeholder"><div class="track-label-v3"><strong>${label}</strong></div><div class="track-lane-v3" style="width:${fullContentWidth}px;"></div></div>`).join("")}
           ${clips.length === 0 ? `<div class="timeline-empty-hint">${state.activeProjectId ? "Timeline chưa có clip nào — dùng + Video / + Voice / + Text ở trên, kéo file từ thư viện vào track, hoặc bấm ✨ AI Optimize Timeline để app tự sắp xếp từ kịch bản." : "Hãy chọn một dự án ở phía trên để bắt đầu chỉnh sửa timeline."}</div>` : ""}
         `;
         root.style.width = `${totalWidth}px`;
