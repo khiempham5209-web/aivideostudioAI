@@ -95,6 +95,7 @@ import {
   updateUserSettings,
   upsertUser,
   getGoogleRefreshToken,
+  getGoogleRefreshTokenLive,
   setGoogleRefreshToken,
   listProducts,
   getProduct,
@@ -3471,7 +3472,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         return;
       }
       const speed = Math.min(2, Math.max(0.5, Number((body as { speed?: unknown }).speed) || 1));
-      const refreshToken = getGoogleRefreshToken(user.email);
+      const refreshToken = await getGoogleRefreshTokenLive(user.email);
       if (!refreshToken) {
         sendJson(res, 401, { error: "Chưa kết nối Google Drive. Vào Cài đặt → Kết nối Google Drive trước.", code: "DRIVE_NOT_CONNECTED" });
         return;
@@ -3494,6 +3495,115 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       } catch (error) {
         sendJson(res, 502, { error: `Đẩy voice lên Drive thất bại: ${error instanceof Error ? error.message : String(error)}` });
       }
+      return;
+    }
+
+    // Job-based variant of generate-adhoc with real progress (see
+    // adhocVoiceJobs above). The finished file lands at the exact same
+    // cache path generate-adhoc uses, so the Drive upload reuses it.
+    if (req.method === "POST" && url.pathname === "/api/voices/generate-adhoc/start") {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const body = await readJsonBody(req);
+      const voiceId = String((body as { voiceId?: unknown }).voiceId || "");
+      const voice = getEffectiveVoiceOptions().find((item) => item.id === voiceId);
+      if (!voice) {
+        sendJson(res, 404, { error: "Voice not found" });
+        return;
+      }
+      if (voice.status !== "ready") {
+        sendJson(res, 400, { error: `Giọng "${voice.label}" cần cấu hình server riêng (${voice.source}), chưa tạo được.` });
+        return;
+      }
+      const rawText = typeof (body as { text?: unknown }).text === "string" ? (body as { text: string }).text : "";
+      const text = rawText.trim().slice(0, 8000);
+      if (!text) {
+        sendJson(res, 400, { error: "Chưa có văn bản để tạo giọng đọc." });
+        return;
+      }
+      const speed = Math.min(2, Math.max(0.5, Number((body as { speed?: unknown }).speed) || 1));
+      const adhocDir = resolve("storage", "voice-adhoc");
+      await mkdir(adhocDir, { recursive: true });
+      const textHash = createHash("sha1").update(`${voice.id}:${speed}:${text}`).digest("hex").slice(0, 16);
+      const outPath = join(adhocDir, `${textHash}.mp3`);
+      const jobId = createHash("sha1").update(`${textHash}:${Date.now()}`).digest("hex").slice(0, 12);
+      const job: AdhocVoiceJob = { id: jobId, status: "running", progress: 0, outPath, createdAt: Date.now() };
+      adhocVoiceJobs.set(jobId, job);
+      for (const [id, j] of adhocVoiceJobs) {
+        if (Date.now() - j.createdAt > 60 * 60 * 1000) adhocVoiceJobs.delete(id);
+      }
+      if (existsSync(outPath)) {
+        job.status = "done";
+        job.progress = 100;
+        sendJson(res, 200, { jobId, status: job.status, progress: 100 });
+        return;
+      }
+      void (async () => {
+        try {
+          const chunks = splitTextForProgress(text);
+          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed });
+          if (chunks.length <= 1) {
+            await client.generate(text, outPath);
+          } else {
+            const partsDir = join(adhocDir, `parts-${textHash}`);
+            await mkdir(partsDir, { recursive: true });
+            const partPaths: string[] = [];
+            for (let i = 0; i < chunks.length; i++) {
+              const partPath = join(partsDir, `part-${String(i).padStart(3, "0")}.mp3`);
+              if (!existsSync(partPath)) await client.generate(chunks[i], partPath);
+              partPaths.push(partPath);
+              job.progress = Math.min(95, Math.round(((i + 1) / chunks.length) * 95));
+            }
+            const listPath = join(partsDir, "concat.txt");
+            await writeFile(listPath, partPaths.map((pp) => `file '${pp.replace(/'/g, "'\\''")}'`).join("\n"), "utf-8");
+            await runProcess(FFMPEG_BIN, ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c:a", "libmp3lame", "-q:a", "4", outPath]);
+            await rm(partsDir, { recursive: true, force: true }).catch(() => {});
+          }
+          job.progress = 100;
+          job.status = "done";
+        } catch (error) {
+          job.status = "error";
+          job.error = error instanceof Error ? error.message : String(error);
+        }
+      })();
+      sendJson(res, 200, { jobId, status: job.status, progress: 0 });
+      return;
+    }
+
+    const adhocStatusMatch = url.pathname.match(/^\/api\/voices\/generate-adhoc\/status\/([\w-]+)$/);
+    if (req.method === "GET" && adhocStatusMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const job = adhocVoiceJobs.get(adhocStatusMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: "Job not found" });
+        return;
+      }
+      sendJson(res, 200, { status: job.status, progress: job.progress, error: job.error });
+      return;
+    }
+
+    const adhocResultMatch = url.pathname.match(/^\/api\/voices\/generate-adhoc\/result\/([\w-]+)$/);
+    if (req.method === "GET" && adhocResultMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const job = adhocVoiceJobs.get(adhocResultMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: "Job not found" });
+        return;
+      }
+      if (job.status !== "done" || !existsSync(job.outPath)) {
+        sendJson(res, 409, { error: "Voice chưa tạo xong." });
+        return;
+      }
+      const audioBuffer = await readFile(job.outPath);
+      res.writeHead(200, {
+        "Content-Type": "audio/mpeg",
+        "Content-Length": String(audioBuffer.length),
+        "Content-Disposition": `attachment; filename="voice-${job.id}.mp3"`,
+        "Cache-Control": "private, max-age=86400",
+      });
+      res.end(audioBuffer);
       return;
     }
 
@@ -4604,7 +4714,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && url.pathname === "/api/drive/status") {
       const user = requireUser(req, res);
       if (!user) return;
-      sendJson(res, 200, { connected: Boolean(getGoogleRefreshToken(user.email)) });
+      sendJson(res, 200, { connected: Boolean(await getGoogleRefreshTokenLive(user.email)) });
       return;
     }
 
@@ -4637,7 +4747,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sendJson(res, 400, { error: "File video không nằm trên server này — video được render và lưu ở app PC. Hãy bấm Đẩy lên Drive ngay tại máy đang chứa file (app PC sau khi build lại bản exe có tính năng Drive)." });
         return;
       }
-      const refreshToken = getGoogleRefreshToken(user.email);
+      const refreshToken = await getGoogleRefreshTokenLive(user.email);
       if (!refreshToken) {
         sendJson(res, 401, { error: "Chưa kết nối Google Drive. Vào Cài đặt → Kết nối Google Drive trước.", code: "DRIVE_NOT_CONNECTED" });
         return;
@@ -4817,6 +4927,39 @@ async function warmVoicePreviewCache() {
       console.log(`Voice preview warmup skipped for ${voice.label}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+}
+
+// --- Standalone voice generation jobs (real progress) -------------------
+// The synchronous generate-adhoc endpoint gives the UI no progress signal,
+// so the job variant below splits the text into sentence chunks and
+// synthesizes them one by one: progress = finished chunks / total chunks.
+// Jobs are in-memory only (a server restart drops them; the finished MP3
+// still lands at the shared generate-adhoc cache path, so a retry after a
+// restart is served from that cache instead of re-synthesizing).
+type AdhocVoiceJob = {
+  id: string;
+  status: "running" | "done" | "error";
+  progress: number;
+  error?: string;
+  outPath: string;
+  createdAt: number;
+};
+const adhocVoiceJobs = new Map<string, AdhocVoiceJob>();
+
+function splitTextForProgress(text: string): string[] {
+  const sentences = text.match(/[^.!?…\n]+[.!?…]*["”']?\s*/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
+  const chunks: string[] = [];
+  let current = "";
+  for (const sentence of sentences) {
+    if (current && current.length + sentence.length + 1 > 500) {
+      chunks.push(current);
+      current = sentence;
+    } else {
+      current = current ? `${current} ${sentence}` : sentence;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length ? chunks : [text];
 }
 
 createServer((req, res) => {
