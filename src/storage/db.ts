@@ -299,6 +299,11 @@ export interface TimelineClipRecord {
   kf_x_to: number | null;
   kf_y_from: number | null;
   kf_y_to: number | null;
+  fx_effect: string;
+  speed_mode: string;
+  voice_fx: string;
+  eq_preset: string;
+  freeze: number;
   created_at: string;
   updated_at: string;
 }
@@ -583,6 +588,11 @@ db.exec(`
     kf_x_to REAL,
     kf_y_from REAL,
     kf_y_to REAL,
+    fx_effect TEXT NOT NULL DEFAULT 'none',
+    speed_mode TEXT NOT NULL DEFAULT 'constant',
+    voice_fx TEXT NOT NULL DEFAULT 'none',
+    eq_preset TEXT NOT NULL DEFAULT 'none',
+    freeze INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(track_id) REFERENCES timeline_tracks(id),
@@ -623,6 +633,11 @@ for (const statement of [
   "ALTER TABLE timeline_clips ADD COLUMN kf_x_to REAL",
   "ALTER TABLE timeline_clips ADD COLUMN kf_y_from REAL",
   "ALTER TABLE timeline_clips ADD COLUMN kf_y_to REAL",
+  "ALTER TABLE timeline_clips ADD COLUMN fx_effect TEXT NOT NULL DEFAULT 'none'",
+  "ALTER TABLE timeline_clips ADD COLUMN speed_mode TEXT NOT NULL DEFAULT 'constant'",
+  "ALTER TABLE timeline_clips ADD COLUMN voice_fx TEXT NOT NULL DEFAULT 'none'",
+  "ALTER TABLE timeline_clips ADD COLUMN eq_preset TEXT NOT NULL DEFAULT 'none'",
+  "ALTER TABLE timeline_clips ADD COLUMN freeze INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_pos_x REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_pos_y REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_width_pct REAL NOT NULL DEFAULT 70",
@@ -984,6 +999,11 @@ async function initPostgresMirror() {
         kf_x_to DOUBLE PRECISION,
         kf_y_from DOUBLE PRECISION,
         kf_y_to DOUBLE PRECISION,
+        fx_effect TEXT NOT NULL DEFAULT 'none',
+        speed_mode TEXT NOT NULL DEFAULT 'constant',
+        voice_fx TEXT NOT NULL DEFAULT 'none',
+        eq_preset TEXT NOT NULL DEFAULT 'none',
+        freeze INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1115,6 +1135,11 @@ async function initPostgresMirror() {
     { label: "timeline_clips.kf_x_to", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_x_to DOUBLE PRECISION` },
     { label: "timeline_clips.kf_y_from", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_y_from DOUBLE PRECISION` },
     { label: "timeline_clips.kf_y_to", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS kf_y_to DOUBLE PRECISION` },
+    { label: "timeline_clips.fx_effect", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS fx_effect TEXT NOT NULL DEFAULT 'none'` },
+    { label: "timeline_clips.speed_mode", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS speed_mode TEXT NOT NULL DEFAULT 'constant'` },
+    { label: "timeline_clips.voice_fx", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS voice_fx TEXT NOT NULL DEFAULT 'none'` },
+    { label: "timeline_clips.eq_preset", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS eq_preset TEXT NOT NULL DEFAULT 'none'` },
+    { label: "timeline_clips.freeze", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS freeze INTEGER NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_pos_x", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_pos_x DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_pos_y", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_pos_y DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_width_pct", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_width_pct DOUBLE PRECISION NOT NULL DEFAULT 70` },
@@ -2189,6 +2214,11 @@ export function createClip(data: {
     kf_x_to: null,
     kf_y_from: null,
     kf_y_to: null,
+    fx_effect: "none",
+    speed_mode: "constant",
+    voice_fx: "none",
+    eq_preset: "none",
+    freeze: 0,
     created_at: created,
     updated_at: created,
   };
@@ -2197,8 +2227,8 @@ export function createClip(data: {
     (id, track_id, project_id, scene_id, source_asset_id, label, text_content, start_time, duration, trim_in, trim_out,
      pos_x, pos_y, scale, rotation, opacity, volume, speed, animation, sub_font_size, sub_color, sub_font_family,
      brightness, contrast, saturation, temperature, fade_in, fade_out, reverse, bg_blur, normalize, denoise, flip,
-     kf_scale_from, kf_scale_to, kf_x_from, kf_x_to, kf_y_from, kf_y_to, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     kf_scale_from, kf_scale_to, kf_x_from, kf_x_to, kf_y_from, kf_y_to, fx_effect, speed_mode, voice_fx, eq_preset, freeze, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     row.id, row.track_id, row.project_id, row.scene_id, row.source_asset_id, row.label, row.text_content,
     row.start_time, row.duration, row.trim_in, row.trim_out,
@@ -2207,6 +2237,7 @@ export function createClip(data: {
     row.brightness, row.contrast, row.saturation, row.temperature, row.fade_in, row.fade_out,
     row.reverse, row.bg_blur, row.normalize, row.denoise, row.flip,
     row.kf_scale_from, row.kf_scale_to, row.kf_x_from, row.kf_x_to, row.kf_y_from, row.kf_y_to,
+    row.fx_effect, row.speed_mode, row.voice_fx, row.eq_preset, row.freeze,
     row.created_at, row.updated_at,
   );
   mirrorUpsert("timeline_clips", row as unknown as DbRow, "id");
@@ -2254,6 +2285,11 @@ export function updateClip(
       | "kf_x_to"
       | "kf_y_from"
       | "kf_y_to"
+      | "fx_effect"
+      | "speed_mode"
+      | "voice_fx"
+      | "eq_preset"
+      | "freeze"
     >
   >,
 ): TimelineClipRecord | undefined {
@@ -2268,7 +2304,7 @@ export function updateClip(
         sub_font_size = ?, sub_color = ?, sub_font_family = ?,
         brightness = ?, contrast = ?, saturation = ?, temperature = ?, fade_in = ?, fade_out = ?,
         reverse = ?, bg_blur = ?, normalize = ?, denoise = ?, flip = ?,
-        kf_scale_from = ?, kf_scale_to = ?, kf_x_from = ?, kf_x_to = ?, kf_y_from = ?, kf_y_to = ?, updated_at = ?
+        kf_scale_from = ?, kf_scale_to = ?, kf_x_from = ?, kf_x_to = ?, kf_y_from = ?, kf_y_to = ?, fx_effect = ?, speed_mode = ?, voice_fx = ?, eq_preset = ?, freeze = ?, updated_at = ?
     WHERE id = ?
   `).run(
     next.track_id, next.label, next.text_content, next.source_asset_id, next.start_time, next.duration, next.trim_in, next.trim_out,
@@ -2276,7 +2312,8 @@ export function updateClip(
     next.sub_font_size, next.sub_color, next.sub_font_family,
     next.brightness, next.contrast, next.saturation, next.temperature, next.fade_in, next.fade_out,
     next.reverse, next.bg_blur, next.normalize, next.denoise, next.flip,
-    next.kf_scale_from, next.kf_scale_to, next.kf_x_from, next.kf_x_to, next.kf_y_from, next.kf_y_to, next.updated_at,
+    next.kf_scale_from, next.kf_scale_to, next.kf_x_from, next.kf_x_to, next.kf_y_from, next.kf_y_to,
+    next.fx_effect, next.speed_mode, next.voice_fx, next.eq_preset, next.freeze, next.updated_at,
     clipId,
   );
   mirrorUpsert("timeline_clips", next as unknown as DbRow, "id");
@@ -2310,6 +2347,8 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
     brightness: current.brightness, contrast: current.contrast, saturation: current.saturation,
     temperature: current.temperature, reverse: current.reverse, bg_blur: current.bg_blur,
     normalize: current.normalize, denoise: current.denoise, flip: current.flip,
+    fx_effect: current.fx_effect, speed_mode: current.speed_mode, voice_fx: current.voice_fx,
+    eq_preset: current.eq_preset, freeze: current.freeze,
   });
   return { left, right: rightUpdated ?? right };
 }
