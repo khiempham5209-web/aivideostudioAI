@@ -1748,6 +1748,7 @@
           <div><label for="settingsLanguage">Ngôn ngữ mặc định</label><select id="settingsLanguage"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
           <div><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
           <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
+          <div><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><label class="tiny" style="display:flex;gap:8px;align-items:flex-start;"><input id="settingsSpeechNormalize" type="checkbox" checked style="margin-top:2px;" /><span>Tự sửa cách đọc: từ viết tắt đọc theo quy ước (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa chưa có trong từ điển thì đánh vần từng chữ (TPCN → “tê pê cê nờ”), từ tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt nếu muốn engine đọc đúng nguyên văn bạn viết.</span></label></div>
         </div>
         <footer>
           <button class="btn" id="cancelSettingsButton" type="button">Hủy</button>
@@ -5609,6 +5610,7 @@
         const data = await api("/api/settings");
         state.settings = data.settings;
         $("#settingsCredits").value = String(data.settings.credits ?? 0);
+        if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
         $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
         $("#settingsLanguage").value = data.settings.default_language || "Tiếng Việt";
         $("#settingsRatio").value = data.settings.default_ratio || "9:16";
@@ -6546,6 +6548,7 @@
             uiScale: Number($("#settingsScale").value || 1),
             storageMode: $("#settingsStorageMode").value,
             saveRoot: $("#settingsSaveRoot").value,
+            speechNormalize: $("#settingsSpeechNormalize") ? $("#settingsSpeechNormalize").checked : true,
           }),
         });
         $("#settingsModal").classList.remove("show");
