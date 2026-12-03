@@ -157,6 +157,7 @@ export interface UserSettingsRecord {
   storage_mode: string;
   save_root: string | null;
   nav_config: string | null;
+  speech_normalize: number;
   created_at: string;
   updated_at: string;
 }
@@ -387,6 +388,7 @@ db.exec(`
     storage_mode TEXT NOT NULL DEFAULT 'server',
     save_root TEXT,
     nav_config TEXT,
+    speech_normalize INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(email) REFERENCES users(email)
@@ -563,6 +565,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'server'",
   "ALTER TABLE user_settings ADD COLUMN save_root TEXT",
   "ALTER TABLE user_settings ADD COLUMN nav_config TEXT",
+  "ALTER TABLE user_settings ADD COLUMN speech_normalize INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE users ADD COLUMN google_refresh_token TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_link TEXT",
@@ -782,6 +785,7 @@ async function initPostgresMirror() {
         storage_mode TEXT NOT NULL DEFAULT 'server',
         save_root TEXT,
         nav_config TEXT,
+        speech_normalize INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1013,6 +1017,7 @@ async function initPostgresMirror() {
     { label: "render_jobs.video_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS video_path TEXT` },
     { label: "render_jobs.audio_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS audio_path TEXT` },
     { label: "users.google_refresh_token", sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_refresh_token TEXT` },
+    { label: "user_settings.speech_normalize", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_normalize INTEGER NOT NULL DEFAULT 1` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.duration", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS duration DOUBLE PRECISION` },
@@ -2682,12 +2687,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "speech_normalize">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, speech_normalize = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -2700,6 +2705,7 @@ export function updateUserSettings(
     data.storage_mode ?? current.storage_mode,
     data.save_root === undefined ? current.save_root : data.save_root,
     data.nav_config === undefined ? current.nav_config : data.nav_config,
+    data.speech_normalize ?? current.speech_normalize ?? 1,
     nowIso(),
     email,
   );
