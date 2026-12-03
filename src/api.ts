@@ -3526,6 +3526,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       await mkdir(adhocDir, { recursive: true });
       const textHash = createHash("sha1").update(`${voice.id}:${speed}:${text}`).digest("hex").slice(0, 16);
       const outPath = join(adhocDir, `${textHash}.mp3`);
+      // Reconnect: if this exact content is already being generated
+      // (e.g. the owner closed the tab mid-generation and came back),
+      // hand back the running job instead of starting a duplicate — the
+      // UI resumes polling it, so the live % and the Cancel button keep
+      // working across page exits.
+      for (const existing of adhocVoiceJobs.values()) {
+        if (existing.outPath === outPath && existing.status === "running") {
+          sendJson(res, 200, { jobId: existing.id, status: existing.status, progress: existing.progress });
+          return;
+        }
+      }
       const jobId = createHash("sha1").update(`${textHash}:${Date.now()}`).digest("hex").slice(0, 12);
       const job: AdhocVoiceJob = { id: jobId, status: "running", progress: 0, outPath, createdAt: Date.now() };
       adhocVoiceJobs.set(jobId, job);
