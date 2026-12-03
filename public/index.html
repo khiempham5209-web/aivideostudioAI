@@ -1174,7 +1174,7 @@
         .voice-page-grid,
         .dashboard-grid,
         .export-grid {
-          grid-template-columns: 1fr;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
         .recent-grid,
         .media-grid {
@@ -1617,7 +1617,7 @@
       .output-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
       .music-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
       @media(max-width:1400px){.screen-cards,.output-grid,.music-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      @media(max-width:860px){.editor-shell{grid-template-columns:1fr;grid-template-areas:"stage" "inspector" "library"}.editor-library,.editor-stage,.editor-inspector{min-height:auto}.screen-cards,.output-grid,.music-grid{grid-template-columns:1fr}.job-row{grid-template-columns:1fr}}
+      @media(max-width:860px){.editor-shell{grid-template-columns:1fr;grid-template-areas:"stage" "inspector" "library"}.editor-library,.editor-stage,.editor-inspector{min-height:auto}.screen-cards,.output-grid,.music-grid{grid-template-columns:1fr}.job-row{grid-template-columns:1fr}.workspace-grid,.voice-page-grid,.dashboard-grid,.export-grid{grid-template-columns:1fr}.timeline-track-v3{grid-template-columns:120px 1fr !important}.ruler-label-v3{flex-basis:120px !important}}
 
       /* BUILD V3 — fixed shell, professional editor and extra workspaces */
       body { width:100%; max-width:100%; }
@@ -1664,6 +1664,10 @@
       .clip-context-menu { position:fixed; z-index:300; min-width:190px; display:grid; gap:2px; padding:6px; background:#0d1522; border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,.45); }
       .clip-context-menu button { text-align:left; padding:8px 10px; border:none; border-radius:6px; background:transparent; color:var(--text); cursor:pointer; font-size:13px; }
       .clip-context-menu button:hover { background:rgba(124,58,237,.18); }
+      .insp-group { border-top:1px solid var(--line); padding-top:10px; display:grid; gap:8px; }
+      .insp-group-title { margin:0; font-weight:700; }
+      .check-row { display:flex; align-items:center; gap:8px; font-weight:400; cursor:pointer; }
+      .check-row input { width:auto; flex:0 0 auto; }
       .clip-v3 { position:absolute; top:9px; height:43px; display:flex; align-items:center; gap:8px; min-width:80px; padding:0 10px; border:1px solid rgba(255,255,255,.18); border-radius:7px; color:#fff; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; box-shadow:0 5px 16px rgba(0,0,0,.25); cursor:grab; }
       .clip-v3.selected { outline:2px solid white; outline-offset:2px; }
       .clip-v3.video { background:linear-gradient(135deg,#4338ca,#2563eb); }
@@ -2431,7 +2435,10 @@
               </div>
             </div></section>
             <section class="panel editor-stage"><div class="panel-head"><div><h3>Program Preview</h3><p class="tiny" id="editorAspectBadge">Canvas 9:16 · 1080×1920</p></div><span class="pill" id="editorPreviewStatus">Scene 02</span></div><div class="panel-body"><div class="editor-preview-wrap"><div class="editor-preview-canvas preview-frame" id="editorPreviewFrame" style="--art:linear-gradient(135deg,#172554,#581c87 52%,#7c2d12);"><div style="z-index:2;text-align:center;padding:24px;"><span class="pill">REVIEW</span><h2 style="margin-top:12px;">Hành trình của Chiến binh Rồng</h2><p class="muted" style="margin-top:8px;">Subtitle preview đang bật</p></div></div></div><div class="editor-controls"><button class="btn" id="previewSkipStartButton" type="button">⏮</button><button class="btn primary" id="previewPlayButton" type="button">▶</button><button class="btn" id="previewSkipEndButton" type="button">⏭</button><input id="timelinePlayheadSlider" type="range" min="0" max="120" value="0" style="flex:1;min-width:60px;"><span class="editor-time" id="timelinePlayheadLabel">00:00 / 00:00</span><div class="editor-controls-group"><button class="btn" id="previewFitButton" type="button" title="Đổi cách khớp khung hình">Fit</button><select id="previewAspectSelect" title="Đổi tỷ lệ khung hình"><option value="9:16">9:16</option><option value="16:9">16:9</option><option value="1:1">1:1</option></select><button class="btn" id="previewFullscreenButton" type="button" title="Xem toàn màn hình">⛶</button></div></div></div></section>
-            <section class="panel editor-inspector"><div class="panel-head"><div><h3>Inspector</h3><p class="tiny">Đổi thuộc tính theo clip đang chọn</p></div><span class="pill ok" id="clipInspectorBadge">Chưa chọn clip</span></div><div class="panel-body field-stack" id="clipInspectorPanel" style="display:none;"><audio id="clipInspectorAudioPreview" controls style="display:none;width:100%;margin-bottom:4px;"></audio><div><label>Scale <span id="clipScaleValue">100</span>%</label><input id="clipScale" type="range" min="10" max="200" value="100"></div><div><label>Rotation <span id="clipRotationValue">0</span>°</label><input id="clipRotation" type="range" min="-180" max="180" value="0"></div><div><label>Opacity <span id="clipOpacityValue">100</span>%</label><input id="clipOpacity" type="range" min="0" max="100" value="100"></div><div><label>Animation</label><select id="clipAnimation"><option value="none">Không</option><option value="fade-in">Fade in</option><option value="zoom-in">Zoom in</option><option value="slide-up">Slide up</option></select></div><div><label>Speed</label><div class="segmented" id="clipSpeedGroup"><button type="button" data-speed="0.5">0.5x</button><button type="button" class="active" data-speed="1">1x</button><button type="button" data-speed="2">2x</button></div></div><div><label>Volume <span id="clipVolumeValue">100</span>%</label><input id="clipVolume" type="range" min="0" max="150" value="100"></div><div id="clipTextContentGroup" style="display:none;"><label>Nội dung chữ / phụ đề</label><textarea id="clipTextContent" rows="2" placeholder="Chữ hiện trên video..."></textarea></div><div id="clipSubStyleGroup" style="display:none;"><p class="tiny" id="clipSubStyleNote" style="margin:0 0 8px;">Áp dụng cho TẤT CẢ phụ đề trong dự án (không riêng clip này).</p><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Cỡ chữ (px)</label><input id="clipSubFontSize" type="number" min="10" max="48" value="16"></div><div><label>Màu chữ</label><input id="clipSubColor" type="color" value="#ffffff" style="height:38px;padding:2px;"></div></div><div id="clipSubBgGroup" class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Màu nền khung</label><input id="clipSubBgColor" type="color" value="#000000" style="height:38px;padding:2px;"></div><div><label>Độ mờ nền <span id="clipSubBgOpacityValue">55</span>%</label><input id="clipSubBgOpacity" type="range" min="0" max="100" value="55"></div></div><div><label>Font chữ</label><select id="clipSubFontFamily"><option value="Segoe UI, Arial, sans-serif">Segoe UI (mặc định)</option><option value="Arial, sans-serif">Arial</option><option value="'Times New Roman', serif">Times New Roman</option><option value="'Courier New', monospace">Courier New</option><option value="Georgia, serif">Georgia</option><option value="Verdana, sans-serif">Verdana</option></select></div></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Trim start (giây)</label><input id="clipTrimStart" type="number" value="0" step="0.1"></div><div><label>Trim end (giây)</label><input id="clipTrimEnd" type="number" value="0" step="0.1"></div></div><button class="btn primary" id="applyClipInspectorButton" type="button">Áp dụng thay đổi</button><button class="btn" id="deleteClipInspectorButton" type="button">Xóa clip</button></div><div class="empty" id="clipInspectorEmpty">Chọn 1 clip trên timeline để chỉnh thuộc tính.</div></section>
+            <section class="panel editor-inspector"><div class="panel-head"><div><h3>Inspector</h3><p class="tiny">Đổi thuộc tính theo clip đang chọn</p></div><span class="pill ok" id="clipInspectorBadge">Chưa chọn clip</span></div><div class="panel-body field-stack" id="clipInspectorPanel" style="display:none;"><audio id="clipInspectorAudioPreview" controls style="display:none;width:100%;margin-bottom:4px;"></audio><div><label>Scale <span id="clipScaleValue">100</span>%</label><input id="clipScale" type="range" min="10" max="200" value="100"></div><div><label>Rotation <span id="clipRotationValue">0</span>°</label><input id="clipRotation" type="range" min="-180" max="180" value="0"></div><div><label>Opacity <span id="clipOpacityValue">100</span>%</label><input id="clipOpacity" type="range" min="0" max="100" value="100"></div><div><label>Animation</label><select id="clipAnimation"><option value="none">Không</option><option value="fade-in">Fade in</option><option value="fade-out">Fade out</option><option value="zoom-in">Zoom in</option><option value="slide-up">Slide up</option><option value="slide-down">Slide down</option><option value="slide-left">Slide left</option><option value="slide-right">Slide right</option><option value="ken-burns">Ken Burns (zoom + pan)</option><option value="shake">Shake (rung)</option><option value="pulse">Pulse (phập phồng)</option></select></div>
+<div class="insp-group"><p class="tiny insp-group-title">🎨 Chỉnh màu</p><div><label>Sáng <span id="clipBrightnessValue">100</span></label><input id="clipBrightness" type="range" min="0" max="200" value="100"></div><div><label>Tương phản <span id="clipContrastValue">100</span></label><input id="clipContrast" type="range" min="0" max="200" value="100"></div><div><label>Bão hòa màu <span id="clipSaturationValue">100</span></label><input id="clipSaturation" type="range" min="0" max="200" value="100"></div><div><label>Nhiệt màu <span id="clipTemperatureValue">0</span></label><input id="clipTemperature" type="range" min="-100" max="100" value="0"></div><div class="segmented" id="clipColorPresets" style="flex-wrap:wrap;"><button type="button" data-color-preset="chuan">Chuẩn</button><button type="button" data-color-preset="am">Ấm</button><button type="button" data-color-preset="lanh">Lạnh</button><button type="button" data-color-preset="ruc">Rực</button><button type="button" data-color-preset="codien">Cổ điển</button><button type="button" data-color-preset="dentrang">Đen trắng</button></div></div>
+<div class="insp-group"><p class="tiny insp-group-title">✨ Hiệu ứng</p><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Fade in (giây)</label><input id="clipFadeIn" type="number" min="0" max="10" step="0.1" value="0"></div><div><label>Fade out (giây)</label><input id="clipFadeOut" type="number" min="0" max="10" step="0.1" value="0"></div></div><div><label>Lật hình</label><select id="clipFlip"><option value="none">Không lật</option><option value="h">Lật ngang (gương)</option><option value="v">Lật dọc</option><option value="hv">Lật cả hai</option></select></div><label class="check-row"><input type="checkbox" id="clipReverse"> Đảo ngược clip (reverse)</label><label class="check-row"><input type="checkbox" id="clipBgBlur"> Nền mờ lấp khung (khi clip lệch tỷ lệ)</label><label class="check-row"><input type="checkbox" id="clipNormalize"> Chuẩn hóa âm lượng (clip tiếng)</label><label class="check-row"><input type="checkbox" id="clipDenoise"> Giảm nhiễu tiếng (clip tiếng)</label></div>
+<div class="insp-group"><p class="tiny insp-group-title">🔑 Keyframe 2 điểm</p><label class="check-row"><input type="checkbox" id="clipKfEnable"> Bật keyframe (đầu → cuối clip)</label><div id="clipKfFields" style="display:none;"><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Scale đầu %</label><input id="clipKfScaleFrom" type="number" min="10" max="400" step="1"></div><div><label>Scale cuối %</label><input id="clipKfScaleTo" type="number" min="10" max="400" step="1"></div><div><label>X đầu (px)</label><input id="clipKfXFrom" type="number" step="1"></div><div><label>X cuối (px)</label><input id="clipKfXTo" type="number" step="1"></div><div><label>Y đầu (px)</label><input id="clipKfYFrom" type="number" step="1"></div><div><label>Y cuối (px)</label><input id="clipKfYTo" type="number" step="1"></div></div><p class="tiny" style="margin:6px 0 0;">Máy tự chạy mượt giữa 2 điểm trong suốt thời lượng clip. Để trống một ô = giữ giá trị tĩnh tương ứng.</p></div></div><div><label>Speed</label><div class="segmented" id="clipSpeedGroup"><button type="button" data-speed="0.5">0.5x</button><button type="button" class="active" data-speed="1">1x</button><button type="button" data-speed="2">2x</button></div></div><div><label>Volume <span id="clipVolumeValue">100</span>%</label><input id="clipVolume" type="range" min="0" max="150" value="100"></div><div id="clipTextContentGroup" style="display:none;"><label>Nội dung chữ / phụ đề</label><textarea id="clipTextContent" rows="2" placeholder="Chữ hiện trên video..."></textarea></div><div id="clipSubStyleGroup" style="display:none;"><p class="tiny" id="clipSubStyleNote" style="margin:0 0 8px;">Áp dụng cho TẤT CẢ phụ đề trong dự án (không riêng clip này).</p><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Cỡ chữ (px)</label><input id="clipSubFontSize" type="number" min="10" max="48" value="16"></div><div><label>Màu chữ</label><input id="clipSubColor" type="color" value="#ffffff" style="height:38px;padding:2px;"></div></div><div id="clipSubBgGroup" class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Màu nền khung</label><input id="clipSubBgColor" type="color" value="#000000" style="height:38px;padding:2px;"></div><div><label>Độ mờ nền <span id="clipSubBgOpacityValue">55</span>%</label><input id="clipSubBgOpacity" type="range" min="0" max="100" value="55"></div></div><div><label>Font chữ</label><select id="clipSubFontFamily"><option value="Segoe UI, Arial, sans-serif">Segoe UI (mặc định)</option><option value="Arial, sans-serif">Arial</option><option value="'Times New Roman', serif">Times New Roman</option><option value="'Courier New', monospace">Courier New</option><option value="Georgia, serif">Georgia</option><option value="Verdana, sans-serif">Verdana</option></select></div></div><div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Trim start (giây)</label><input id="clipTrimStart" type="number" value="0" step="0.1"></div><div><label>Trim end (giây)</label><input id="clipTrimEnd" type="number" value="0" step="0.1"></div></div><button class="btn primary" id="applyClipInspectorButton" type="button">Áp dụng thay đổi</button><button class="btn" id="deleteClipInspectorButton" type="button">Xóa clip</button></div><div class="empty" id="clipInspectorEmpty">Chọn 1 clip trên timeline để chỉnh thuộc tính.</div></section>
           </div>
           <div class="timeline-v3"><div class="timeline-inner" id="timelineV3Root"></div></div>
         </section>
@@ -2480,9 +2487,9 @@
           </div>
         </section>
 
-        <section class="page" id="transitions"><div class="page-head"><div><h2>Transition Library</h2><p class="muted">Thêm 1 clip transition thật vào track Transition tại vị trí playhead — render sẽ tạo hiệu ứng dissolve tại điểm đó (chưa phân biệt hình dạng wipe/zoom/spin riêng từng loại, xem ghi chú).</p></div><button class="btn primary" data-page="timeline">Mở Timeline</button></div><div class="grid screen-cards"><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#1d4ed8,#581c87);"><h3>Fade</h3></div><div class="panel-body"><p class="tiny">Mềm, phù hợp hầu hết nội dung</p><button class="btn add-transition-btn" data-transition="fade" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#f59e0b,#7c2d12);"><h3>Flash</h3></div><div class="panel-body"><p class="tiny">Nhanh, tạo điểm nhấn</p><button class="btn add-transition-btn" data-transition="flash" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#0f766e,#1e3a8a);"><h3>Zoom</h3></div><div class="panel-body"><p class="tiny">Phóng vào cảnh tiếp theo</p><button class="btn add-transition-btn" data-transition="zoom" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#be123c,#312e81);"><h3>Slide</h3></div><div class="panel-body"><p class="tiny">Trượt ngang hoặc dọc</p><button class="btn add-transition-btn" data-transition="slide" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#164e63,#713f12);"><h3>Blur</h3></div><div class="panel-body"><p class="tiny">Mờ chuyển động điện ảnh</p><button class="btn add-transition-btn" data-transition="blur" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#7c3aed,#db2777);"><h3>Spin</h3></div><div class="panel-body"><p class="tiny">Xoay nhanh cho clip ngắn</p><button class="btn add-transition-btn" data-transition="spin" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div></div></section>
+        <section class="page" id="transitions"><div class="page-head"><div><h2>Transition Library</h2><p class="muted">Thêm 1 clip transition thật vào track Transition tại vị trí playhead. Fade / Flash (qua trắng) / Zoom / Slide / Spin render khác nhau thật; riêng Blur hiện render như Fade vì ffmpeg không chỉnh được độ mờ theo thời gian.</p></div><button class="btn primary" data-page="timeline">Mở Timeline</button></div><div class="grid screen-cards"><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#1d4ed8,#581c87);"><h3>Fade</h3></div><div class="panel-body"><p class="tiny">Mềm, phù hợp hầu hết nội dung</p><button class="btn add-transition-btn" data-transition="fade" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#f59e0b,#7c2d12);"><h3>Flash</h3></div><div class="panel-body"><p class="tiny">Nhanh, tạo điểm nhấn</p><button class="btn add-transition-btn" data-transition="flash" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#0f766e,#1e3a8a);"><h3>Zoom</h3></div><div class="panel-body"><p class="tiny">Phóng vào cảnh tiếp theo</p><button class="btn add-transition-btn" data-transition="zoom" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#be123c,#312e81);"><h3>Slide</h3></div><div class="panel-body"><p class="tiny">Trượt ngang hoặc dọc</p><button class="btn add-transition-btn" data-transition="slide" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#164e63,#713f12);"><h3>Blur</h3></div><div class="panel-body"><p class="tiny">Mờ chuyển động điện ảnh</p><button class="btn add-transition-btn" data-transition="blur" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div><div class="panel template-card"><div class="template-cover" style="--art:linear-gradient(135deg,#7c3aed,#db2777);"><h3>Spin</h3></div><div class="panel-body"><p class="tiny">Xoay nhanh cho clip ngắn</p><button class="btn add-transition-btn" data-transition="spin" style="width:100%;margin-top:10px;">Thêm vào timeline</button></div></div></div></section>
 
-        <section class="page" id="animations"><div class="page-head"><div><h2>Animation Library</h2><p class="muted">Chọn 1 clip trên Timeline trước, rồi bấm animation để áp dụng thật. Chỉ Fade in / Zoom in / Slide up có hỗ trợ áp dụng (khớp trường animation của clip); Zoom in hiện chỉ hiển thị trong editor, chưa render vào video.</p></div><button class="btn primary" data-page="timeline">Mở Timeline</button></div><div class="grid dashboard-grid"><div class="panel"><div class="panel-head"><h3>Text animation</h3></div><div class="panel-body field-stack"><button class="btn">Typewriter</button><button class="btn apply-animation-btn" data-animation="slide-up">Slide up</button><button class="btn">Bounce</button><button class="btn">Karaoke highlight</button></div></div><div class="panel"><div class="panel-head"><h3>Image / Logo animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="fade-in">Fade in</button><button class="btn apply-animation-btn" data-animation="zoom-in">Zoom in</button><button class="btn">Pan left</button><button class="btn">Float</button><button class="btn">Pulse</button></div></div><div class="panel"><div class="panel-head"><h3>Video animation</h3></div><div class="panel-body field-stack"><button class="btn">Camera zoom</button><button class="btn">Shake</button><button class="btn">Speed ramp</button><button class="btn">Parallax</button><button class="btn">Ken Burns</button></div></div></div></section>
+        <section class="page" id="animations"><div class="page-head"><div><h2>Animation Library</h2><p class="muted">Chọn 1 clip trên Timeline trước, rồi bấm animation để áp dụng — mọi animation ở đây đều render thật vào video xuất.</p></div><button class="btn primary" data-page="timeline">Mở Timeline</button></div><div class="grid dashboard-grid"><div class="panel"><div class="panel-head"><h3>Text animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="fade-in">Fade in</button><button class="btn apply-animation-btn" data-animation="fade-out">Fade out</button><button class="btn apply-animation-btn" data-animation="slide-up">Slide up</button><button class="btn apply-animation-btn" data-animation="slide-down">Slide down</button><button class="btn apply-animation-btn" data-animation="slide-left">Slide left</button><button class="btn apply-animation-btn" data-animation="slide-right">Slide right</button></div></div><div class="panel"><div class="panel-head"><h3>Image / Logo animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="fade-in">Fade in</button><button class="btn apply-animation-btn" data-animation="fade-out">Fade out</button><button class="btn apply-animation-btn" data-animation="zoom-in">Zoom in</button><button class="btn apply-animation-btn" data-animation="pulse">Pulse</button><button class="btn apply-animation-btn" data-animation="ken-burns">Ken Burns</button></div></div><div class="panel"><div class="panel-head"><h3>Video animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="zoom-in">Zoom in</button><button class="btn apply-animation-btn" data-animation="ken-burns">Ken Burns</button><button class="btn apply-animation-btn" data-animation="shake">Shake</button><button class="btn apply-animation-btn" data-animation="slide-up">Slide up</button><button class="btn apply-animation-btn" data-animation="slide-down">Slide down</button></div></div></div></section>
 
         <section class="page" id="history"><div class="page-head"><div><h2>Lịch sử dự án</h2><p class="muted">Theo dõi scene, media và job thay đổi trong dự án đang chọn.</p></div><button class="btn" id="refreshHistoryButton">Làm mới</button></div><div class="panel"><div class="panel-head"><h3>Hoạt động — <span id="historyProjectName">chưa chọn dự án</span></h3></div><div class="panel-body" id="historyListBody"><div class="empty">Hãy chọn 1 dự án để xem lịch sử.</div></div></div></section>
 
@@ -4458,7 +4465,7 @@
       function syncPlayheadUi() {
         const pxPerSec = timelinePxPerSecond();
         const ph = $("#timelinePlayheadV3");
-        if (ph) ph.style.left = `${180 + (state.timelinePlayhead || 0) * pxPerSec}px`;
+        if (ph) ph.style.left = `${timelineLabelWidth() + (state.timelinePlayhead || 0) * pxPerSec}px`;
         if ($("#timelinePlayheadLabel")) $("#timelinePlayheadLabel").textContent = `${formatTimecode(state.timelinePlayhead || 0)} / ${formatTimecode(timelineDuration())}`;
         const tcInput = $("#timelineTimecodeInput");
         if (tcInput && document.activeElement !== tcInput) tcInput.value = formatTimecode(state.timelinePlayhead || 0);
@@ -4498,6 +4505,10 @@
           previewPlayRaf = requestAnimationFrame(tick);
         }
         previewPlayRaf = requestAnimationFrame(tick);
+      }
+
+      function timelineLabelWidth() {
+        return window.matchMedia("(max-width: 860px)").matches ? 120 : 180;
       }
 
       function timelinePxPerSecond() {
@@ -4564,6 +4575,30 @@
         $("#clipVolumeValue").textContent = String(Math.round(clip.volume));
         $("#clipTrimStart").value = clip.trim_in;
         $("#clipTrimEnd").value = clip.trim_out;
+        $("#clipBrightness").value = clip.brightness ?? 100;
+        $("#clipBrightnessValue").textContent = String(Math.round(clip.brightness ?? 100));
+        $("#clipContrast").value = clip.contrast ?? 100;
+        $("#clipContrastValue").textContent = String(Math.round(clip.contrast ?? 100));
+        $("#clipSaturation").value = clip.saturation ?? 100;
+        $("#clipSaturationValue").textContent = String(Math.round(clip.saturation ?? 100));
+        $("#clipTemperature").value = clip.temperature ?? 0;
+        $("#clipTemperatureValue").textContent = String(Math.round(clip.temperature ?? 0));
+        $("#clipFadeIn").value = clip.fade_in || 0;
+        $("#clipFadeOut").value = clip.fade_out || 0;
+        $("#clipFlip").value = clip.flip || "none";
+        $("#clipReverse").checked = !!clip.reverse;
+        $("#clipBgBlur").checked = !!clip.bg_blur;
+        $("#clipNormalize").checked = !!clip.normalize;
+        $("#clipDenoise").checked = !!clip.denoise;
+        const kfOn = clip.kf_scale_from != null || clip.kf_scale_to != null || clip.kf_x_from != null || clip.kf_x_to != null || clip.kf_y_from != null || clip.kf_y_to != null;
+        $("#clipKfEnable").checked = kfOn;
+        $("#clipKfFields").style.display = kfOn ? "block" : "none";
+        $("#clipKfScaleFrom").value = clip.kf_scale_from ?? "";
+        $("#clipKfScaleTo").value = clip.kf_scale_to ?? "";
+        $("#clipKfXFrom").value = clip.kf_x_from ?? "";
+        $("#clipKfXTo").value = clip.kf_x_to ?? "";
+        $("#clipKfYFrom").value = clip.kf_y_from ?? "";
+        $("#clipKfYTo").value = clip.kf_y_to ?? "";
         $$("#clipSpeedGroup button").forEach((btn) => btn.classList.toggle("active", Number(btn.dataset.speed) === Number(clip.speed)));
         const subStyleGroup = $("#clipSubStyleGroup");
         const isSubtitle = track?.track_type === "subtitle";
@@ -4649,6 +4684,11 @@
             startTime: s.start_time, duration: s.duration, trimIn: s.trim_in, trimOut: s.trim_out,
             posX: s.pos_x, posY: s.pos_y, scale: s.scale, rotation: s.rotation, opacity: s.opacity,
             volume: s.volume, speed: s.speed, animation: s.animation, textContent: s.text_content,
+            brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, temperature: s.temperature,
+            fadeIn: s.fade_in, fadeOut: s.fade_out, reverse: s.reverse, bgBlur: s.bg_blur,
+            normalize: s.normalize, denoise: s.denoise, flip: s.flip,
+            kfScaleFrom: s.kf_scale_from, kfScaleTo: s.kf_scale_to, kfXFrom: s.kf_x_from,
+            kfXTo: s.kf_x_to, kfYFrom: s.kf_y_from, kfYTo: s.kf_y_to,
           };
           if (!existing) {
             // Re-created clip gets a NEW id (the original is gone) — content
@@ -4763,7 +4803,7 @@
           await api(`/api/timeline-clips/${data.clip.id}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ trimIn: clip.trim_in, trimOut: clip.trim_out, posX: clip.pos_x, posY: clip.pos_y, scale: clip.scale, rotation: clip.rotation, opacity: clip.opacity, volume: clip.volume, speed: clip.speed, animation: clip.animation }),
+            body: JSON.stringify({ trimIn: clip.trim_in, trimOut: clip.trim_out, posX: clip.pos_x, posY: clip.pos_y, scale: clip.scale, rotation: clip.rotation, opacity: clip.opacity, volume: clip.volume, speed: clip.speed, animation: clip.animation, brightness: clip.brightness, contrast: clip.contrast, saturation: clip.saturation, temperature: clip.temperature, fadeIn: clip.fade_in, fadeOut: clip.fade_out, reverse: clip.reverse, bgBlur: clip.bg_blur, normalize: clip.normalize, denoise: clip.denoise, flip: clip.flip, kfScaleFrom: clip.kf_scale_from, kfScaleTo: clip.kf_scale_to, kfXFrom: clip.kf_x_from, kfXTo: clip.kf_x_to, kfYFrom: clip.kf_y_from, kfYTo: clip.kf_y_to }),
           }).catch(() => {});
           await loadTimeline(state.activeProjectId);
           selectClip(data.clip.id);
@@ -4871,7 +4911,7 @@
         const duration = timelineDuration();
         const container = $("#timelineV3Root")?.closest(".timeline-v3");
         if (!duration || !container) return toast("Chưa có nội dung để fit.");
-        const viewWidth = Math.max(200, container.clientWidth - 180 - 24);
+        const viewWidth = Math.max(200, container.clientWidth - timelineLabelWidth() - 24);
         const zoom = Math.round(((viewWidth / duration) / 8) * 100);
         state.timelineZoom = Math.min(400, Math.max(10, zoom));
         renderTimelineV3($("#timelineV3Root"));
@@ -5200,7 +5240,7 @@
           guide.className = "snap-guide-v3";
           root.appendChild(guide);
         }
-        guide.style.left = `${180 + Math.round(timeSec * pxPerSec)}px`;
+        guide.style.left = `${timelineLabelWidth() + Math.round(timeSec * pxPerSec)}px`;
         const toolsEl = root.querySelector(".timeline-tools-v3");
         if (toolsEl) guide.style.top = `${toolsEl.offsetHeight}px`;
         guide.style.display = "block";
@@ -5393,7 +5433,8 @@
         // clips are both positioned inside their own content area (scale
         // div / lane), so no manual +180 offset is needed for either.
         const contentWidth = Math.max(320, Math.round(duration * pxPerSec) + 60);
-        const totalWidth = 180 + contentWidth;
+        const labelW = timelineLabelWidth();
+        const totalWidth = labelW + contentWidth;
         // Adaptive ruler: the major step follows the zoom so labels stay
         // ~64px+ apart (0.5s zoomed far in, up to 120s far out); minor
         // ticks subdivide the major step by 5.
@@ -5462,7 +5503,7 @@
             </div>
           </div>
           <div class="time-ruler-v3" style="width:${totalWidth}px;"><div class="ruler-label-v3">Track / Time</div><div class="ruler-scale-v3" style="width:${contentWidth}px;">${rulerMarks.join("")}${markerMarks.join("")}</div></div>
-          <div class="playhead-v3" id="timelinePlayheadV3" style="left:${180 + (state.timelinePlayhead || 0) * pxPerSec}px;"></div>
+          <div class="playhead-v3" id="timelinePlayheadV3" style="left:${labelW + (state.timelinePlayhead || 0) * pxPerSec}px;"></div>
           ${tracks.length ? tracks.map(trackRow).join("") : ["Video 1", "Voice", "Text", "Subtitle"].map((label) => `<div class="timeline-track-v3 is-placeholder"><div class="track-label-v3"><strong>${label}</strong></div><div class="track-lane-v3" style="width:${contentWidth}px;"></div></div>`).join("")}
           ${clips.length === 0 ? `<div class="timeline-empty-hint">${state.activeProjectId ? "Timeline chưa có clip nào — dùng + Video / + Voice / + Text ở trên, kéo file từ thư viện vào track, hoặc bấm ✨ AI Optimize Timeline để app tự sắp xếp từ kịch bản." : "Hãy chọn một dự án ở phía trên để bắt đầu chỉnh sửa timeline."}</div>` : ""}
         `;
@@ -5483,7 +5524,7 @@
           const scrubAt = (clientX) => {
             const rect = ruler.getBoundingClientRect();
             const scrollLeft = root.closest(".timeline-v3")?.scrollLeft || 0;
-            const x = clientX - rect.left + scrollLeft - 180;
+            const x = clientX - rect.left + scrollLeft - timelineLabelWidth();
             const seconds = Math.max(0, x / pxPerSec);
             stopPreviewPlayback();
             state.timelinePlayhead = seconds;
@@ -8176,6 +8217,11 @@
         if (!clip) return;
         const speedBtn = $("#clipSpeedGroup button.active");
         const track = (state.timelineTracks || []).find((t) => t.id === clip.track_id);
+        const kfNum = (id) => {
+          if (!$("#clipKfEnable").checked) return null;
+          const v = $(id).value;
+          return v === "" ? null : Number(v);
+        };
         const clipPayload = {
           scale: Number($("#clipScale").value || 100),
           rotation: Number($("#clipRotation").value || 0),
@@ -8185,6 +8231,23 @@
           volume: Number($("#clipVolume").value || 100),
           trimIn: Number($("#clipTrimStart").value || 0),
           trimOut: Number($("#clipTrimEnd").value || 0),
+          brightness: Number($("#clipBrightness").value || 100),
+          contrast: Number($("#clipContrast").value || 100),
+          saturation: Number($("#clipSaturation").value || 100),
+          temperature: Number($("#clipTemperature").value || 0),
+          fadeIn: Number($("#clipFadeIn").value || 0),
+          fadeOut: Number($("#clipFadeOut").value || 0),
+          flip: $("#clipFlip").value,
+          reverse: $("#clipReverse").checked ? 1 : 0,
+          bgBlur: $("#clipBgBlur").checked ? 1 : 0,
+          normalize: $("#clipNormalize").checked ? 1 : 0,
+          denoise: $("#clipDenoise").checked ? 1 : 0,
+          kfScaleFrom: kfNum("#clipKfScaleFrom"),
+          kfScaleTo: kfNum("#clipKfScaleTo"),
+          kfXFrom: kfNum("#clipKfXFrom"),
+          kfXTo: kfNum("#clipKfXTo"),
+          kfYFrom: kfNum("#clipKfYFrom"),
+          kfYTo: kfNum("#clipKfYTo"),
         };
         if (track?.track_type === "text") {
           clipPayload.subFontSize = Number($("#clipSubFontSize").value || 18);
@@ -8213,7 +8276,7 @@
         btn.classList.add("active");
         persistClipInspectorChanges({ silent: true });
       }));
-      [["clipScale", "clipScaleValue"], ["clipRotation", "clipRotationValue"], ["clipOpacity", "clipOpacityValue"], ["clipVolume", "clipVolumeValue"]].forEach(([inputId, labelId]) => {
+      [["clipScale", "clipScaleValue"], ["clipRotation", "clipRotationValue"], ["clipOpacity", "clipOpacityValue"], ["clipVolume", "clipVolumeValue"], ["clipBrightness", "clipBrightnessValue"], ["clipContrast", "clipContrastValue"], ["clipSaturation", "clipSaturationValue"], ["clipTemperature", "clipTemperatureValue"]].forEach(([inputId, labelId]) => {
         const input = $(`#${inputId}`);
         if (!input) return;
         // "input" fires continuously while dragging — update the label and
@@ -8324,6 +8387,35 @@
           toast(`Đã thêm transition "${label}" vào timeline tại ${formatTimecode(startTime)}. Mở Edit V3 để kéo đúng vị trí giữa 2 clip.`);
         } catch (error) { showError(error); }
       }));
+      const COLOR_PRESETS = { chuan: [100, 100, 100, 0], am: [108, 104, 112, 25], lanh: [100, 102, 105, -25], ruc: [106, 112, 135, 5], codien: [104, 96, 88, 18], dentrang: [100, 108, 0, 0] };
+      $$("#clipColorPresets button").forEach((btn) => btn.addEventListener("click", () => {
+        const preset = COLOR_PRESETS[btn.dataset.colorPreset];
+        if (!preset) return;
+        $("#clipBrightness").value = preset[0];
+        $("#clipContrast").value = preset[1];
+        $("#clipSaturation").value = preset[2];
+        $("#clipTemperature").value = preset[3];
+        [["clipBrightness", "clipBrightnessValue"], ["clipContrast", "clipContrastValue"], ["clipSaturation", "clipSaturationValue"], ["clipTemperature", "clipTemperatureValue"]].forEach(([inputId, labelId]) => {
+          if ($(`#${labelId}`)) $(`#${labelId}`).textContent = $(`#${inputId}`).value;
+        });
+        paintAllRanges();
+        toast("Đã áp preset màu — bấm 'Áp dụng thay đổi' để lưu vào clip.");
+      }));
+      $("#clipKfEnable")?.addEventListener("change", (event) => {
+        const on = event.target.checked;
+        $("#clipKfFields").style.display = on ? "block" : "none";
+        if (on) {
+          const c = selectedClip();
+          if (c) {
+            if (!$("#clipKfScaleFrom").value) $("#clipKfScaleFrom").value = Math.round(c.scale);
+            if (!$("#clipKfScaleTo").value) $("#clipKfScaleTo").value = Math.round(c.scale);
+            if (!$("#clipKfXFrom").value) $("#clipKfXFrom").value = Math.round(c.pos_x);
+            if (!$("#clipKfXTo").value) $("#clipKfXTo").value = Math.round(c.pos_x);
+            if (!$("#clipKfYFrom").value) $("#clipKfYFrom").value = Math.round(c.pos_y);
+            if (!$("#clipKfYTo").value) $("#clipKfYTo").value = Math.round(c.pos_y);
+          }
+        }
+      });
       $$(".apply-animation-btn").forEach((button) => button.addEventListener("click", async () => {
         const clip = selectedClip();
         if (!clip) return toast("Hãy chọn 1 clip trên Timeline (Edit V3) trước khi áp dụng animation.");
