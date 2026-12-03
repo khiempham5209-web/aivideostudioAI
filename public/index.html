@@ -1635,6 +1635,10 @@
       .ruler-label-v3 { flex:0 0 180px; position:sticky; left:0; z-index:7; display:flex; align-items:center; padding-left:8px; background:#070b12; border-right:1px solid var(--line); font-weight:700; }
       .ruler-scale-v3 { position:relative; flex:none; }
       .ruler-tick { position:absolute; top:0; height:100%; display:flex; align-items:center; border-left:1px solid rgba(148,163,184,.13); padding-left:5px; white-space:nowrap; }
+      .ruler-minor { position:absolute; bottom:0; width:1px; height:9px; background:rgba(148,163,184,.35); }
+      .clip-v3, .clip-resize-handle, .time-ruler-v3, .playhead-v3 { touch-action:none; }
+      .timeline-empty-hint { position:sticky; left:0; max-width:520px; padding:10px 12px; color:var(--muted); font-size:12.5px; line-height:1.5; }
+      .timeline-track-v3.is-placeholder { opacity:.45; }
       .timeline-track-v3 { display:grid; grid-template-columns:180px 1fr; min-height:62px; border-bottom:1px solid rgba(148,163,184,.13); }
       .track-label-v3 { position:sticky; left:0; z-index:6; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:8px 10px; background:#090e17; border-right:1px solid var(--line); }
       .track-label-v3 strong { font-size:12px; }
@@ -1643,6 +1647,23 @@
       .track-lane-v3 { position:relative; min-height:62px; background-image:linear-gradient(90deg,rgba(148,163,184,.08) 1px,transparent 1px); background-size:92px 100%; }
       .track-lane-v3.drop-target { background-color:rgba(124,58,237,.18); outline:2px dashed #a855f7; outline-offset:-2px; }
       .snap-guide-v3 { position:absolute; top:0; bottom:0; width:2px; background:#a855f7; z-index:11; pointer-events:none; display:none; }
+      .tl-group { display:flex; align-items:center; gap:6px; padding-right:10px; border-right:1px solid var(--line); }
+      .tl-group:last-child { border-right:none; padding-right:0; margin-left:auto; }
+      .timeline-tools-v3 .btn.active { background:rgba(124,58,237,.28); border-color:var(--purple-2); color:#fff; }
+      .tl-timecode { width:80px; min-height:34px; padding:6px 4px; text-align:center; font-variant-numeric:tabular-nums; font-weight:700; }
+      .timeline-track-v3 .track-label-v3 { border-left:3px solid transparent; }
+      .timeline-track-v3.type-video .track-label-v3 { border-left-color:#3b82f6; }
+      .timeline-track-v3.type-overlay .track-label-v3 { border-left-color:#06b6d4; }
+      .timeline-track-v3.type-voice .track-label-v3 { border-left-color:#22c55e; }
+      .timeline-track-v3.type-music .track-label-v3 { border-left-color:#84cc16; }
+      .timeline-track-v3.type-text .track-label-v3 { border-left-color:#f59e0b; }
+      .timeline-track-v3.type-subtitle .track-label-v3 { border-left-color:#eab308; }
+      .timeline-track-v3.type-sfx .track-label-v3 { border-left-color:#a855f7; }
+      .timeline-track-v3.type-transition .track-label-v3 { border-left-color:#ec4899; }
+      .ruler-marker { position:absolute; bottom:1px; width:9px; height:9px; margin-left:-4px; background:#f59e0b; transform:rotate(45deg); border-radius:1px; }
+      .clip-context-menu { position:fixed; z-index:300; min-width:190px; display:grid; gap:2px; padding:6px; background:#0d1522; border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,.45); }
+      .clip-context-menu button { text-align:left; padding:8px 10px; border:none; border-radius:6px; background:transparent; color:var(--text); cursor:pointer; font-size:13px; }
+      .clip-context-menu button:hover { background:rgba(124,58,237,.18); }
       .clip-v3 { position:absolute; top:9px; height:43px; display:flex; align-items:center; gap:8px; min-width:80px; padding:0 10px; border:1px solid rgba(255,255,255,.18); border-radius:7px; color:#fff; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; box-shadow:0 5px 16px rgba(0,0,0,.25); cursor:grab; }
       .clip-v3.selected { outline:2px solid white; outline-offset:2px; }
       .clip-v3.video { background:linear-gradient(135deg,#4338ca,#2563eb); }
@@ -4439,6 +4460,8 @@
         const ph = $("#timelinePlayheadV3");
         if (ph) ph.style.left = `${180 + (state.timelinePlayhead || 0) * pxPerSec}px`;
         if ($("#timelinePlayheadLabel")) $("#timelinePlayheadLabel").textContent = `${formatTimecode(state.timelinePlayhead || 0)} / ${formatTimecode(timelineDuration())}`;
+        const tcInput = $("#timelineTimecodeInput");
+        if (tcInput && document.activeElement !== tcInput) tcInput.value = formatTimecode(state.timelinePlayhead || 0);
       }
 
       let previewPlayRaf = 0;
@@ -4700,7 +4723,7 @@
       async function splitSelectedClipAtPlayhead() {
         const clip = selectedClip();
         if (!clip) return toast("Chưa chọn clip để split.");
-        const playhead = Number($("#timelinePlayheadSlider")?.value || 0);
+        const playhead = Math.round((state.timelinePlayhead || 0) * 100) / 100;
         if (playhead <= clip.start_time || playhead >= clip.start_time + clip.duration) {
           return toast("Đặt playhead nằm trong clip đang chọn rồi bấm Split.");
         }
@@ -4723,6 +4746,135 @@
           await loadTimeline(state.activeProjectId);
           toast("Đã xóa clip.");
         } catch (error) { showError(error); }
+      }
+
+      async function duplicateSelectedClip() {
+        const clip = selectedClip();
+        if (!clip) return toast("Chưa chọn clip để nhân đôi.");
+        pushUndoSnapshot();
+        try {
+          const data = await api(`/api/projects/${state.activeProjectId}/timeline/clips`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ trackId: clip.track_id, sourceAssetId: clip.source_asset_id, sceneId: clip.scene_id, label: clip.label, startTime: Math.round((clip.start_time + clip.duration) * 100) / 100, duration: clip.duration, textContent: clip.text_content }),
+          });
+          // Copy the look/trim fields too (the create endpoint only takes
+          // the basics — same field list the undo system replays).
+          await api(`/api/timeline-clips/${data.clip.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ trimIn: clip.trim_in, trimOut: clip.trim_out, posX: clip.pos_x, posY: clip.pos_y, scale: clip.scale, rotation: clip.rotation, opacity: clip.opacity, volume: clip.volume, speed: clip.speed, animation: clip.animation }),
+          }).catch(() => {});
+          await loadTimeline(state.activeProjectId);
+          selectClip(data.clip.id);
+          toast("Đã nhân đôi clip.");
+        } catch (error) { showError(error); }
+      }
+
+      async function rippleDeleteSelectedClip() {
+        const clip = selectedClip();
+        if (!clip) return toast("Chưa chọn clip để xóa liền mạch.");
+        pushUndoSnapshot();
+        try {
+          await api(`/api/timeline-clips/${clip.id}`, { method: "DELETE" });
+          // Close the gap: every later clip on the same track shifts left
+          // by the deleted clip's duration.
+          const later = (state.timelineClips || []).filter((c) => c.track_id === clip.track_id && c.id !== clip.id && c.start_time >= clip.start_time + clip.duration - 0.001);
+          for (const c of later) {
+            await api(`/api/timeline-clips/${c.id}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ startTime: Math.max(0, Math.round((c.start_time - clip.duration) * 100) / 100) }),
+            }).catch(() => {});
+          }
+          state.selectedClipId = "";
+          await loadTimeline(state.activeProjectId);
+          toast("Đã xóa liền mạch (các clip sau đã dồn lên).");
+        } catch (error) { showError(error); }
+      }
+
+      async function splitAllClipsAtPlayhead() {
+        const playhead = Math.round((state.timelinePlayhead || 0) * 100) / 100;
+        const lockedTrackIds = new Set((state.timelineTracks || []).filter((t) => t.locked).map((t) => t.id));
+        const targets = (state.timelineClips || []).filter((c) => playhead > c.start_time && playhead < c.start_time + c.duration && !lockedTrackIds.has(c.track_id));
+        if (!targets.length) return toast("Không có clip nào nằm dưới playhead để cắt.");
+        pushUndoSnapshot();
+        try {
+          for (const c of targets) {
+            await api(`/api/timeline-clips/${c.id}/split`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ atTime: playhead }) }).catch(() => {});
+          }
+          await loadTimeline(state.activeProjectId);
+          toast(`Đã cắt ${targets.length} clip tại playhead.`);
+        } catch (error) { showError(error); }
+      }
+
+      function timelineMarkers() {
+        if (!state.activeProjectId) return [];
+        try { return JSON.parse(localStorage.getItem(`tl-markers:${state.activeProjectId}`) || "[]"); } catch { return []; }
+      }
+
+      function toggleMarkerAtPlayhead() {
+        if (!state.activeProjectId) return toast("Hãy chọn dự án trước.");
+        const t = Math.round((state.timelinePlayhead || 0) * 10) / 10;
+        const markers = timelineMarkers();
+        const near = markers.findIndex((m) => Math.abs(m - t) < 0.5);
+        if (near >= 0) { markers.splice(near, 1); toast("Đã xóa marker tại playhead."); }
+        else { markers.push(t); markers.sort((a, b) => a - b); toast(`Đã đánh dấu tại ${formatTimecode(t)} (bấm M lần nữa để xóa).`); }
+        localStorage.setItem(`tl-markers:${state.activeProjectId}`, JSON.stringify(markers));
+        renderTimelineV3($("#timelineV3Root"));
+      }
+
+      function seekPlayheadBy(deltaSec) {
+        stopPreviewPlayback();
+        state.timelinePlayhead = Math.min(timelineDuration(), Math.max(0, (state.timelinePlayhead || 0) + deltaSec));
+        syncPlayheadUi();
+        renderProgramPreviewAtPlayhead();
+      }
+
+      function parseTimecodeInput(value) {
+        const parts = String(value || "").trim().split(":").map((x) => Number(x));
+        if (!parts.length || parts.length > 3 || parts.some((n) => !Number.isFinite(n))) return null;
+        return parts.reduce((acc, n) => acc * 60 + n, 0);
+      }
+
+      function hideClipContextMenu() {
+        document.querySelectorAll(".clip-context-menu").forEach((m) => m.remove());
+      }
+
+      function showClipContextMenu(x, y) {
+        hideClipContextMenu();
+        const menu = document.createElement("div");
+        menu.className = "clip-context-menu";
+        menu.innerHTML = `
+          <button type="button" data-action="goto">⏮ Tới đầu clip</button>
+          <button type="button" data-action="split">✂ Cắt tại playhead</button>
+          <button type="button" data-action="dup">⧉ Nhân đôi</button>
+          <button type="button" data-action="ripple">Xóa liền mạch</button>
+          <button type="button" data-action="delete">🗑 Xóa clip</button>`;
+        menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - 210))}px`;
+        menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - 250))}px`;
+        document.body.appendChild(menu);
+        menu.querySelectorAll("button").forEach((btn) => btn.addEventListener("click", () => {
+          const action = btn.dataset.action;
+          hideClipContextMenu();
+          if (action === "goto") { const c = selectedClip(); if (c) { stopPreviewPlayback(); state.timelinePlayhead = c.start_time; syncPlayheadUi(); renderProgramPreviewAtPlayhead(); } }
+          else if (action === "split") splitSelectedClipAtPlayhead();
+          else if (action === "dup") duplicateSelectedClip();
+          else if (action === "ripple") rippleDeleteSelectedClip();
+          else if (action === "delete") deleteSelectedClip();
+        }));
+        const dismiss = (event) => { if (!menu.contains(event.target)) { hideClipContextMenu(); document.removeEventListener("pointerdown", dismiss); } };
+        setTimeout(() => document.addEventListener("pointerdown", dismiss), 0);
+      }
+
+      function zoomTimelineToFit() {
+        const duration = timelineDuration();
+        const container = $("#timelineV3Root")?.closest(".timeline-v3");
+        if (!duration || !container) return toast("Chưa có nội dung để fit.");
+        const viewWidth = Math.max(200, container.clientWidth - 180 - 24);
+        const zoom = Math.round(((viewWidth / duration) / 8) * 100);
+        state.timelineZoom = Math.min(400, Math.max(10, zoom));
+        renderTimelineV3($("#timelineV3Root"));
       }
 
       async function addClipFromAsset(kind) {
@@ -5077,8 +5229,8 @@
           // whichever is closer to a candidate point wins, so a clip can
           // snap flush against the end of a preceding clip just as easily
           // as its own start snapping to something.
-          const snapAtStart = findSnap(newStart, pxPerSec, snapPoints);
-          const snapAtEnd = findSnap(newStart + clip.duration, pxPerSec, snapPoints);
+          const snapAtStart = state.snapEnabled !== false ? findSnap(newStart, pxPerSec, snapPoints) : null;
+          const snapAtEnd = state.snapEnabled !== false ? findSnap(newStart + clip.duration, pxPerSec, snapPoints) : null;
           if (snapAtStart != null) { newStart = snapAtStart; showSnapGuide(snapAtStart, pxPerSec); }
           else if (snapAtEnd != null) { newStart = snapAtEnd - clip.duration; showSnapGuide(snapAtEnd, pxPerSec); }
           else hideSnapGuide();
@@ -5086,15 +5238,15 @@
           el.dataset.pendingStart = String(newStart);
         }
         function onUp() {
-          document.removeEventListener("mousemove", onMove);
-          document.removeEventListener("mouseup", onUp);
+          document.removeEventListener("pointermove", onMove);
+          document.removeEventListener("pointerup", onUp);
           hideSnapGuide();
           if (!dragged) { selectClip(clipId); return; }
           const newStart = Math.round(Number(el.dataset.pendingStart || clip.start_time) * 100) / 100;
           updateClipRemote(clipId, { startTime: newStart });
         }
-        document.addEventListener("mousemove", onMove);
-        document.addEventListener("mouseup", onUp);
+        document.addEventListener("pointermove", onMove);
+        document.addEventListener("pointerup", onUp);
       }
 
       function startClipResize(event, handle) {
@@ -5111,14 +5263,14 @@
           const deltaSec = (ev.clientX - startX) / pxPerSec;
           if (edge === "right") {
             let newEnd = original.start + original.duration + deltaSec;
-            const snap = findSnap(newEnd, pxPerSec, snapPoints);
+            const snap = state.snapEnabled !== false ? findSnap(newEnd, pxPerSec, snapPoints) : null;
             if (snap != null) { newEnd = snap; showSnapGuide(snap, pxPerSec); } else hideSnapGuide();
             const newDuration = Math.max(0.2, newEnd - original.start);
             clipEl.style.width = `${Math.max(24, Math.round(newDuration * pxPerSec))}px`;
             clipEl.dataset.pendingDuration = String(newDuration);
           } else {
             let newStart = Math.max(0, original.start + deltaSec);
-            const snap = findSnap(newStart, pxPerSec, snapPoints);
+            const snap = state.snapEnabled !== false ? findSnap(newStart, pxPerSec, snapPoints) : null;
             if (snap != null) { newStart = snap; showSnapGuide(snap, pxPerSec); } else hideSnapGuide();
             const newDuration = Math.max(0.2, original.duration - (newStart - original.start));
             clipEl.style.left = `${Math.round(newStart * pxPerSec)}px`;
@@ -5128,8 +5280,8 @@
           }
         }
         function onUp() {
-          document.removeEventListener("mousemove", onMove);
-          document.removeEventListener("mouseup", onUp);
+          document.removeEventListener("pointermove", onMove);
+          document.removeEventListener("pointerup", onUp);
           hideSnapGuide();
           const updates = {};
           if (clipEl.dataset.pendingDuration !== undefined) updates.duration = Math.round(Number(clipEl.dataset.pendingDuration) * 100) / 100;
@@ -5145,8 +5297,8 @@
           delete clipEl.dataset.pendingDuration;
           if (Object.keys(updates).length) updateClipRemote(clipId, updates);
         }
-        document.addEventListener("mousemove", onMove);
-        document.addEventListener("mouseup", onUp);
+        document.addEventListener("pointermove", onMove);
+        document.addEventListener("pointerup", onUp);
       }
 
       function splitSubtitleText(text) {
@@ -5242,9 +5394,24 @@
         // div / lane), so no manual +180 offset is needed for either.
         const contentWidth = Math.max(320, Math.round(duration * pxPerSec) + 60);
         const totalWidth = 180 + contentWidth;
+        // Adaptive ruler: the major step follows the zoom so labels stay
+        // ~64px+ apart (0.5s zoomed far in, up to 120s far out); minor
+        // ticks subdivide the major step by 5.
+        const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120];
+        const majorStep = TICK_STEPS.find((s) => s * pxPerSec >= 64) || 120;
         const rulerMarks = [];
-        for (let t = 0; t <= duration; t += 5) {
+        for (let i = 0; i * majorStep <= duration + 1e-6; i++) {
+          const t = Math.round(i * majorStep * 100) / 100;
           rulerMarks.push(`<span class="ruler-tick" style="left:${Math.round(t * pxPerSec)}px;">${formatTimecode(t)}</span>`);
+        }
+        const markerMarks = (state.activeProjectId ? timelineMarkers() : []).filter((m) => m <= duration).map((m) => `<span class="ruler-marker" title="Marker ${formatTimecode(m)}" style="left:${Math.round(m * pxPerSec)}px;"></span>`);
+        const minorStep = majorStep / 5;
+        if (minorStep * pxPerSec >= 9) {
+          for (let i = 0; i * minorStep <= duration + 1e-6; i++) {
+            if (i % 5 === 0) continue;
+            const t = i * minorStep;
+            rulerMarks.push(`<span class="ruler-minor" style="left:${Math.round(t * pxPerSec)}px;"></span>`);
+          }
         }
         const clipHtml = (clip) => {
           const left = Math.round(clip.start_time * pxPerSec);
@@ -5260,7 +5427,7 @@
         };
         const trackRow = (track) => {
           const trackClips = clips.filter((c) => c.track_id === track.id);
-          return `<div class="timeline-track-v3" data-track-id="${track.id}" style="${track.muted ? "opacity:.55;" : ""}">
+          return `<div class="timeline-track-v3 type-${track.track_type}" data-track-id="${track.id}" style="${track.muted ? "opacity:.55;" : ""}">
             <div class="track-label-v3"><strong>${track.label}</strong><div class="track-actions-v3">
               <button type="button" class="track-mute-btn" data-track-id="${track.id}" title="Mute/Ẩn">${track.muted ? "🔇" : "◉"}</button>
               <button type="button" class="track-lock-btn" data-track-id="${track.id}" title="Khóa track">${track.locked ? "🔒" : "🔓"}</button>
@@ -5270,19 +5437,34 @@
         };
         root.innerHTML = `
           <div class="timeline-tools-v3">
-            <button class="btn" id="timelineV3SplitButton" type="button">✂ Split</button>
-            <button class="btn" id="timelineV3DeleteButton" type="button">Delete</button>
-            <button class="btn" id="timelineV3AddVideoButton" type="button">+ Video</button>
-            <button class="btn" id="timelineV3AddAudioButton" type="button">+ Voice/MP3</button>
-            <button class="btn" id="timelineV3AddTextButton" type="button">+ Text</button>
-            <button class="btn" id="timelineZoomOutButton" type="button">−</button>
-            <input class="zoom-slider" id="timelineZoomSlider" type="range" min="25" max="200" value="${state.timelineZoom || 100}">
-            <button class="btn" id="timelineZoomInButton" type="button">+</button>
-            <span class="pill">${formatTimecode(duration)}</span>
+            <div class="tl-group">
+              <button class="btn" id="timelineV3SplitButton" type="button" title="Cắt clip đang chọn tại playhead">✂ Cắt</button>
+              <button class="btn" id="timelineV3SplitAllButton" type="button" title="Cắt mọi clip nằm dưới playhead">✂ Mọi track</button>
+              <button class="btn" id="timelineV3DuplicateButton" type="button" title="Nhân đôi clip đang chọn (Ctrl+D)">⧉ Nhân đôi</button>
+              <button class="btn" id="timelineV3DeleteButton" type="button" title="Xóa clip đang chọn (Delete)">🗑 Xóa</button>
+              <button class="btn" id="timelineV3RippleDeleteButton" type="button" title="Xóa và dồn các clip phía sau lên (Shift+Delete)">Xóa liền mạch</button>
+            </div>
+            <div class="tl-group">
+              <button class="btn" id="timelineV3AddVideoButton" type="button">+ Video</button>
+              <button class="btn" id="timelineV3AddAudioButton" type="button">+ Voice/MP3</button>
+              <button class="btn" id="timelineV3AddTextButton" type="button">+ Text</button>
+            </div>
+            <div class="tl-group">
+              <button class="btn" id="timelineSnapToggleButton" type="button" title="Bật/tắt nam châm bắt điểm khi kéo clip">🧲 Snap</button>
+              <button class="btn" id="timelineZoomOutButton" type="button">−</button>
+              <input class="zoom-slider" id="timelineZoomSlider" type="range" min="10" max="400" value="${state.timelineZoom || 100}">
+              <button class="btn" id="timelineZoomInButton" type="button">+</button>
+              <button class="btn" id="timelineFitButton" type="button" title="Thu zoom để thấy toàn bộ dự án">Fit</button>
+            </div>
+            <div class="tl-group">
+              <input class="tl-timecode" id="timelineTimecodeInput" type="text" value="${formatTimecode(state.timelinePlayhead || 0)}" title="Thời điểm hiện tại — gõ dạng mm:ss rồi Enter để nhảy tới">
+              <span class="pill">${formatTimecode(duration)}</span>
+            </div>
           </div>
-          <div class="time-ruler-v3" style="width:${totalWidth}px;"><div class="ruler-label-v3">Track / Time</div><div class="ruler-scale-v3" style="width:${contentWidth}px;">${rulerMarks.join("")}</div></div>
+          <div class="time-ruler-v3" style="width:${totalWidth}px;"><div class="ruler-label-v3">Track / Time</div><div class="ruler-scale-v3" style="width:${contentWidth}px;">${rulerMarks.join("")}${markerMarks.join("")}</div></div>
           <div class="playhead-v3" id="timelinePlayheadV3" style="left:${180 + (state.timelinePlayhead || 0) * pxPerSec}px;"></div>
-          ${tracks.map(trackRow).join("")}
+          ${tracks.length ? tracks.map(trackRow).join("") : ["Video 1", "Voice", "Text", "Subtitle"].map((label) => `<div class="timeline-track-v3 is-placeholder"><div class="track-label-v3"><strong>${label}</strong></div><div class="track-lane-v3" style="width:${contentWidth}px;"></div></div>`).join("")}
+          ${clips.length === 0 ? `<div class="timeline-empty-hint">${state.activeProjectId ? "Timeline chưa có clip nào — dùng + Video / + Voice / + Text ở trên, kéo file từ thư viện vào track, hoặc bấm ✨ AI Optimize Timeline để app tự sắp xếp từ kịch bản." : "Hãy chọn một dự án ở phía trên để bắt đầu chỉnh sửa timeline."}</div>` : ""}
         `;
         root.style.width = `${totalWidth}px`;
         // Anchor the playhead to the REAL toolbar height (the toolbar
@@ -5308,13 +5490,14 @@
             syncPlayheadUi();
             renderProgramPreviewAtPlayhead();
           };
-          const bindScrubDrag = (el) => el.addEventListener("mousedown", (event) => {
+          const bindScrubDrag = (el) => el.addEventListener("pointerdown", (event) => {
             event.stopPropagation();
+            event.preventDefault();
             scrubAt(event.clientX);
             const onMove = (moveEvent) => scrubAt(moveEvent.clientX);
-            const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
-            document.addEventListener("mousemove", onMove);
-            document.addEventListener("mouseup", onUp);
+            const onUp = () => { document.removeEventListener("pointermove", onMove); document.removeEventListener("pointerup", onUp); };
+            document.addEventListener("pointermove", onMove);
+            document.addEventListener("pointerup", onUp);
           });
           bindScrubDrag(ruler);
           // Vạch đỏ chạy dọc hết chiều cao các track — kéo được ở bất kỳ
@@ -5323,13 +5506,22 @@
           if (playheadEl) bindScrubDrag(playheadEl);
         }
         root.querySelectorAll(".clip-v3").forEach((el) => {
-          el.addEventListener("mousedown", (event) => {
+          let pressTimer = 0;
+          el.addEventListener("pointerdown", (event) => {
             if (event.target.classList.contains("clip-resize-handle")) return;
+            const cx = event.clientX, cy = event.clientY;
+            pressTimer = window.setTimeout(() => { selectClip(el.dataset.clipId); showClipContextMenu(cx, cy); }, 600);
             startClipDrag(event, el);
+          });
+          ["pointerup", "pointermove", "pointercancel"].forEach((type) => el.addEventListener(type, () => window.clearTimeout(pressTimer)));
+          el.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            selectClip(el.dataset.clipId);
+            showClipContextMenu(event.clientX, event.clientY);
           });
         });
         root.querySelectorAll(".clip-resize-handle").forEach((handle) => {
-          handle.addEventListener("mousedown", (event) => { event.stopPropagation(); startClipResize(event, handle); });
+          handle.addEventListener("pointerdown", (event) => { event.stopPropagation(); startClipResize(event, handle); });
         });
         root.querySelectorAll(".track-mute-btn").forEach((btn) => btn.addEventListener("click", () => toggleTrackMute(btn.dataset.trackId)));
         root.querySelectorAll(".track-lock-btn").forEach((btn) => btn.addEventListener("click", () => toggleTrackLock(btn.dataset.trackId)));
@@ -5359,12 +5551,35 @@
         });
         $("#timelineV3SplitButton")?.addEventListener("click", splitSelectedClipAtPlayhead);
         $("#timelineV3DeleteButton")?.addEventListener("click", deleteSelectedClip);
+        $("#timelineV3SplitAllButton")?.addEventListener("click", splitAllClipsAtPlayhead);
+        $("#timelineV3DuplicateButton")?.addEventListener("click", duplicateSelectedClip);
+        $("#timelineV3RippleDeleteButton")?.addEventListener("click", rippleDeleteSelectedClip);
+        $("#timelineFitButton")?.addEventListener("click", zoomTimelineToFit);
+        const snapBtn = $("#timelineSnapToggleButton");
+        if (snapBtn) {
+          if (state.snapEnabled === undefined) state.snapEnabled = localStorage.getItem("tl-snap") !== "0";
+          snapBtn.classList.toggle("active", state.snapEnabled !== false);
+          snapBtn.addEventListener("click", () => {
+            state.snapEnabled = state.snapEnabled === false;
+            localStorage.setItem("tl-snap", state.snapEnabled ? "1" : "0");
+            snapBtn.classList.toggle("active", state.snapEnabled);
+          });
+        }
+        const tcInput = $("#timelineTimecodeInput");
+        tcInput?.addEventListener("change", () => {
+          const sec = parseTimecodeInput(tcInput.value);
+          if (sec == null) { tcInput.value = formatTimecode(state.timelinePlayhead || 0); return; }
+          stopPreviewPlayback();
+          state.timelinePlayhead = Math.min(timelineDuration(), Math.max(0, sec));
+          syncPlayheadUi();
+          renderProgramPreviewAtPlayhead();
+        });
         $("#timelineV3AddVideoButton")?.addEventListener("click", () => addClipFromAsset("video"));
         $("#timelineV3AddAudioButton")?.addEventListener("click", () => addClipFromAsset("audio"));
         $("#timelineV3AddTextButton")?.addEventListener("click", addTextClipPrompt);
         $("#timelineZoomSlider")?.addEventListener("input", (event) => { state.timelineZoom = Number(event.target.value); renderTimelineV3(root); });
-        $("#timelineZoomInButton")?.addEventListener("click", () => { state.timelineZoom = Math.min(200, (state.timelineZoom || 100) + 25); renderTimelineV3(root); });
-        $("#timelineZoomOutButton")?.addEventListener("click", () => { state.timelineZoom = Math.max(25, (state.timelineZoom || 100) - 25); renderTimelineV3(root); });
+        $("#timelineZoomInButton")?.addEventListener("click", () => { state.timelineZoom = Math.min(400, (state.timelineZoom || 100) + 25); renderTimelineV3(root); });
+        $("#timelineZoomOutButton")?.addEventListener("click", () => { state.timelineZoom = Math.max(10, (state.timelineZoom || 100) - 25); renderTimelineV3(root); });
       }
 
       function renderEditorTracks() {
@@ -8039,11 +8254,24 @@
         } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
           event.preventDefault();
           redoTimeline();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
+          event.preventDefault();
+          duplicateSelectedClip();
+        } else if ((event.key === "Delete" || event.key === "Backspace") && event.shiftKey) {
+          if (state.selectedClipId) { event.preventDefault(); rippleDeleteSelectedClip(); }
         } else if (event.key === "Delete" || event.key === "Backspace") {
           if (state.selectedClipId) { event.preventDefault(); deleteSelectedClip(); }
         } else if (event.code === "Space") {
           event.preventDefault();
           if (previewPlayRaf) stopPreviewPlayback(); else startPreviewPlayback();
+        } else if (event.key.toLowerCase() === "j") {
+          seekPlayheadBy(-5);
+        } else if (event.key.toLowerCase() === "l") {
+          seekPlayheadBy(5);
+        } else if (event.key.toLowerCase() === "k") {
+          stopPreviewPlayback();
+        } else if (event.key.toLowerCase() === "m") {
+          toggleMarkerAtPlayhead();
         } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           const clip = selectedClip();
           if (!clip) return;
