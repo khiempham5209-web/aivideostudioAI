@@ -2569,6 +2569,17 @@
       function paintAllRanges(root = document) {
         root.querySelectorAll?.('input[type="range"]').forEach(paintRange);
       }
+      function setValue(id, value) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = value;
+        if (el.type === "range") paintRange(el);
+      }
+      function setRangeValue(input, value) {
+        if (!input) return;
+        input.value = String(value);
+        paintRange(input);
+      }
       document.addEventListener("input", (event) => {
         if (event.target?.matches?.('input[type="range"]')) paintRange(event.target);
       });
@@ -4507,7 +4518,7 @@
         // như nút Play "chết". Coi đây là phát lại từ đầu.
         if ((state.timelinePlayhead || 0) >= duration) {
           state.timelinePlayhead = 0;
-          if ($("#timelinePlayheadSlider")) $("#timelinePlayheadSlider").value = "0";
+          setRangeValue($("#timelinePlayheadSlider"), 0);
           syncPlayheadUi();
           renderProgramPreviewAtPlayhead();
         }
@@ -4518,7 +4529,7 @@
           const dt = (now - last) / 1000;
           last = now;
           state.timelinePlayhead = Math.min(duration, (state.timelinePlayhead || 0) + dt);
-          if ($("#timelinePlayheadSlider")) $("#timelinePlayheadSlider").value = String(state.timelinePlayhead);
+          setRangeValue($("#timelinePlayheadSlider"), state.timelinePlayhead);
           syncPlayheadUi();
           renderProgramPreviewAtPlayhead();
           if (state.timelinePlayhead >= duration) { stopPreviewPlayback(); return; }
@@ -8412,14 +8423,14 @@
       $("#previewSkipStartButton")?.addEventListener("click", () => {
         stopPreviewPlayback();
         state.timelinePlayhead = 0;
-        if ($("#timelinePlayheadSlider")) $("#timelinePlayheadSlider").value = "0";
+        setRangeValue($("#timelinePlayheadSlider"), 0);
         syncPlayheadUi();
         renderProgramPreviewAtPlayhead();
       });
       $("#previewSkipEndButton")?.addEventListener("click", () => {
         stopPreviewPlayback();
         state.timelinePlayhead = timelineDuration();
-        if ($("#timelinePlayheadSlider")) $("#timelinePlayheadSlider").value = String(state.timelinePlayhead);
+        setRangeValue($("#timelinePlayheadSlider"), state.timelinePlayhead);
         syncPlayheadUi();
         renderProgramPreviewAtPlayhead();
       });
