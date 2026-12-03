@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 
@@ -34,27 +34,43 @@ const CUSTOM_PIPER_VOICES = [
 ];
 const CUSTOM_PIPER_VOICES_BACKEND_URL = "https://aivideostudioaibackend.onrender.com";
 
-// The desktop .exe does all rendering/TTS now (see DISABLE_WEB_RENDER in
-// api.ts) — Render only stores raw data. This whole script exists to set up
-// a Python virtualenv for edge-tts/Piper/Supertonic, none of which Render
-// ever needs to actually run. It used to bail out of the Piper/Supertonic
-// parts specifically in a server environment, but still unconditionally
-// tried to find Python and build the edge-tts venv first — on a build image
-// with no Python available, that hit process.exit(1) below and failed the
-// entire "npm ci", which is a hard failure for the whole deploy, not just a
-// missing voice feature. Skip the entire script up front instead.
+// Production Piper voices: the small set of Piper voices the web build
+// (Render) actually installs and serves — the two voices the owner picked
+// for creating voices from the web/phone: "ngochuyen" (Piper - Ngoc Huyen,
+// female) and "adam1" (Piper - Adam, male). Piper is CPU-light (built for
+// embedded devices), so these are safe on Render's free 512MB tier —
+// unlike VieNeu/Supertonic, which stay desktop-only. Keep this list short:
+// re-check Render memory headroom before growing it.
+const PRODUCTION_PIPER_VOICES = ["ngochuyen", "adam1"];
+
+// The desktop .exe does all rendering and the heavy TTS (VieNeu/Supertonic,
+// the full Piper pack) — the server skips that whole setup. It used to skip
+// this script entirely up front, because unconditionally building the
+// edge-tts venv first once hit process.exit(1) on a build image with no
+// Python and failed the whole "npm ci" deploy. The server branch below now
+// does ONLY the production-Piper setup (create the shared venv if missing,
+// pip-install piper-tts, download the PRODUCTION_PIPER_VOICES models) and
+// is fully fail-soft: any failure is logged and the script still exits 0,
+// so a voice problem can never break a deploy again.
 if (process.env.RENDER || process.env.VERCEL || process.env.APP_ENV === "production") {
-  console.log("Skipping edge-tts/Piper/Supertonic setup entirely (server/production environment — desktop-only feature).");
+  try {
+    if (!existsSync(pythonBin)) {
+      const python = findPython();
+      if (!python) {
+        console.log("No system Python found — production Piper voices unavailable on this server.");
+      } else if (!run(python.command, [...python.prefixArgs, "-m", "venv", venvDir])) {
+        console.error("Failed to create the Python venv — production Piper voices unavailable.");
+      }
+    }
+    if (existsSync(pythonBin)) {
+      installPiperVoices();
+      await downloadCustomPiperVoices();
+    }
+  } catch (error) {
+    console.error("Production Piper setup failed — deploy continues without it:", error);
+  }
   process.exit(0);
 }
-
-// Deliberate, narrow exception to the "Piper is desktop-only" rule below:
-// this is the app's default voice (see DEFAULT_VOICE_ID in voice-catalog.ts)
-// and must work on the web build too, not just desktop. Limited to exactly
-// one voice to keep the added memory/process risk on Render's free 512MB
-// tier as small as possible — do not grow this list without re-checking
-// Render memory headroom (see the free-tier OOM history for this service).
-const PRODUCTION_PIPER_VOICES = ["ngochuyen"];
 
 function quoteIfNeeded(value) {
   return typeof value === "string" && value.includes(" ") && !value.startsWith('"') ? `"${value}"` : value;
@@ -148,6 +164,10 @@ async function downloadCustomPiperVoices() {
     console.log("Skipping custom Piper voice pack (server/production environment — desktop-only feature).");
     return;
   }
+  // A fresh server has no .piper-voices dir yet (on desktop the standard
+  // voice downloads create it first) — without this, writeFile fails with
+  // ENOENT and every production voice silently stays unavailable.
+  await mkdir(piperVoicesDir, { recursive: true });
   for (const voice of voicesToDownload) {
     const modelPath = join(piperVoicesDir, `${voice}.onnx`);
     const configPath = join(piperVoicesDir, `${voice}.onnx.json`);
