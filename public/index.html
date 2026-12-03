@@ -2000,6 +2000,8 @@
               <div class="top-actions">
                 <button class="btn primary" id="adhocVoiceGenerateButton" type="button">🎙️ Tạo voice từ text này</button>
                 <a id="adhocVoiceDownloadLink" class="btn" style="display:none;" download="voice.mp3">⬇️ Tải MP3</a>
+                <button class="btn" id="adhocVoiceDriveButton" type="button" style="display:none;">☁️ Đẩy lên Drive</button>
+                <span class="tiny" id="adhocVoiceDriveStatus"></span>
               </div>
               <audio id="adhocVoicePlayer" style="display:none;width:100%;margin-top:8px;" controls></audio>
             </div>
@@ -6867,6 +6869,11 @@
           player.style.display = "block";
           downloadLink.href = state.adhocVoiceUrl;
           downloadLink.style.display = "inline-block";
+          state.adhocVoiceRequest = { voiceId, text, speed };
+          const driveButton = $("#adhocVoiceDriveButton");
+          if (driveButton) driveButton.style.display = "inline-block";
+          const driveStatus = $("#adhocVoiceDriveStatus");
+          if (driveStatus) driveStatus.innerHTML = "";
           await player.play();
           toast("Đã tạo voice từ text ngoài — nghe thử hoặc tải MP3 về.");
         } catch (error) {
@@ -6874,6 +6881,24 @@
         } finally {
           button.disabled = false;
           button.textContent = "🎙️ Tạo voice từ text này";
+        }
+      });
+      $("#adhocVoiceDriveButton")?.addEventListener("click", async () => {
+        const req = state.adhocVoiceRequest;
+        if (!req) return toast("Hãy tạo voice trước rồi mới đẩy lên Drive.");
+        const button = $("#adhocVoiceDriveButton");
+        const status = $("#adhocVoiceDriveStatus");
+        button.disabled = true;
+        button.textContent = "Đang đẩy lên Drive...";
+        try {
+          const data = await api("/api/voices/adhoc-drive-upload", { method: "POST", body: JSON.stringify(req) });
+          if (status) status.innerHTML = `Đã lưu trên Drive: <a href="${data.driveLink}" target="_blank" rel="noopener">Mở file</a>`;
+          toast("Đã đẩy voice lên Google Drive.");
+        } catch (error) {
+          showError(error);
+        } finally {
+          button.disabled = false;
+          button.textContent = "☁️ Đẩy lên Drive";
         }
       });
       $$(".timeline-tool").forEach((button) => button.addEventListener("click", () => {
