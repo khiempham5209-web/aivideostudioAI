@@ -255,6 +255,8 @@ export interface TimelineTrackRecord {
   sub_color: string;
   sub_bg_color: string;
   sub_font_family: string;
+  sub_stroke_width: number;
+  sub_stroke_color: string;
   created_at: string;
   updated_at: string;
 }
@@ -499,6 +501,8 @@ db.exec(`
     sub_color TEXT NOT NULL DEFAULT '#ffffff',
     sub_bg_color TEXT NOT NULL DEFAULT 'rgba(0,0,0,0.55)',
     sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif',
+    sub_stroke_width REAL NOT NULL DEFAULT 2,
+    sub_stroke_color TEXT NOT NULL DEFAULT '#000000',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(project_id) REFERENCES projects(id)
@@ -645,6 +649,8 @@ for (const statement of [
   "ALTER TABLE timeline_tracks ADD COLUMN sub_color TEXT NOT NULL DEFAULT '#ffffff'",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_bg_color TEXT NOT NULL DEFAULT 'rgba(0,0,0,0.55)'",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif'",
+  "ALTER TABLE timeline_tracks ADD COLUMN sub_stroke_width REAL NOT NULL DEFAULT 2",
+  "ALTER TABLE timeline_tracks ADD COLUMN sub_stroke_color TEXT NOT NULL DEFAULT '#000000'",
   "ALTER TABLE scenes ADD COLUMN voice_duration_sec REAL",
   "ALTER TABLE assets ADD COLUMN local_path TEXT",
   "ALTER TABLE products ADD COLUMN image_url TEXT",
@@ -952,6 +958,8 @@ async function initPostgresMirror() {
         sub_color TEXT NOT NULL DEFAULT '#ffffff',
         sub_bg_color TEXT NOT NULL DEFAULT 'rgba(0,0,0,0.55)',
         sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif',
+        sub_stroke_width DOUBLE PRECISION NOT NULL DEFAULT 2,
+        sub_stroke_color TEXT NOT NULL DEFAULT '#000000',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1147,6 +1155,8 @@ async function initPostgresMirror() {
     { label: "timeline_tracks.sub_color", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_color TEXT NOT NULL DEFAULT '#ffffff'` },
     { label: "timeline_tracks.sub_bg_color", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_bg_color TEXT NOT NULL DEFAULT 'rgba(0,0,0,0.55)'` },
     { label: "timeline_tracks.sub_font_family", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif'` },
+    { label: "timeline_tracks.sub_stroke_width", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_stroke_width DOUBLE PRECISION NOT NULL DEFAULT 2` },
+    { label: "timeline_tracks.sub_stroke_color", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_stroke_color TEXT NOT NULL DEFAULT '#000000'` },
     { label: "idx_projects_owner_email", sql: `CREATE INDEX IF NOT EXISTS idx_projects_owner_email ON projects(owner_email)` },
     { label: "idx_render_jobs_project_id", sql: `CREATE INDEX IF NOT EXISTS idx_render_jobs_project_id ON render_jobs(project_id)` },
     { label: "idx_assets_project_id", sql: `CREATE INDEX IF NOT EXISTS idx_assets_project_id ON assets(project_id)` },
@@ -2068,6 +2078,8 @@ function insertTrack(projectId: string, order: number, type: TimelineTrackType, 
     sub_color: "#ffffff",
     sub_bg_color: "rgba(0,0,0,0.55)",
     sub_font_family: "Segoe UI, Arial, sans-serif",
+    sub_stroke_width: 2,
+    sub_stroke_color: "#000000",
     created_at: created,
     updated_at: created,
   };
@@ -2114,6 +2126,8 @@ export function updateTrack(
       | "sub_color"
       | "sub_bg_color"
       | "sub_font_family"
+      | "sub_stroke_width"
+      | "sub_stroke_color"
     >
   >,
 ): TimelineTrackRecord | undefined {
@@ -2122,7 +2136,7 @@ export function updateTrack(
   db.prepare(`
     UPDATE timeline_tracks
     SET label = ?, muted = ?, locked = ?, sub_pos_x = ?, sub_pos_y = ?, sub_width_pct = ?,
-        sub_font_size = ?, sub_color = ?, sub_bg_color = ?, sub_font_family = ?, updated_at = ?
+        sub_font_size = ?, sub_color = ?, sub_bg_color = ?, sub_font_family = ?, sub_stroke_width = ?, sub_stroke_color = ?, updated_at = ?
     WHERE id = ?
   `).run(
     data.label ?? current.label,
@@ -2135,6 +2149,8 @@ export function updateTrack(
     data.sub_color ?? current.sub_color,
     data.sub_bg_color ?? current.sub_bg_color,
     data.sub_font_family ?? current.sub_font_family,
+    data.sub_stroke_width ?? current.sub_stroke_width,
+    data.sub_stroke_color ?? current.sub_stroke_color,
     nowIso(),
     trackId,
   );
