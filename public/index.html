@@ -294,6 +294,11 @@
         text-overflow: ellipsis;
       }
 
+      /* Phone-only products filter bar — enabled inside the <=860px block. */
+      #productFilterBar {
+        display: none;
+      }
+
       .chip,
       .pill {
         display: inline-flex;
@@ -1449,6 +1454,58 @@
           font-size: 12px;
           white-space: normal;
         }
+        /* Products warehouse — mix layout (approved mock): 2-column grid,
+           image first, compact info + always-visible 2x2 actions, plus the
+           search/status filter bar. Phones only; desktop keeps the wide
+           auto-fill grid and no filter bar. */
+        #productFilterBar {
+          display: flex;
+          gap: 6px;
+          margin-bottom: 10px;
+        }
+        #productFilterBar input {
+          flex: 1 1 auto;
+          min-width: 0;
+        }
+        #productFilterBar select {
+          flex: 0 0 122px;
+          min-width: 0;
+        }
+        #productList {
+          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          gap: 8px;
+        }
+        #productList .empty {
+          grid-column: 1 / -1;
+        }
+        #productList .panel {
+          display: flex;
+          flex-direction: column;
+        }
+        #productList .panel > img {
+          order: -1;
+          height: 84px !important;
+        }
+        #productList .panel-head {
+          padding: 6px 8px;
+          border-bottom: none;
+        }
+        #productList .panel-body {
+          padding: 0 8px 8px;
+        }
+        #productList .panel-body strong {
+          font-size: 13px;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          min-height: 35px;
+        }
+        #productList .product-actions .btn {
+          min-height: 30px;
+          font-size: 10.5px;
+          padding: 0 2px;
+        }
       }
 
       /* ===== Editor V2 + additional screens ===== */
@@ -2113,6 +2170,17 @@
               <span class="tiny" id="shopViewStatus" style="opacity:0.8;"></span>
             </div>
             <div class="empty" id="productSyncStatus" style="text-align:left;margin-bottom:12px;display:none;"></div>
+            <div id="productFilterBar">
+              <input id="productSearchInput" type="search" placeholder="🔍 Tìm theo tên hoặc mã SP…" />
+              <select id="productStatusFilter">
+                <option value="">Tất cả trạng thái</option>
+                <option value="Chưa tạo">Chưa tạo</option>
+                <option value="Đã tạo">Đã tạo</option>
+                <option value="Chờ đăng">Chờ đăng</option>
+                <option value="Đã đăng">Đã đăng</option>
+                <option value="Cần sửa">Cần sửa</option>
+              </select>
+            </div>
             <div class="grid" id="productList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
               <div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ Google Sheet" hoặc "+ Thêm sản phẩm".</div>
             </div>
@@ -2987,9 +3055,21 @@
         // straight back where its creation-date position would put it,
         // since this only re-sorts pinned-vs-not and leaves everything
         // else in the order the API already returned.
-        const products = [...(state.products || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-        if (!products.length) {
+        const allProducts = [...(state.products || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+        if (!allProducts.length) {
           list.innerHTML = '<div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ Google Sheet" hoặc "+ Thêm sản phẩm".</div>';
+          return;
+        }
+        // Phone-only filter bar (hidden on desktop): search by name/code +
+        // filter by status. Values live on the inputs themselves, so the
+        // active filter survives re-renders after sync/edit/pin.
+        const query = ($("#productSearchInput")?.value || "").trim().toLowerCase();
+        const statusFilter = $("#productStatusFilter")?.value || "";
+        const products = allProducts.filter((p) =>
+          (!statusFilter || p.status === statusFilter) &&
+          (!query || (p.product_name || "").toLowerCase().includes(query) || (p.item_id || "").toLowerCase().includes(query)));
+        if (!products.length) {
+          list.innerHTML = '<div class="empty">Không tìm thấy sản phẩm nào khớp bộ lọc.</div>';
           return;
         }
         const statusClass = (s) => (s === "Đã đăng" ? "ok" : s === "Cần sửa" ? "warn" : (s === "Đã tạo" || s === "Chờ đăng") ? "info" : "");
@@ -7024,6 +7104,8 @@
           button.textContent = "⚡ Tự động lấy thông tin từ link gốc";
         }
       });
+      $("#productSearchInput")?.addEventListener("input", () => renderProducts());
+      $("#productStatusFilter")?.addEventListener("change", () => renderProducts());
       $("#syncProductsButton")?.addEventListener("click", async () => {
         const button = $("#syncProductsButton");
         const status = $("#productSyncStatus");
