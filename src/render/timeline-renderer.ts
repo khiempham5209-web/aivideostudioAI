@@ -138,18 +138,35 @@ const TRANSITION_FADE_SEC = 0.5;
 
 /**
  * A transition clip only marks a moment in time (it has no source of its
- * own). We turn it into a real effect by fading out whichever visual clip
- * ends nearest that moment and fading in whichever visual clip starts
- * nearest it — a dissolve-style transition. All transition presets
- * currently produce the same fade; distinct wipe/zoom/spin geometry is not
- * implemented yet.
+ * own). We turn it into a real effect on the neighbouring visual clips,
+ * by preset (stored in the transition clip's text_content):
+ *  - fade: alpha dissolve on both sides (slide/blur also land here as a
+ *    fallback for the parts ffmpeg cannot animate per-frame)
+ *  - flash: both sides fade through white (a colour fade, not alpha)
+ *  - zoom: the incoming clip also scales 115% -> 100% over the window
+ *  - slide: the incoming clip also slides in from the right
+ *  - spin: the incoming clip also rotates from -0.6 rad to 0
+ * Blur has no per-frame sigma in ffmpeg, so it stays a dissolve.
  */
-function computeTransitionFades(
+function computeTransitionEffects(
   visualClips: TimelineClipRecord[],
   transitionClips: TimelineClipRecord[],
-): { fadeIn: Map<string, number>; fadeOut: Map<string, number> } {
+): {
+  fadeIn: Map<string, number>;
+  fadeOut: Map<string, number>;
+  whiteIn: Set<string>;
+  whiteOut: Set<string>;
+  zoomIn: Set<string>;
+  slideIn: Set<string>;
+  spinIn: Set<string>;
+} {
   const fadeIn = new Map<string, number>();
   const fadeOut = new Map<string, number>();
+  const whiteIn = new Set<string>();
+  const whiteOut = new Set<string>();
+  const zoomIn = new Set<string>();
+  const slideIn = new Set<string>();
+  const spinIn = new Set<string>();
   for (const t of transitionClips) {
     let bestOut: TimelineClipRecord | null = null;
     let bestOutDelta = Infinity;
@@ -167,10 +184,22 @@ function computeTransitionFades(
         bestInDelta = startDelta;
       }
     }
+    if (!bestOut && !bestIn) continue;
     if (bestOut) fadeOut.set(bestOut.id, TRANSITION_FADE_SEC);
     if (bestIn) fadeIn.set(bestIn.id, TRANSITION_FADE_SEC);
+    const preset = (t.text_content || "fade").toLowerCase();
+    if (preset === "flash") {
+      if (bestOut) whiteOut.add(bestOut.id);
+      if (bestIn) whiteIn.add(bestIn.id);
+    } else if (preset === "zoom" && bestIn) {
+      zoomIn.add(bestIn.id);
+    } else if (preset === "slide" && bestIn) {
+      slideIn.add(bestIn.id);
+    } else if (preset === "spin" && bestIn) {
+      spinIn.add(bestIn.id);
+    }
   }
-  return { fadeIn, fadeOut };
+  return { fadeIn, fadeOut, whiteIn, whiteOut, zoomIn, slideIn, spinIn };
 }
 
 async function renderVisualComposite(
@@ -187,7 +216,7 @@ async function renderVisualComposite(
   const filterParts: string[] = [];
   let base = "[0:v]";
   let inputIdx = 1;
-  const { fadeIn: transitionFadeIn, fadeOut: transitionFadeOut } = computeTransitionFades(visualClips, transitionClips);
+  const fx = computeTransitionEffects(visualClips, transitionClips);
 
   for (const clip of visualClips) {
     const asset = clip.source_asset_id ? getAsset(clip.source_asset_id) : undefined;
@@ -203,50 +232,161 @@ async function renderVisualComposite(
     const speed = clampSpeed(Number(clip.speed) || 1);
     const trimIn = Math.max(0, Number(clip.trim_in) || 0);
     const scale = Math.max(0.05, Number(clip.scale) || 100) / 100;
+    const basePct = Math.round(scale * 100);
     const opacity = Math.min(1, Math.max(0, Number(clip.opacity ?? 100) / 100));
     const scaledW = Math.max(2, Math.round(width * scale));
     const scaledH = Math.max(2, Math.round(height * scale));
     const startExpr = clip.start_time.toFixed(3);
     const endTimeNum = clip.start_time + clip.duration;
+    const endTime = endTimeNum.toFixed(3);
+    const durExpr = clip.duration.toFixed(3);
     const halfDur = clip.duration / 2;
-    const fadeInDur = Math.min(halfDur, Math.max(clip.animation === "fade-in" ? ANIM_FADE_SEC : 0, transitionFadeIn.get(clip.id) || 0));
-    const fadeOutDur = Math.min(halfDur, transitionFadeOut.get(clip.id) || 0);
-    const slideDur = clip.animation === "slide-up" ? Math.min(halfDur, ANIM_FADE_SEC) : 0;
+    const sourceSpan = clip.duration * speed;
+    const progress = `min(1,max(0,(t-${startExpr})/${durExpr}))`;
+
+    // Colour grade — applied while the stream is still YUV (eq and
+    // colortemperature would destroy the alpha channel after format=rgba).
+    const eqParts: string[] = [];
+    const bVal = (Number(clip.brightness ?? 100) - 100) / 100;
+    const cVal = Number(clip.contrast ?? 100) / 100;
+    const sVal = Number(clip.saturation ?? 100) / 100;
+    if (bVal !== 0 || cVal !== 1 || sVal !== 1) {
+      eqParts.push(`eq=brightness=${bVal.toFixed(3)}:contrast=${cVal.toFixed(3)}:saturation=${sVal.toFixed(3)}`);
+    }
+    const tempVal = Number(clip.temperature ?? 0) || 0;
+    if (tempVal !== 0) eqParts.push(`colortemperature=temperature=${Math.round(6500 + tempVal * 30)}`);
+    const colorSteps = eqParts.length ? `,${eqParts.join(",")}` : "";
+    const flipStep = clip.flip === "h" ? ",hflip" : clip.flip === "v" ? ",vflip" : clip.flip === "hv" ? ",hflip,vflip" : "";
+    // Reverse buffers the whole trimmed segment in memory — cap it.
+    const reverseStepV = clip.reverse && asset.type === "video" && sourceSpan <= 60 ? ",reverse" : "";
+
+    // Fades: the clip's own animation + its fade_in/fade_out fields + any
+    // transition fade. A white (flash) transition replaces the alpha fade
+    // on that side with a colour fade applied before the rgba conversion.
+    const isWhiteIn = fx.whiteIn.has(clip.id);
+    const isWhiteOut = fx.whiteOut.has(clip.id);
+    const fadeInDur = isWhiteIn ? 0 : Math.min(halfDur, Math.max(
+      clip.animation === "fade-in" ? ANIM_FADE_SEC : 0,
+      fx.fadeIn.get(clip.id) || 0,
+      Math.max(0, Number(clip.fade_in) || 0),
+    ));
+    const fadeOutDur = isWhiteOut ? 0 : Math.min(halfDur, Math.max(
+      clip.animation === "fade-out" ? ANIM_FADE_SEC : 0,
+      fx.fadeOut.get(clip.id) || 0,
+      Math.max(0, Number(clip.fade_out) || 0),
+    ));
     const fadeSteps = [
       fadeInDur > 0 ? `fade=t=in:st=${startExpr}:d=${fadeInDur.toFixed(3)}:alpha=1` : "",
       fadeOutDur > 0 ? `fade=t=out:st=${(endTimeNum - fadeOutDur).toFixed(3)}:d=${fadeOutDur.toFixed(3)}:alpha=1` : "",
     ].filter(Boolean).map((f) => `,${f}`).join("");
-    // Rotation was stored on the clip and shown in the editor's live preview
-    // (CSS transform there) but never applied here, so the exported video
-    // never matched what the editor showed for a rotated clip. Matches the
-    // preview's own convention — rotates in place within the clip's own
-    // scaled box (ow/oh unchanged), exposed corners transparent — rather
-    // than growing the frame to fit the rotated bounding box.
+    const whiteSteps = [
+      isWhiteIn ? `fade=t=in:st=${startExpr}:d=${TRANSITION_FADE_SEC.toFixed(3)}:color=white` : "",
+      isWhiteOut ? `fade=t=out:st=${(endTimeNum - TRANSITION_FADE_SEC).toFixed(3)}:d=${TRANSITION_FADE_SEC.toFixed(3)}:color=white` : "",
+    ].filter(Boolean).map((f) => `,${f}`).join("");
+
+    // Animated scale: 2-point keyframes win, then the enter animations
+    // that change size, then a Zoom transition on this (incoming) clip.
+    // scale eval=frame expressions read the frame timestamp `t`; this
+    // chain shifts timestamps to global timeline time before scaling
+    // (verified against ffmpeg 8), so `t` below is timeline time.
+    const kfScaleFrom = clip.kf_scale_from != null ? Number(clip.kf_scale_from) : null;
+    const kfScaleTo = clip.kf_scale_to != null ? Number(clip.kf_scale_to) : null;
+    const hasKf = kfScaleFrom != null || kfScaleTo != null
+      || clip.kf_x_from != null || clip.kf_x_to != null || clip.kf_y_from != null || clip.kf_y_to != null;
+    let scalePctExpr: string | null = null;
+    if (kfScaleFrom != null || kfScaleTo != null) {
+      const from = kfScaleFrom ?? basePct;
+      const to = kfScaleTo ?? basePct;
+      scalePctExpr = `${from}+(${to}-${from})*${progress}`;
+    } else if (clip.animation === "zoom-in") {
+      scalePctExpr = `${basePct}+${Math.round(basePct * 0.3)}*${progress}`;
+    } else if (clip.animation === "ken-burns") {
+      scalePctExpr = `${basePct}+${Math.round(basePct * 0.18)}*${progress}`;
+    } else if (clip.animation === "pulse") {
+      scalePctExpr = `${basePct}*(1+0.05*sin(6.2832*(t-${startExpr})/0.900))`;
+    } else if (fx.zoomIn.has(clip.id)) {
+      scalePctExpr = `${basePct}*(1.15-0.15*min(1,max(0,(t-${startExpr})/${TRANSITION_FADE_SEC.toFixed(3)})))`;
+    }
+    const scaleFilter = scalePctExpr
+      ? `scale=w='${width}*(${scalePctExpr})/100':h='${height}*(${scalePctExpr})/100':eval=frame:force_original_aspect_ratio=decrease`
+      : `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=decrease`;
+
+    // Rotation is applied within the clip's own scaled box (matching the
+    // editor preview's convention). It is skipped while the scale is
+    // animated — the rotate box is fixed-size and would no longer match
+    // the animated frame. A Spin transition replaces it with an animated
+    // angle on clips that have no static rotation of their own.
     const rotationDeg = Number(clip.rotation) || 0;
-    const rotateStep = rotationDeg !== 0
-      ? `,rotate=${(rotationDeg * Math.PI / 180).toFixed(6)}:ow=${scaledW}:oh=${scaledH}:c=black@0`
-      : "";
+    let rotateStep = "";
+    if (!scalePctExpr && fx.spinIn.has(clip.id) && rotationDeg === 0) {
+      rotateStep = `,rotate='(1-min(1,max(0,(t-${startExpr})/${TRANSITION_FADE_SEC.toFixed(3)})))*-0.6':ow=${scaledW}:oh=${scaledH}:c=black@0`;
+    } else if (!scalePctExpr && rotationDeg !== 0) {
+      rotateStep = `,rotate=${(rotationDeg * Math.PI / 180).toFixed(6)}:ow=${scaledW}:oh=${scaledH}:c=black@0`;
+    }
+
+    // Position: keyframes win, then enter animations, then static.
+    const posX = Math.round(Number(clip.pos_x) || 0);
+    const posY = Math.round(Number(clip.pos_y) || 0);
+    let xExpr = `(W-w)/2+${posX}`;
+    let yExpr = `(H-h)/2+${posY}`;
+    const slideDur = Math.min(halfDur, ANIM_FADE_SEC);
+    const slideWin = `if(lt(t-${startExpr},${slideDur.toFixed(3)}),(1-(t-${startExpr})/${slideDur.toFixed(3)})*60,0)`;
+    if (hasKf) {
+      const xFrom = clip.kf_x_from != null ? Math.round(Number(clip.kf_x_from)) : posX;
+      const xTo = clip.kf_x_to != null ? Math.round(Number(clip.kf_x_to)) : posX;
+      const yFrom = clip.kf_y_from != null ? Math.round(Number(clip.kf_y_from)) : posY;
+      const yTo = clip.kf_y_to != null ? Math.round(Number(clip.kf_y_to)) : posY;
+      xExpr = `(W-w)/2+${xFrom}+(${xTo}-${xFrom})*${progress}`;
+      yExpr = `(H-h)/2+${yFrom}+(${yTo}-${yFrom})*${progress}`;
+    } else if (clip.animation === "slide-up") {
+      yExpr = `(H-h)/2+${posY}+${slideWin}`;
+    } else if (clip.animation === "slide-down") {
+      yExpr = `(H-h)/2+${posY}-${slideWin}`;
+    } else if (clip.animation === "slide-left") {
+      xExpr = `(W-w)/2+${posX}+${slideWin}`;
+    } else if (clip.animation === "slide-right") {
+      xExpr = `(W-w)/2+${posX}-${slideWin}`;
+    } else if (clip.animation === "ken-burns") {
+      xExpr = `(W-w)/2+${posX}+30*${progress}`;
+    } else if (clip.animation === "shake") {
+      xExpr = `(W-w)/2+${posX}+6*sin(39.8*(t-${startExpr}))+4*sin(27.3*(t-${startExpr}))`;
+      yExpr = `(H-h)/2+${posY}+5*cos(34.1*(t-${startExpr}))`;
+    }
+    if (!hasKf && fx.slideIn.has(clip.id)) {
+      xExpr += `+if(lt(t-${startExpr},${TRANSITION_FADE_SEC.toFixed(3)}),(1-(t-${startExpr})/${TRANSITION_FADE_SEC.toFixed(3)})*W,0)`;
+    }
+
+    // Optional blurred background fill: the same source, scaled to cover
+    // the canvas and blurred, sits behind the fitted foreground clip so
+    // mismatched aspect ratios fill the frame CapCut-style.
+    let head = `[${idx}:v]`;
+    if (clip.bg_blur) {
+      const bgLabel = `bg${idx}`;
+      filterParts.push(`[${idx}:v]split=2[rawF${idx}][rawB${idx}]`);
+      head = `[rawF${idx}]`;
+      const bgTrim = asset.type === "image"
+        ? `trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB`
+        : `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${reverseStepV},setpts=(PTS-STARTPTS)/${speed}+${startExpr}/TB`;
+      filterParts.push(
+        `[rawB${idx}]${bgTrim}${colorSteps},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},gblur=sigma=32,setsar=1,format=rgba${fadeSteps}[${bgLabel}]`,
+      );
+      const bgNext = `ovbg${idx}`;
+      filterParts.push(`${base}[${bgLabel}]overlay=0:0:enable='between(t,${startExpr},${endTime})'[${bgNext}]`);
+      base = `[${bgNext}]`;
+    }
 
     if (asset.type === "image") {
       filterParts.push(
-        `[${idx}:v]scale=${scaledW}:${scaledH}:force_original_aspect_ratio=decrease,setsar=1,format=rgba,colorchannelmixer=aa=${opacity}${rotateStep},` +
-          `trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB${fadeSteps}[${label}]`,
+        `${head}trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB${colorSteps},${scaleFilter},setsar=1${flipStep}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
       );
     } else {
-      const sourceSpan = clip.duration * speed;
       filterParts.push(
-        `[${idx}:v]trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)},setpts=(PTS-STARTPTS)/${speed}+${startExpr}/TB,` +
-          `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=decrease,setsar=1,format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
+        `${head}trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${reverseStepV},setpts=(PTS-STARTPTS)/${speed}+${startExpr}/TB${colorSteps},${scaleFilter},setsar=1${flipStep}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
       );
     }
 
-    const x = `(W-w)/2+${Math.round(Number(clip.pos_x) || 0)}`;
-    const y = slideDur > 0
-      ? `(H-h)/2+${Math.round(Number(clip.pos_y) || 0)}+if(lt(t-${startExpr},${slideDur.toFixed(3)}),(1-(t-${startExpr})/${slideDur.toFixed(3)})*60,0)`
-      : `(H-h)/2+${Math.round(Number(clip.pos_y) || 0)}`;
-    const endTime = endTimeNum.toFixed(3);
     const nextLabel = `ov${idx}`;
-    filterParts.push(`${base}[${label}]overlay=x=${x}:y='${y}':enable='between(t,${startExpr},${endTime})'[${nextLabel}]`);
+    filterParts.push(`${base}[${label}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${startExpr},${endTime})'[${nextLabel}]`);
     base = `[${nextLabel}]`;
   }
 
@@ -257,10 +397,20 @@ async function renderVisualComposite(
     const endTime = (clip.start_time + clip.duration).toFixed(3);
     const nextLabel = `txt${i}`;
     const opacity = Math.min(1, Math.max(0, Number(clip.opacity ?? 100) / 100));
+    // drawtext evaluates alpha/x/y per frame, so text clips get the same
+    // fade/slide enter animations as visual clips. The background box
+    // keeps its constant alpha (drawtext has one alpha for text only).
+    const anim = clip.animation || "none";
+    const slideWinT = `if(lt(t-${startExpr},0.500),(1-(t-${startExpr})/0.500)*60,0)`;
+    let alphaStep = "";
+    if (anim === "fade-in") alphaStep = `:alpha='min(1,max(0,(t-${startExpr})/0.500))*${opacity}'`;
+    else if (anim === "fade-out") alphaStep = `:alpha='(1-min(1,max(0,(t-${(clip.start_time + clip.duration - 0.5).toFixed(3)})/0.500)))*${opacity}'`;
+    const xOff = anim === "slide-left" ? `+${slideWinT}` : anim === "slide-right" ? `-${slideWinT}` : "";
+    const yOff = anim === "slide-up" ? `+${slideWinT}` : anim === "slide-down" ? `-${slideWinT}` : "";
     filterParts.push(
-      `${base}drawtext=text='${text}':fontcolor=white@${opacity}:fontsize=54:` +
-        `x=(w-text_w)/2+${Math.round(Number(clip.pos_x) || 0)}:y=(h-text_h)/2+${Math.round(Number(clip.pos_y) || 0)}:` +
-        `box=1:boxcolor=black@0.35:boxborderw=14:enable='between(t,${startExpr},${endTime})'[${nextLabel}]`,
+      `${base}drawtext=text='${text}':fontcolor=white@${alphaStep ? 1 : opacity}:fontsize=54:` +
+        `x=(w-text_w)/2+${Math.round(Number(clip.pos_x) || 0)}${xOff}:y=(h-text_h)/2+${Math.round(Number(clip.pos_y) || 0)}${yOff}:` +
+        `box=1:boxcolor=black@0.35:boxborderw=14${alphaStep}:enable='between(t,${startExpr},${endTime})'[${nextLabel}]`,
     );
     base = `[${nextLabel}]`;
   });
@@ -302,9 +452,15 @@ async function mixTimelineAudio(
     const volume = Math.max(0, Number(clip.volume ?? 100) / 100);
     const delayMs = Math.max(0, Math.round(clip.start_time * 1000));
     const label = `a${idx}`;
+    const fadeInA = Math.min(clip.duration, Math.max(0, Number(clip.fade_in) || 0));
+    const fadeOutA = Math.min(clip.duration, Math.max(0, Number(clip.fade_out) || 0));
+    const audioFadeSteps =
+      (fadeInA > 0 ? `,afade=t=in:st=0:d=${fadeInA.toFixed(3)}` : "") +
+      (fadeOutA > 0 ? `,afade=t=out:st=${(clip.duration - fadeOutA).toFixed(3)}:d=${fadeOutA.toFixed(3)}` : "");
     filterParts.push(
-      `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)},asetpts=PTS-STARTPTS,atempo=${speed},` +
-        `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${volume},adelay=${delayMs}|${delayMs}[${label}]`,
+      `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS,atempo=${speed},` +
+        `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${volume}${audioFadeSteps}` +
+        `${clip.denoise ? ",afftdn=nf=-25" : ""}${clip.normalize ? ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100" : ""},adelay=${delayMs}|${delayMs}[${label}]`,
     );
     labels.push(`[${label}]`);
     idx++;
