@@ -2374,6 +2374,30 @@ export function getGoogleRefreshToken(email: string): string | null {
   return row?.google_refresh_token ?? null;
 }
 
+/** Live variant of getGoogleRefreshToken. The local SQLite copy is only a
+ * mirror: on a fresh server process it is refilled from Postgres by a boot
+ * pull that deliberately does NOT block HTTP startup, and a mirror write
+ * can also have failed silently — in both windows a Drive action would
+ * wrongly report "not connected" for an account that did connect. On a
+ * local miss this reads the token straight from Postgres and restores the
+ * local copy, so the Drive feature self-heals across redeploys. */
+export async function getGoogleRefreshTokenLive(email: string): Promise<string | null> {
+  const local = getGoogleRefreshToken(email);
+  if (local) return local;
+  const pool = pgPool;
+  if (!pool) return null;
+  try {
+    const result = await pool.query("SELECT google_refresh_token FROM users WHERE email = $1", [email]);
+    const token = (result.rows[0]?.google_refresh_token as string | null | undefined) ?? null;
+    if (token) {
+      db.prepare("UPDATE users SET google_refresh_token = ? WHERE email = ?").run(token, email);
+    }
+    return token;
+  } catch {
+    return null;
+  }
+}
+
 export function createSession(email: string, ttlDays = 30): SessionRecord {
   const created = nowIso();
   const expires = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
