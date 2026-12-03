@@ -3372,7 +3372,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const previewPath = join(previewDir, `${voice.id}-${speed}-${textHash}.mp3`);
       try {
         if (!existsSync(previewPath)) {
-          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed });
+          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed, normalizeSpeech: getUserSettings(user.email).speech_normalize !== 0 });
           await client.generate(text, previewPath);
         }
         const audioBuffer = await readFile(previewPath);
@@ -3433,7 +3433,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const outPath = join(adhocDir, `${textHash}.mp3`);
       try {
         if (!existsSync(outPath)) {
-          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed });
+          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed, normalizeSpeech: getUserSettings(user.email).speech_normalize !== 0 });
           await client.generate(text, outPath);
         }
         const audioBuffer = await readFile(outPath);
@@ -3483,7 +3483,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const outPath = join(adhocDir, `${textHash}.mp3`);
       try {
         if (!existsSync(outPath)) {
-          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed });
+          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed, normalizeSpeech: getUserSettings(user.email).speech_normalize !== 0 });
           await client.generate(text, outPath);
         }
         const accessToken = await getDriveAccessToken(refreshToken);
@@ -3552,7 +3552,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       void (async () => {
         try {
           const chunks = splitTextForProgress(text);
-          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed });
+          const client = createTtsClient(loadConfig(), { provider: voice.provider, voiceName: voice.runtimeVoiceName, speed, normalizeSpeech: getUserSettings(user.email).speech_normalize !== 0 });
           if (chunks.length <= 1) {
             await client.generate(text, outPath);
           } else {
@@ -3802,6 +3802,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           : undefined,
         nav_config: typeof (body as { navConfig?: unknown }).navConfig === "string"
           ? ((body as { navConfig: string }).navConfig.trim() || null)
+          : undefined,
+        speech_normalize: typeof (body as { speechNormalize?: unknown }).speechNormalize === "boolean"
+          ? ((body as { speechNormalize: boolean }).speechNormalize ? 1 : 0)
           : undefined,
       });
       sendJson(res, 200, { ok: true, settings });
