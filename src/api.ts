@@ -4963,6 +4963,8 @@ async function warmVoicePreviewCache() {
 // The synchronous generate-adhoc endpoint gives the UI no progress signal,
 // so the job variant below splits the text into sentence chunks and
 // synthesizes them one by one: progress = finished chunks / total chunks.
+// Chunks are kept small (~200 chars, 1-2 sentences) so even a short text
+// has several progress steps instead of jumping straight to 100%.
 // Jobs are in-memory only (a server restart drops them; the finished MP3
 // still lands at the shared generate-adhoc cache path, so a retry after a
 // restart is served from that cache instead of re-synthesizing).
@@ -4981,7 +4983,7 @@ function splitTextForProgress(text: string): string[] {
   const chunks: string[] = [];
   let current = "";
   for (const sentence of sentences) {
-    if (current && current.length + sentence.length + 1 > 500) {
+    if (current && current.length + sentence.length + 1 > 200) {
       chunks.push(current);
       current = sentence;
     } else {
