@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { Pool } from "pg";
+import { classifyStorage, computeExpiresAt, type StorageClass } from "../cloud/storage-classes.js";
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as {
@@ -174,6 +175,11 @@ export interface RenderJobRecord {
   audio_path: string | null;
   drive_file_id: string | null;
   drive_link: string | null;
+  /** 1 once the user confirms the finished video is saved on their PC —
+   *  the storage sweeper must never auto-delete a final before this is set. */
+  local_saved: number;
+  /** Two-stage trash for the final video (see AssetRecord.trashed_at). */
+  trashed_at: string | null;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -210,6 +216,16 @@ export interface AssetRecord {
   file_path: string;
   local_path: string | null;
   proxy_path: string | null;
+  /** R2 retention class (see src/cloud/storage-classes.ts). Legacy rows
+   *  default to "project_asset" — the class that is never auto-deleted. */
+  storage_class: StorageClass;
+  /** When a temp class (proxy/exchange_tmp/draft) becomes deletable. */
+  expires_at: string | null;
+  /** Two-stage trash: set when the user approves cleanup; the object is
+   *  only permanently deleted after the 7-day grace (or immediate confirm). */
+  trashed_at: string | null;
+  /** 1 once the user confirms a local (PC) copy exists. */
+  local_saved: number;
   file_size: number;
   duration: number | null;
   created_at: string;
@@ -437,6 +453,8 @@ db.exec(`
     audio_path TEXT,
     drive_file_id TEXT,
     drive_link TEXT,
+    local_saved INTEGER NOT NULL DEFAULT 0,
+    trashed_at TEXT,
     error_message TEXT,
     started_at TEXT,
     finished_at TEXT,
@@ -469,6 +487,10 @@ db.exec(`
     file_path TEXT NOT NULL,
     local_path TEXT,
     proxy_path TEXT,
+    storage_class TEXT NOT NULL DEFAULT 'project_asset',
+    expires_at TEXT,
+    trashed_at TEXT,
+    local_saved INTEGER NOT NULL DEFAULT 0,
     file_size INTEGER NOT NULL,
     duration REAL,
     created_at TEXT NOT NULL,
@@ -697,6 +719,12 @@ for (const statement of [
   "ALTER TABLE projects ADD COLUMN voice_pitch REAL NOT NULL DEFAULT 0",
   "ALTER TABLE projects ADD COLUMN voice_volume REAL NOT NULL DEFAULT 100",
   "ALTER TABLE projects ADD COLUMN thumbnail_path TEXT",
+  "ALTER TABLE assets ADD COLUMN storage_class TEXT NOT NULL DEFAULT 'project_asset'",
+  "ALTER TABLE assets ADD COLUMN expires_at TEXT",
+  "ALTER TABLE assets ADD COLUMN trashed_at TEXT",
+  "ALTER TABLE assets ADD COLUMN local_saved INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE render_jobs ADD COLUMN local_saved INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE render_jobs ADD COLUMN trashed_at TEXT",
 ]) {
   try {
     db.exec(statement);
@@ -897,6 +925,8 @@ async function initPostgresMirror() {
         audio_path TEXT,
         drive_file_id TEXT,
         drive_link TEXT,
+        local_saved INTEGER NOT NULL DEFAULT 0,
+        trashed_at TEXT,
         error_message TEXT,
         started_at TEXT,
         finished_at TEXT,
@@ -932,6 +962,10 @@ async function initPostgresMirror() {
         local_path TEXT,
         proxy_path TEXT,
     proxy_path TEXT,
+        storage_class TEXT NOT NULL DEFAULT 'project_asset',
+        expires_at TEXT,
+        trashed_at TEXT,
+        local_saved INTEGER NOT NULL DEFAULT 0,
         file_size BIGINT NOT NULL,
         duration DOUBLE PRECISION,
         created_at TEXT NOT NULL
@@ -1151,6 +1185,12 @@ async function initPostgresMirror() {
     { label: "user_settings.speech_normalize", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_normalize INTEGER NOT NULL DEFAULT 1` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
+    { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
+    { label: "assets.expires_at", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS expires_at TEXT` },
+    { label: "assets.trashed_at", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS trashed_at TEXT` },
+    { label: "assets.local_saved", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS local_saved INTEGER NOT NULL DEFAULT 0` },
+    { label: "render_jobs.local_saved", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS local_saved INTEGER NOT NULL DEFAULT 0` },
+    { label: "render_jobs.trashed_at", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS trashed_at TEXT` },
     { label: "assets.duration", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS duration DOUBLE PRECISION` },
     { label: "assets.local_path", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS local_path TEXT` },
     { label: "assets.proxy_path", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS proxy_path TEXT` },
@@ -1810,6 +1850,8 @@ export function createRenderJob(projectId: string): RenderJobRecord {
     audio_path: null,
     drive_file_id: null,
     drive_link: null,
+    local_saved: 0,
+    trashed_at: null,
     error_message: null,
     started_at: null,
     finished_at: null,
@@ -1818,8 +1860,8 @@ export function createRenderJob(projectId: string): RenderJobRecord {
   };
   db.prepare(`
     INSERT INTO render_jobs
-    (id, project_id, status, progress, current_step, output_dir, script_path, video_path, audio_path, drive_file_id, drive_link, error_message, started_at, finished_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, status, progress, current_step, output_dir, script_path, video_path, audio_path, drive_file_id, drive_link, local_saved, trashed_at, error_message, started_at, finished_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     job.id,
     job.project_id,
@@ -1832,6 +1874,8 @@ export function createRenderJob(projectId: string): RenderJobRecord {
     job.audio_path,
     job.drive_file_id,
     job.drive_link,
+    job.local_saved,
+    job.trashed_at,
     job.error_message,
     job.started_at,
     job.finished_at,
@@ -1886,7 +1930,15 @@ export function createAsset(data: {
   localPath?: string | null;
   fileSize: number;
   duration?: number | null;
+  /** R2 key category the file was stored under (see r2Key in api.ts) —
+   *  used to derive the retention class. Omit and the class is derived
+   *  from type/file name, defaulting to the safe project_asset class. */
+  category?: string | null;
+  /** Explicit override when the caller knows the class (e.g. proxies). */
+  storageClass?: StorageClass;
 }): AssetRecord {
+  const createdAt = nowIso();
+  const storageClass = data.storageClass ?? classifyStorage({ category: data.category, assetType: data.type, fileName: data.fileName });
   const asset: AssetRecord = {
     id: id("asset"),
     project_id: data.projectId,
@@ -1896,14 +1948,18 @@ export function createAsset(data: {
     file_path: data.filePath,
     local_path: data.localPath ?? null,
     proxy_path: null,
+    storage_class: storageClass,
+    expires_at: computeExpiresAt(storageClass, new Date(createdAt)),
+    trashed_at: null,
+    local_saved: 0,
     file_size: data.fileSize,
     duration: data.duration ?? null,
-    created_at: nowIso(),
+    created_at: createdAt,
   };
   db.prepare(`
     INSERT INTO assets
-    (id, project_id, type, file_name, mime_type, file_path, local_path, file_size, duration, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, type, file_name, mime_type, file_path, local_path, proxy_path, storage_class, expires_at, trashed_at, local_saved, file_size, duration, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     asset.id,
     asset.project_id,
@@ -1912,12 +1968,52 @@ export function createAsset(data: {
     asset.mime_type,
     asset.file_path,
     asset.local_path,
+    asset.proxy_path,
+    asset.storage_class,
+    asset.expires_at,
+    asset.trashed_at,
+    asset.local_saved,
     asset.file_size,
     asset.duration,
     asset.created_at,
   );
   mirrorUpsert("assets", asset as unknown as DbRow, "id");
   return asset;
+}
+
+/** Partial update for the storage-management fields only (classification,
+ *  expiry, trash state, local-save confirmation). Returns the fresh row. */
+export function updateAssetStorage(
+  assetId: string,
+  data: Partial<Pick<AssetRecord, "storage_class" | "expires_at" | "trashed_at" | "local_saved">>,
+): AssetRecord | undefined {
+  const current = getAsset(assetId);
+  if (!current) return undefined;
+  db.prepare(`
+    UPDATE assets
+    SET storage_class = ?, expires_at = ?, trashed_at = ?, local_saved = ?
+    WHERE id = ?
+  `).run(
+    data.storage_class ?? current.storage_class,
+    data.expires_at !== undefined ? data.expires_at : current.expires_at,
+    data.trashed_at !== undefined ? data.trashed_at : current.trashed_at,
+    data.local_saved ?? current.local_saved,
+    assetId,
+  );
+  const updated = getAsset(assetId);
+  if (updated) mirrorUpsert("assets", updated as unknown as DbRow, "id");
+  return updated;
+}
+
+/** Every asset belonging to a user's projects — the sweeper/usage scan
+ *  works per-owner, not per-project. */
+export function listAssetsForOwner(ownerEmail: string): AssetRecord[] {
+  return db.prepare(`
+    SELECT assets.* FROM assets
+    JOIN projects ON projects.id = assets.project_id
+    WHERE projects.owner_email = ?
+    ORDER BY assets.created_at DESC
+  `).all(ownerEmail) as AssetRecord[];
 }
 
 export function listAssets(projectId: string): AssetRecord[] {
@@ -2539,7 +2635,7 @@ export function updateRenderJob(jobId: string, data: Partial<Omit<RenderJobRecor
   db.prepare(`
     UPDATE render_jobs
     SET status = ?, progress = ?, current_step = ?, output_dir = ?, script_path = ?, video_path = ?, audio_path = ?,
-        drive_file_id = ?, drive_link = ?, error_message = ?, started_at = ?, finished_at = ?, updated_at = ?
+        drive_file_id = ?, drive_link = ?, local_saved = ?, trashed_at = ?, error_message = ?, started_at = ?, finished_at = ?, updated_at = ?
     WHERE id = ?
   `).run(
     data.status ?? current.status,
@@ -2551,6 +2647,8 @@ export function updateRenderJob(jobId: string, data: Partial<Omit<RenderJobRecor
     data.audio_path ?? current.audio_path,
     data.drive_file_id ?? current.drive_file_id,
     data.drive_link ?? current.drive_link,
+    data.local_saved ?? current.local_saved,
+    "trashed_at" in data ? data.trashed_at ?? null : current.trashed_at,
     data.error_message ?? current.error_message,
     data.started_at ?? current.started_at,
     data.finished_at ?? current.finished_at,
