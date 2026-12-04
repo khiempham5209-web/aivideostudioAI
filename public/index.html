@@ -383,6 +383,54 @@
         opacity: 0.55;
       }
 
+      /* Processing-source toggles in Settings (radio behavior enforced in JS:
+         exactly one switch is on at a time, persisted immediately). */
+      .src-row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      .src-switch {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 48px;
+        height: 27px;
+        border-radius: 999px;
+        background: var(--panel-3);
+        border: 1px solid var(--line-2);
+        position: relative;
+        cursor: pointer;
+        flex: none;
+        margin: 0;
+        transition: background 0.15s ease;
+      }
+      .src-switch::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 21px;
+        height: 21px;
+        border-radius: 50%;
+        background: #94a3b8;
+        transition: left 0.15s ease, background 0.15s ease;
+      }
+      .src-switch:checked {
+        background: linear-gradient(135deg, #5b21b6, #7c3aed);
+        border-color: transparent;
+      }
+      .src-switch:checked::after {
+        left: 23px;
+        background: #fff;
+      }
+      .src-switch:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
       .mobile-tabs {
         display: none;
         gap: 8px;
@@ -1923,6 +1971,11 @@
           <div><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
           <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
           <div><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsSpeechNormalize" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Tự sửa cách đọc: viết tắt theo từ điển (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa lạ thì đánh vần (TPCN → “tê pê cê nờ”), có chấm thì đọc kiểu Anh (C.A → “xi ây”), tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt = đọc đúng nguyên văn bạn viết.</span></div></div>
+          <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Ai xử lý yêu cầu của bạn trong app (Chat AI và các tính năng AI). Gạt bật nguồn nào thì nguồn đó xử lý — bật cái mới, cái cũ tự tắt, và lưu mặc định ngay khi gạt, không cần bấm “Lưu cài đặt”.</p>
+            <div class="src-row"><div><strong>Muse</strong><div class="tiny">Chính Muse của bạn, qua cầu nối — hiểu quy tắc của bạn, kiểm tra chất lượng. Không cần API key.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeCode" data-source="claude_code" /></div>
+            <div class="src-row"><div><strong>Gemini</strong><div class="tiny">AI của Google đã có sẵn trong app — trả lời trong vài giây, hợp việc nhẹ cần ngay.</div></div><input class="src-switch" type="checkbox" id="srcToggleGemini" data-source="gemini" /></div>
+            <div class="src-row"><div><strong>Claude</strong><div class="tiny">AI của Anthropic — cần API key Anthropic (chưa cài trong app) nên chưa gạt bật được.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeApi" data-source="claude_api" disabled /></div>
+          </div>
         </div>
         <footer>
           <button class="btn" id="cancelSettingsButton" type="button">Hủy</button>
@@ -2002,6 +2055,7 @@
               <button class="btn" id="notifBellButton" type="button" title="Thông báo">🔔<span id="notifBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
               <div id="notifDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:320px;max-height:380px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);"></div>
             </div>
+            <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="display:inline-flex;align-items:center;gap:7px;white-space:nowrap;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span></button>
             <button class="btn" id="settingsButton">Cài đặt</button>
             <div style="position:relative;display:inline-block;">
               <button class="btn" id="profileButton" type="button" title="Tài khoản">👤</button>
@@ -2652,6 +2706,31 @@
           </div>
           <div class="panel"><div class="panel-body field-stack" id="r2StorageMount"></div></div>
         </section>
+        <section class="page" id="chat-ai">
+          <div class="page-head">
+            <div><h2>Chat AI</h2><p class="muted">Chat trực tiếp với nguồn xử lý bạn đã chọn — ngay trong app. Bản xem trước giao diện: cầu nối chưa được kích hoạt.</p></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Đang chat với: <span id="chatAiCurrentSource">Muse</span></h3>
+              <label class="tiny" style="display:flex;align-items:center;gap:8px;">Nguồn
+                <select id="chatAiSourceSelect">
+                  <option value="claude_code" selected>Muse</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="claude_api" disabled>Claude (cần API key Anthropic)</option>
+                </select>
+              </label>
+            </div>
+            <div class="panel-body field-stack">
+              <div class="empty" id="chatAiEmptyState" style="text-align:left;">Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây.</div>
+              <div style="display:flex;gap:8px;">
+                <input id="chatAiInput" type="text" placeholder="Chat sẽ mở khi cầu nối hoàn thành…" disabled style="flex:1;min-width:0;" />
+                <button class="btn primary" id="chatAiSendButton" type="button" disabled>Gửi</button>
+              </div>
+              <p class="tiny">Đây là bản xem trước giao diện (UI shell) — chưa gửi/nhận tin nhắn thật. Nguồn xử lý mặc định đổi ở Cài đặt ▸ Nguồn xử lý, hoặc đổi nhanh ngay tại ô “Nguồn” phía trên; hai chỗ luôn đồng bộ với nhau.</p>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -2877,6 +2956,58 @@
           r2Link.dataset.bound = "1";
           r2Link.addEventListener("click", () => { $("#settingsModal")?.classList.remove("show"); switchPage("storage-manager"); });
         }
+        // --- Nguồn xử lý (Chat AI): Settings toggles <-> Chat AI page dropdown.
+        // UI shell only: the value just records WHICH source would handle
+        // requests; no bridge/API is wired yet. Exactly one source is active
+        // at a time (radio behavior), persisted immediately to localStorage —
+        // same mechanism as other UI prefs (nav config, timeline toggles).
+        // The server-side /api/settings whitelist has no field for this, and
+        // adding one is backend work deliberately left for the bridge phase.
+        const PROC_SOURCE_KEY = "avs_processing_source";
+        const PROC_SOURCES = {
+          claude_code: { label: "Muse", empty: "Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây." },
+          gemini: { label: "Gemini", empty: "Kênh Gemini — sẽ hoạt động qua API key Gemini đã cài trong Cài đặt AI/API khi tính năng chat được nối." },
+          claude_api: { label: "Claude", empty: "Kênh Claude — cần API key Anthropic (chưa cài trong app) và tính năng chat được nối thì mới hoạt động." },
+        };
+        function getProcessingSource() {
+          try { const v = localStorage.getItem(PROC_SOURCE_KEY); return PROC_SOURCES[v] ? v : "claude_code"; } catch { return "claude_code"; }
+        }
+        function renderProcessingSource() {
+          const v = getProcessingSource();
+          const meta = PROC_SOURCES[v];
+          [["#srcToggleClaudeCode", "claude_code"], ["#srcToggleGemini", "gemini"], ["#srcToggleClaudeApi", "claude_api"]].forEach(([sel, key]) => {
+            const el = $(sel);
+            if (el) el.checked = key === v;
+          });
+          const sel = $("#chatAiSourceSelect");
+          if (sel) sel.value = v;
+          const cur = $("#chatAiCurrentSource");
+          if (cur) cur.textContent = meta.label;
+          const empty = $("#chatAiEmptyState");
+          if (empty) empty.textContent = meta.empty;
+        }
+        function setProcessingSource(v) {
+          if (!PROC_SOURCES[v]) return;
+          try { localStorage.setItem(PROC_SOURCE_KEY, v); } catch {}
+          renderProcessingSource();
+        }
+        window.renderProcessingSource = renderProcessingSource;
+        [["#srcToggleClaudeCode", "claude_code"], ["#srcToggleGemini", "gemini"], ["#srcToggleClaudeApi", "claude_api"]].forEach(([sel, key]) => {
+          const el = $(sel);
+          if (el && !el.dataset.bound) {
+            el.dataset.bound = "1";
+            el.addEventListener("change", () => {
+              if (el.checked) setProcessingSource(key);
+              else renderProcessingSource(); // turning the active one off snaps it back on — one source is always selected
+            });
+          }
+        });
+        const chatAiSel = $("#chatAiSourceSelect");
+        if (chatAiSel && !chatAiSel.dataset.bound) {
+          chatAiSel.dataset.bound = "1";
+          chatAiSel.addEventListener("change", () => setProcessingSource(chatAiSel.value));
+        }
+        renderProcessingSource();
         if (!$("#sceneEditorModal")) {
           document.body.insertAdjacentHTML("beforeend", `
             <div class="modal-backdrop" id="sceneEditorModal">
@@ -3028,6 +3159,7 @@
         if (page === "history") loadHistory().catch(showError);
         if (page === "account") renderAccountInfo();
         if (page === "storage-manager") window.r2LoadUsage?.(false);
+        if (page === "chat-ai") window.renderProcessingSource?.();
         if (page === "ai-settings") loadSettingsStatus().catch(showError);
         if (page === "music") renderMusicLibrary();
         if (page === "assets") renderAssetLibrary();
