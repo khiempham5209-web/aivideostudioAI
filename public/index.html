@@ -317,6 +317,17 @@
         0%, 100% { opacity: 1; transform: scale(1); }
         50% { opacity: 0.45; transform: scale(0.82); }
       }
+      /* Chat AI head on phones: stack the page head; the thread picker
+         gets its own full-width row (label + select) and the action
+         buttons share the row below — the select can no longer be
+         squeezed invisible behind the buttons. */
+      @media (max-width: 700px) {
+        #chat-ai .page-head { flex-direction: column; align-items: stretch; gap: 10px; }
+        #chat-ai .chat-ai-controls { justify-content: flex-start; }
+        #chat-ai #chatAiThreadBar { flex: 1 1 100%; flex-wrap: wrap; }
+        #chat-ai #chatAiThreadBar label { flex: 1 1 100%; }
+        #chat-ai #chatAiThreadBar .btn { flex: 1 1 0; }
+      }
 
       .chip,
       .pill {
@@ -2785,7 +2796,7 @@
         <section class="page" id="chat-ai">
           <div class="page-head" style="align-items:flex-start;">
             <div><h2>Chat AI</h2><p class="muted" id="chatAiHeadNote">Chat trực tiếp với nguồn xử lý bạn đã chọn — ngay trong app. Bản xem trước giao diện: cầu nối chưa được kích hoạt.</p></div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;">
+            <div class="chat-ai-controls" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;">
               <label class="tiny" style="display:flex;align-items:center;gap:8px;">Nguồn
                 <select id="chatAiSourceSelect">
                   <option value="claude_code" selected>Muse</option>
@@ -2797,8 +2808,9 @@
                 <label class="tiny" style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">Đoạn chat
                   <select id="chatAiThreadSelect" style="flex:1;min-width:0;"></select>
                 </label>
-                <button class="btn" id="chatAiNewThreadButton" type="button">+ Đoạn mới</button>
+                <button class="btn" id="chatAiNewThreadButton" type="button">+ Chat mới</button>
                 <button class="btn" id="chatAiRenameThreadButton" type="button" disabled>Đổi tên</button>
+                <button class="btn" id="chatAiDeleteThreadButton" type="button" disabled title="Xóa hẳn đoạn chat này">Xóa</button>
               </div>
             </div>
           </div>
@@ -3300,6 +3312,8 @@
           if (chatAiState.threadId) sel.value = chatAiState.threadId;
           const renameBtn = $("#chatAiRenameThreadButton");
           if (renameBtn) renameBtn.disabled = !chatAiState.live || !chatAiState.threadId;
+          const deleteBtn = $("#chatAiDeleteThreadButton");
+          if (deleteBtn) deleteBtn.disabled = !chatAiState.live || !chatAiState.threadId;
           // Messenger-style header: the frame head shows the CURRENT
           // thread's name (Khieme's request), with Muse's status under it.
           const titleEl = $("#chatAiThreadTitle");
@@ -3351,6 +3365,12 @@
         function chatAiRenderMessages() {
           const list = $("#chatAiMessages");
           if (!list) return;
+          // Anti-stutter (Khieme's report): the 3s poll re-renders only
+          // when something actually changed — rebuilding the whole list
+          // every cycle made the chat feel laggy and flickery on phones.
+          const sig = chatAiState.threadId + "|" + chatAiState.menuFor + "|" + (chatAiState.replyTo ? chatAiState.replyTo.excerpt : "") + "|" + chatAiState.messages.map((m) => m.id + ":" + (m.status || "")).join(",");
+          if (sig === chatAiState.lastRenderSig) return;
+          chatAiState.lastRenderSig = sig;
           chatAiUpdatePresence();
           if (!chatAiState.messages.length) {
             list.innerHTML = `<div class="tiny" style="text-align:center;color:var(--muted);padding:12px 4px;">Chưa có tin nhắn nào — hãy nhắn câu đầu tiên cho Muse.</div>`;
@@ -3422,6 +3442,24 @@
             chatAiState.threads = chatAiState.threads.map((t) => (t.id === chatAiState.threadId ? { ...t, title } : t));
           }
           chatAiRenderThreads();
+        }
+
+        async function chatAiDeleteThread() {
+          if (!chatAiState.live || !chatAiState.threadId) return;
+          const current = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
+          const name = current ? (current.title || "Đoạn chat mới") : "đoạn chat này";
+          if (!window.confirm(`Xóa hẳn đoạn chat "${name}"?\nToàn bộ tin nhắn trong đoạn sẽ bị xóa và không khôi phục được.`)) return;
+          const deletedId = chatAiState.threadId;
+          await api("/api/chat/threads/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: deletedId }) });
+          chatAiState.threads = chatAiState.threads.filter((t) => t.id !== deletedId);
+          chatAiState.replyTo = null;
+          chatAiState.menuFor = "";
+          chatAiRenderReplyBar();
+          // Fall back to the newest remaining thread, or an empty state
+          // (the next send auto-creates a fresh thread).
+          chatAiState.threadId = chatAiState.threads.length ? chatAiState.threads[0].id : "";
+          chatAiRenderThreads();
+          await chatAiLoadMessages();
         }
 
         // Presence heartbeat: while the Chat AI page is open, tell the
@@ -3585,6 +3623,11 @@
         if (chatAiRenameBtn && !chatAiRenameBtn.dataset.bound) {
           chatAiRenameBtn.dataset.bound = "1";
           chatAiRenameBtn.addEventListener("click", () => { chatAiRenameThread().catch(showError); });
+        }
+        const chatAiDeleteBtn = $("#chatAiDeleteThreadButton");
+        if (chatAiDeleteBtn && !chatAiDeleteBtn.dataset.bound) {
+          chatAiDeleteBtn.dataset.bound = "1";
+          chatAiDeleteBtn.addEventListener("click", () => { chatAiDeleteThread().catch(showError); });
         }
         const chatAiListEl = $("#chatAiMessages");
         if (chatAiListEl && !chatAiListEl.dataset.bound) {
