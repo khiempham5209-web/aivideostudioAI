@@ -997,6 +997,11 @@ async function handleStorageMarkSaved(req: IncomingMessage, res: ServerResponse)
 // never forwarded to the client (they could echo request details).
 // ---------------------------------------------------------------------------
 
+// Default title every new thread starts with. Shared by thread creation and
+// the first-message auto-title in handleChatPostMessage, so the two never
+// drift apart.
+const CHAT_DEFAULT_THREAD_TITLE = "Đoạn chat mới";
+
 function isSupabaseConfigured() {
   return Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 }
@@ -1070,7 +1075,7 @@ async function handleChatCreateThread(req: IncomingMessage, res: ServerResponse)
   }
   const body = (await readJsonBody(req).catch(() => ({}))) as { title?: unknown; source?: unknown };
   const source = typeof body.source === "string" && body.source.trim() ? body.source.trim().slice(0, 40) : "claude_code";
-  const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : "Đoạn chat mới";
+  const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : CHAT_DEFAULT_THREAD_TITLE;
   try {
     const rows = await supabaseFetch("chat_threads", { method: "POST", body: { title, source }, prefer: "return=representation" });
     const thread = Array.isArray(rows) ? rows[0] : rows;
@@ -1135,10 +1140,61 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
       method: "PATCH",
       body: { updated_at: new Date().toISOString() },
     });
+    // Best-effort auto-title: a thread still carrying the default title
+    // takes its first user message as the title, so the thread picker
+    // stays readable. Cosmetic only — a failure here must never fail
+    // the send itself.
+    try {
+      const threadRows = await supabaseFetch(
+        `chat_threads?select=id,title&id=eq.${encodeURIComponent(threadId)}`,
+      );
+      const threadRow = Array.isArray(threadRows) ? threadRows[0] : threadRows;
+      if (threadRow && threadRow.title === CHAT_DEFAULT_THREAD_TITLE) {
+        const oneLine = content.replace(/\s*\n\s*/g, " ").trim();
+        const autoTitle = oneLine.length > 40 ? `${oneLine.slice(0, 40).trimEnd()}…` : oneLine;
+        if (autoTitle) {
+          await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
+            method: "PATCH",
+            body: { title: autoTitle },
+          });
+        }
+      }
+    } catch { /* auto-title is cosmetic — ignore failures */ }
     const userMessage = Array.isArray(userRows) ? userRows[0] : userRows;
     const statusMessage = Array.isArray(statusRows) ? statusRows[0] : statusRows;
     if (!userMessage) throw new Error("Empty post-message response");
     sendJson(res, 201, { userMessage, statusMessage });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleChatRenameThread(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 503, { connected: false, error: "Cầu nối chat chưa được cấu hình trên máy chủ." });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; title?: unknown };
+  const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  if (!threadId || !title || title.length > 120) {
+    sendJson(res, 400, { error: "threadId và tiêu đề hợp lệ (1–120 ký tự) là bắt buộc" });
+    return;
+  }
+  try {
+    const rows = await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      body: { title },
+      prefer: "return=representation",
+    });
+    const thread = Array.isArray(rows) ? rows[0] : rows;
+    if (!thread) {
+      sendJson(res, 404, { error: "Không tìm thấy đoạn chat." });
+      return;
+    }
+    sendJson(res, 200, { thread });
   } catch {
     chatUpstreamError(res);
   }
@@ -1317,6 +1373,29 @@ async function handleBridgeStatus(req: IncomingMessage, res: ServerResponse) {
     sendJson(res, 201, { message });
   } catch {
     chatUpstreamError(res);
+  }
+}
+
+// Public wake-up signal for fast external watchers that may not hold the
+// bridge token (e.g. a lightweight polling hook on Muse's side). Returns
+// ONLY the created_at of the newest user message — no content, no ids — so
+// a watcher can tell "something new arrived" and then fetch the real data
+// through the token-guarded endpoints above. Deliberately unauthenticated
+// and deliberately information-free; any failure reads as "nothing new".
+async function handleBridgeSignal(req: IncomingMessage, res: ServerResponse) {
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 200, { latestUserMessageAt: null });
+    return;
+  }
+  try {
+    const rows = await supabaseFetch(
+      "chat_messages?select=created_at&role=eq.user&order=created_at.desc&limit=1",
+    );
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    const latest = row && typeof row.created_at === "string" ? row.created_at : null;
+    sendJson(res, 200, { latestUserMessageAt: latest });
+  } catch {
+    sendJson(res, 200, { latestUserMessageAt: null });
   }
 }
 
@@ -4562,6 +4641,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/chat/threads/rename") {
+      await handleChatRenameThread(req, res);
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/chat/bridge-token") {
       await handleChatBridgeTokenGet(req, res);
       return;
@@ -4569,6 +4653,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/chat/bridge-token/regenerate") {
       await handleChatBridgeTokenRegenerate(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/bridge/signal") {
+      await handleBridgeSignal(req, res);
       return;
     }
 
