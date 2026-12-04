@@ -1217,6 +1217,37 @@ async function handleChatRenameThread(req: IncomingMessage, res: ServerResponse)
   }
 }
 
+async function handleChatDeleteThread(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 503, { connected: false, error: "Cầu nối chat chưa được cấu hình trên máy chủ." });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown };
+  const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
+  if (!threadId) {
+    sendJson(res, 400, { error: "threadId là bắt buộc" });
+    return;
+  }
+  try {
+    // Messages first, then the thread row (no reliance on FK cascade).
+    await supabaseFetch(`chat_messages?thread_id=eq.${encodeURIComponent(threadId)}`, { method: "DELETE" });
+    const rows = await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
+      method: "DELETE",
+      prefer: "return=representation",
+    });
+    const thread = Array.isArray(rows) ? rows[0] : rows;
+    if (!thread) {
+      sendJson(res, 404, { error: "Không tìm thấy đoạn chat." });
+      return;
+    }
+    sendJson(res, 200, { ok: true, thread });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Muse bridge listener endpoints (/api/bridge/*) — token-guarded, NOT
 // session-guarded. Muse's listener cannot hold the Supabase service key, so
@@ -4690,6 +4721,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/chat/threads/rename") {
       await handleChatRenameThread(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/chat/threads/delete") {
+      await handleChatDeleteThread(req, res);
       return;
     }
 
