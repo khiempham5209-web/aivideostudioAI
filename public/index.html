@@ -2559,6 +2559,12 @@
             <div class="panel"><div class="panel-head"><h3>Top video</h3></div><div class="panel-body"><table class="table"><thead><tr><th>Video</th><th>Xuất</th><th>Dung lượng</th></tr></thead><tbody id="statsRows"></tbody></table></div></div>
           </div>
         </section>
+        <section class="page" id="storage-manager">
+          <div class="page-head">
+            <div><h2>Quản lý dung lượng</h2><p class="muted">Dung lượng đám mây (R2): đo thật, phân loại, dọn theo quy tắc — chuyển từ Cài đặt sang đây cho gọn.</p></div>
+          </div>
+          <div class="panel"><div class="panel-body field-stack" id="r2StorageMount"></div></div>
+        </section>
       </main>
     </div>
 
@@ -2629,6 +2635,24 @@
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
+            <div><label>Dung lượng đám mây (R2)</label><p class="tiny">Dung lượng đám mây → mở tại Công cụ nâng cao ▸ <button class="btn" id="openStorageManagerLink" type="button" style="padding:2px 10px;">Quản lý dung lượng</button></p></div>
+          `);
+          $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = "/api/auth/google/drive"; });
+          api("/api/drive/status").then((d) => {
+            const t = $("#driveStatusText");
+            if (t) t.textContent = d.connected ? "✅ Đã kết nối — sẵn sàng đẩy video lên Drive." : "Chưa kết nối — bấm nút Kết nối và đồng ý quyền Drive để bật.";
+            const b = $("#connectDriveButton");
+            if (b && d.connected) b.textContent = "Kết nối lại Google Drive";
+          }).catch(() => {});
+
+        }
+        // --- Quản lý dung lượng (R2): moved out of Settings into the
+        // "Công cụ nâng cao" page "Quản lý dung lượng" (#storage-manager).
+        // Same markup + handlers as before, only the mount point changed.
+        if (!$("#r2StorageSection")) {
+          const r2Mount = $("#r2StorageMount");
+          if (r2Mount) {
+            r2Mount.insertAdjacentHTML("beforeend", `
             <div id="r2StorageSection">
               <label>Dung lượng đám mây (R2)</label>
               <p class="tiny" id="r2StorageStatus">Chưa quét — bấm “Quét dung lượng” để đo dung lượng thật đang dùng trên R2.</p>
@@ -2644,14 +2668,8 @@
               <div id="r2SweepResult" class="tiny" style="white-space:pre-wrap;margin-top:6px;"></div>
               <p class="tiny">Quy tắc dọn: file tạm (proxy / trao đổi / bản nháp của việc đã đóng) hết hạn thì tự dọn được. Video hoàn chỉnh CHƯA xác nhận đã lưu về PC thì không bao giờ tự xóa — chỉ nằm trong danh sách chờ bạn duyệt, và khi duyệt cũng vào thùng rác giữ 7 ngày trước khi xóa hẳn.</p>
             </div>
-          `);
-          $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = "/api/auth/google/drive"; });
-          api("/api/drive/status").then((d) => {
-            const t = $("#driveStatusText");
-            if (t) t.textContent = d.connected ? "✅ Đã kết nối — sẵn sàng đẩy video lên Drive." : "Chưa kết nối — bấm nút Kết nối và đồng ý quyền Drive để bật.";
-            const b = $("#connectDriveButton");
-            if (b && d.connected) b.textContent = "Kết nối lại Google Drive";
-          }).catch(() => {});
+            `);
+          }
           // --- Dung lượng đám mây (R2): đo thật, phân loại, dọn theo quy tắc ---
           const r2Fmt = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; let v = Number(n || 0); while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return (i === 0 ? String(v) : v.toFixed(2)) + " " + u[i]; };
           const r2ReasonText = { expired_proxy: "Proxy đã hết hạn", expired_exchange_tmp: "File trao đổi đã hết hạn", expired_draft: "Bản nháp của việc đã đóng, quá hạn", trashed_past_grace: "Đã ở thùng rác quá 7 ngày", final_not_saved: "Video hoàn chỉnh CHƯA lưu về PC", final_saved_clearable: "Video hoàn chỉnh đã lưu về PC — có thể dọn bản cloud", inactive_project: "Dự án không hoạt động quá 30 ngày", orphan: "File mồ côi (không dự án nào dùng)", orphan_large: "File mồ côi dung lượng lớn", unclassified: "Chưa phân loại được" };
@@ -2710,6 +2728,12 @@
               r2LoadUsage(true);
             } catch (e) { if (out) out.textContent = "Dọn thất bại."; }
           });
+          window.r2LoadUsage = r2LoadUsage;
+        }
+        const r2Link = $("#openStorageManagerLink");
+        if (r2Link && !r2Link.dataset.bound) {
+          r2Link.dataset.bound = "1";
+          r2Link.addEventListener("click", () => { $("#settingsModal")?.classList.remove("show"); switchPage("storage-manager"); });
         }
         if (!$("#sceneEditorModal")) {
           document.body.insertAdjacentHTML("beforeend", `
@@ -2861,6 +2885,7 @@
         if (page === "jobs" || page === "outputs") loadJobs().catch(showError);
         if (page === "history") loadHistory().catch(showError);
         if (page === "account") renderAccountInfo();
+        if (page === "storage-manager") window.r2LoadUsage?.(false);
         if (page === "ai-settings") loadSettingsStatus().catch(showError);
         if (page === "music") renderMusicLibrary();
         if (page === "assets") renderAssetLibrary();
@@ -7243,6 +7268,7 @@
         { page: "jobs", label: "Hàng đợi render", group: "advanced" },
         { page: "history", label: "Lịch sử chỉnh sửa", group: "advanced" },
         { page: "stats", label: "Thống kê", group: "advanced" },
+        { page: "storage-manager", label: "Quản lý dung lượng", group: "advanced" },
       ];
       const NAV_GROUP_BY_PAGE = new Map(DEFAULT_NAV_ITEMS.map((item) => [item.page, item.group]));
 
