@@ -1077,7 +1077,9 @@
       }
 
       #r2StorageSection .r2-table th {
-        font-size: 12.5px;
+        font-size: 14px;
+        font-weight: 700;
+        text-align: center;
         text-transform: uppercase;
         letter-spacing: 0.02em;
         white-space: nowrap;
@@ -1092,6 +1094,11 @@
       #r2StorageSection .r2-table td.r2-num {
         text-align: right;
         white-space: nowrap;
+      }
+
+      /* Headers are all centered (incl. SIZE); only body numbers stay right. */
+      #r2StorageSection .r2-table th.r2-num {
+        text-align: center;
       }
 
       #r2StorageSection .r2-table td.r2-nowrap {
