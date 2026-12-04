@@ -1144,6 +1144,200 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
   }
 }
 
+// ---------------------------------------------------------------------------
+// Muse bridge listener endpoints (/api/bridge/*) — token-guarded, NOT
+// session-guarded. Muse's listener cannot hold the Supabase service key, so
+// it talks to this backend instead; the backend already holds the key.
+// Access is guarded by a per-installation bridge token that the SERVER
+// generates and stores in site_settings under "bridge_token". The owner
+// reveals/regenerates it in Settings (the session-guarded
+// /api/chat/bridge-token endpoints below) and pastes it into Muse's secure
+// vault once. The token is never hard-coded, never logged, and no endpoint
+// returns it except that owner-only reveal.
+// ---------------------------------------------------------------------------
+
+const BRIDGE_TOKEN_KEY = "bridge_token";
+
+async function getStoredBridgeToken(): Promise<string | null> {
+  const value = await getSiteSetting(BRIDGE_TOKEN_KEY);
+  return value && value.trim() ? value.trim() : null;
+}
+
+async function ensureBridgeToken(): Promise<string> {
+  const existing = await getStoredBridgeToken();
+  if (existing) return existing;
+  const token = randomBytes(32).toString("hex");
+  await setSiteSetting(BRIDGE_TOKEN_KEY, token);
+  return token;
+}
+
+async function requireBridgeToken(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const stored = await getStoredBridgeToken();
+  if (!stored) {
+    sendJson(res, 503, { error: "bridge token not configured" });
+    return false;
+  }
+  const auth = req.headers.authorization ?? "";
+  const presented = auth.toLowerCase().startsWith("bearer ")
+    ? auth.slice(7).trim()
+    : String(req.headers["x-bridge-token"] ?? "").trim();
+  const presentedBuf = Buffer.from(presented);
+  const storedBuf = Buffer.from(stored);
+  if (presentedBuf.length !== storedBuf.length || !timingSafeEqual(presentedBuf, storedBuf)) {
+    sendJson(res, 401, { error: "Invalid bridge token" });
+    return false;
+  }
+  return true;
+}
+
+async function handleBridgeInbox(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  if (!isSupabaseConfigured()) {
+    chatUpstreamError(res);
+    return;
+  }
+  const sinceParam = new URL(req.url ?? "", "http://localhost").searchParams.get("since");
+  const sinceDate = sinceParam ? new Date(sinceParam) : null;
+  const since = sinceDate && !Number.isNaN(sinceDate.getTime())
+    ? sinceDate.toISOString()
+    : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const rows = await supabaseFetch(
+      `chat_messages?select=id,thread_id,role,content,status,created_at&role=eq.user&created_at=gt.${encodeURIComponent(since)}&order=created_at.asc`,
+    );
+    const messages = (Array.isArray(rows) ? rows : []) as Array<Record<string, unknown>>;
+    // Attach each message's thread title so the listener can label the
+    // conversation without a round-trip per thread.
+    const threadIds = [...new Set(messages.map((m) => String(m.thread_id ?? "")).filter(Boolean))];
+    if (threadIds.length) {
+      const inList = threadIds.map((id) => `"${encodeURIComponent(id)}"`).join(",");
+      const threadRows = await supabaseFetch(`chat_threads?select=id,title&id=in.(${inList})`);
+      const titles = new Map(
+        ((Array.isArray(threadRows) ? threadRows : []) as Array<Record<string, unknown>>).map((t) => [String(t.id), t.title ?? null]),
+      );
+      for (const m of messages) m.thread_title = titles.get(String(m.thread_id)) ?? null;
+    }
+    sendJson(res, 200, { messages });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleBridgeThreads(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  if (!isSupabaseConfigured()) {
+    chatUpstreamError(res);
+    return;
+  }
+  try {
+    const rows = await supabaseFetch("chat_threads?select=id,title,source,created_at,updated_at&order=updated_at.desc");
+    sendJson(res, 200, { threads: Array.isArray(rows) ? rows : [] });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleBridgeHistory(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  if (!isSupabaseConfigured()) {
+    chatUpstreamError(res);
+    return;
+  }
+  const params = new URL(req.url ?? "", "http://localhost").searchParams;
+  const threadId = params.get("threadId") ?? "";
+  if (!threadId) {
+    sendJson(res, 400, { error: "threadId is required" });
+    return;
+  }
+  const limitRaw = Number(params.get("limit") ?? 200);
+  const limit = Number.isFinite(limitRaw) ? Math.min(1000, Math.max(1, Math.floor(limitRaw))) : 200;
+  try {
+    const rows = await supabaseFetch(
+      `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc&limit=${limit}`,
+    );
+    sendJson(res, 200, { messages: Array.isArray(rows) ? rows : [] });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleBridgeReply(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  if (!isSupabaseConfigured()) {
+    chatUpstreamError(res);
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; content?: unknown };
+  const threadId = typeof body.threadId === "string" ? body.threadId : "";
+  const content = typeof body.content === "string" ? body.content.trim().slice(0, 20000) : "";
+  if (!threadId || !content) {
+    sendJson(res, 400, { error: "threadId and non-empty content are required" });
+    return;
+  }
+  try {
+    const rows = await supabaseFetch("chat_messages", {
+      method: "POST",
+      body: { thread_id: threadId, role: "assistant", content },
+      prefer: "return=representation",
+    });
+    await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      body: { updated_at: new Date().toISOString() },
+    });
+    const message = Array.isArray(rows) ? rows[0] : rows;
+    if (!message) throw new Error("Empty bridge-reply response");
+    sendJson(res, 201, { message });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleBridgeStatus(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  if (!isSupabaseConfigured()) {
+    chatUpstreamError(res);
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; status?: unknown; content?: unknown };
+  const threadId = typeof body.threadId === "string" ? body.threadId : "";
+  const status = typeof body.status === "string" ? body.status.trim().slice(0, 40) : "";
+  const content = typeof body.content === "string" ? body.content.trim().slice(0, 20000) : "";
+  if (!threadId || !status) {
+    sendJson(res, 400, { error: "threadId and non-empty status are required" });
+    return;
+  }
+  try {
+    const rows = await supabaseFetch("chat_messages", {
+      method: "POST",
+      body: { thread_id: threadId, role: "status", status, content },
+      prefer: "return=representation",
+    });
+    const message = Array.isArray(rows) ? rows[0] : rows;
+    if (!message) throw new Error("Empty bridge-status response");
+    sendJson(res, 201, { message });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+// Owner-only bridge token management (session-guarded). Returning the token
+// here is intended: it is the owner's own token, in his own authenticated
+// session, so he can paste it into Muse's secure vault.
+async function handleChatBridgeTokenGet(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const token = await ensureBridgeToken();
+  sendJson(res, 200, { token });
+}
+
+async function handleChatBridgeTokenRegenerate(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const token = randomBytes(32).toString("hex");
+  await setSiteSetting(BRIDGE_TOKEN_KEY, token);
+  sendJson(res, 200, { token });
+}
+
 async function handleAddLibraryAsset(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -4365,6 +4559,41 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/chat/messages") {
       await handleChatPostMessage(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/chat/bridge-token") {
+      await handleChatBridgeTokenGet(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/chat/bridge-token/regenerate") {
+      await handleChatBridgeTokenRegenerate(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/bridge/inbox") {
+      await handleBridgeInbox(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/bridge/threads") {
+      await handleBridgeThreads(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/bridge/history") {
+      await handleBridgeHistory(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/reply") {
+      await handleBridgeReply(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/status") {
+      await handleBridgeStatus(req, res);
       return;
     }
 
