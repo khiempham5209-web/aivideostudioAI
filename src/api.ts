@@ -997,6 +997,13 @@ async function handleStorageMarkSaved(req: IncomingMessage, res: ServerResponse)
 // never forwarded to the client (they could echo request details).
 // ---------------------------------------------------------------------------
 
+// Chat-open presence: timestamp (ms) of the last heartbeat from an open
+// Chat AI page. In-memory only — presence is meaningless across restarts,
+// and a stale value simply reads as "chat closed" again. Read by the
+// public /api/bridge/signal endpoint so Muse's watcher can react within
+// seconds while the chat is open instead of waiting for its 20s scan.
+let lastChatHeartbeatAt = 0;
+
 // Default title every new thread starts with. Shared by thread creation and
 // the first-message auto-title in handleChatPostMessage, so the two never
 // drift apart.
@@ -1049,6 +1056,16 @@ async function handleChatStatus(req: IncomingMessage, res: ServerResponse) {
   } catch {
     sendJson(res, 200, { connected: false });
   }
+}
+
+// Presence heartbeat from the Chat AI page (session-guarded). The page
+// sends one every few seconds while open; the public signal endpoint
+// reports chatOpen=true while the last heartbeat is fresh (< 20s).
+async function handleChatHeartbeat(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  lastChatHeartbeatAt = Date.now();
+  sendJson(res, 200, { ok: true });
 }
 
 async function handleChatListThreads(req: IncomingMessage, res: ServerResponse) {
@@ -1401,8 +1418,11 @@ async function handleBridgeStatus(req: IncomingMessage, res: ServerResponse) {
 // through the token-guarded endpoints above. Deliberately unauthenticated
 // and deliberately information-free; any failure reads as "nothing new".
 async function handleBridgeSignal(req: IncomingMessage, res: ServerResponse) {
+  // chatOpen is in-memory presence, independent of Supabase — it is
+  // reported even when the chat store is unconfigured.
+  const chatOpen = Date.now() - lastChatHeartbeatAt < 20000;
   if (!isSupabaseConfigured()) {
-    sendJson(res, 200, { latestUserMessageAt: null });
+    sendJson(res, 200, { latestUserMessageAt: null, chatOpen });
     return;
   }
   try {
@@ -1411,9 +1431,9 @@ async function handleBridgeSignal(req: IncomingMessage, res: ServerResponse) {
     );
     const row = Array.isArray(rows) ? rows[0] : rows;
     const latest = row && typeof row.created_at === "string" ? row.created_at : null;
-    sendJson(res, 200, { latestUserMessageAt: latest });
+    sendJson(res, 200, { latestUserMessageAt: latest, chatOpen });
   } catch {
-    sendJson(res, 200, { latestUserMessageAt: null });
+    sendJson(res, 200, { latestUserMessageAt: null, chatOpen });
   }
 }
 
@@ -4670,6 +4690,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/chat/threads/rename") {
       await handleChatRenameThread(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/chat/heartbeat") {
+      await handleChatHeartbeat(req, res);
       return;
     }
 
