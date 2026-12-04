@@ -1,0 +1,90 @@
+# Ghi chú build lại EXE — mọi cập nhật kể từ lần build exe gần nhất
+
+> **Mục đích:** Bản exe Windows hiện tại CHƯA được build lại, trong khi app (web + code trên `main`) đã thay đổi nhiều. File này liệt kê đầy đủ các thay đổi đó để lần build exe tiếp theo không thiếu sót. Khi build xong một bản exe mới, hãy cập nhật/xóa phần đã build trong file này.
+>
+> - Ngày ghi: **2026-12-05**
+> - Repo: `khiempham5209-web/aivideostudioAI`, nhánh `main`
+> - `desktop/version.json` hiện tại ghi version **1.1.16** (tham chiếu — các mục dưới đây là những gì đã lên `main` sau lần build exe gần nhất).
+
+---
+
+## 1. Hệ thống phân loại & dọn dẹp dung lượng R2 (backend + schema)
+
+**Commit trên GitHub:** `bf7ac3e`, `7721b92`, `3f4297e`, `bb2aee2`, `d38ae93`
+(tương ứng các commit local `cb2b8b2`, `99d9c13`, `1378327`, `3f4ecee`, `4687b2c`)
+
+**Có gì mới:**
+
+- **5 lớp lưu trữ (storage class)** — luật chơi nằm ở `src/cloud/storage-classes.ts`:
+  - `project_asset` — tài sản gốc của dự án (file upload, stock tải về…): giữ, không có hạn.
+  - `final_output` — video render hoàn chỉnh: giữ vĩnh viễn, **không bao giờ tự xóa**; chỉ dọn được khi người dùng đã xác nhận có bản sao lưu ở máy (local).
+  - `proxy` — file xem trước: tạm, hạn 7 ngày.
+  - `exchange_tmp` — file trao đổi tạm giữa desktop/web: hạn 72 giờ.
+  - `draft` — sản phẩm của render job đã đóng mà không thành final: hạn 7 ngày kể từ khi job đóng.
+  - File không rõ nguồn gốc mặc định rơi vào `project_asset` (lớp an toàn nhất, không bị dọn nhầm).
+- **3 API mới** trong `src/api.ts`:
+  - `GET /api/storage/usage` — quét toàn bộ bucket R2, báo dung lượng theo từng lớp/dự án, file mồ côi, final chưa lưu về máy.
+  - `POST /api/storage/sweep` — dọn dẹp theo luật trên. **Mặc định là dry-run** (chỉ xem kế hoạch, không xóa gì — `dryRun !== false` mới chạy thật). Xóa theo 2 giai đoạn: cho vào thùng rác trước (cột `trashed_at`), sau thời gian ân hạn mới xóa hẳn.
+  - `POST /api/storage/mark-saved` — đánh dấu một final_output là “đã lưu về PC”, từ đó nó mới đủ điều kiện dọn.
+- **Thay đổi schema DB** trong `src/storage/db.ts` (cả SQLite lẫn Postgres):
+  - Bảng `assets` thêm cột: `storage_class`, `expires_at`, `trashed_at`, `local_saved`.
+  - Bảng `render_jobs` thêm cột: `trashed_at`, `local_saved`.
+
+**Lưu ý khi build exe:** DB SQLite local của exe **tự nâng cấp ở lần chạy đầu tiên** (code có sẵn migration `ALTER TABLE … ADD COLUMN` cho DB cũ và `ADD COLUMN IF NOT EXISTS` cho Postgres) — không cần làm gì thêm, không mất dữ liệu cũ.
+
+## 2. Giao diện quản lý dung lượng chuyển vào Công cụ nâng cao
+
+**Commit trên GitHub:** `67a49d1` (local `5224b81`)
+
+- Phần “Dung lượng đám mây (R2)” được chuyển **ra khỏi Cài đặt**, nay nằm ở **Công cụ nâng cao ▸ tab “Quản lý dung lượng”** (page `storage-manager` trong `public/index.html`, mục menu thêm vào sau Thống kê).
+- Mở tab là app tự quét dung lượng luôn. Trong Cài đặt chỉ còn một dòng link nhỏ trỏ sang tab này.
+- Chức năng không đổi: xem dung lượng, xem kế hoạch dọn (dry-run), xác nhận file đã lưu về PC.
+
+## 3. Danh sách dọn dẹp hiển thị dạng bảng dễ đọc
+
+**Commit trên GitHub:** `66cdcd7` (local `ccc13dc` + `4e8389e`)
+
+- Hai danh sách trong tab Quản lý dung lượng (danh sách chờ duyệt xóa + danh sách final chưa lưu về PC) hiển thị dạng **bảng** thay vì text thuần:
+  - Header tiếng Anh: `DATE | TIME | TYPE | FILE NAME | PROJECT | SIZE | NOTE | ACTION`.
+  - Nội dung tiếng Việt; cột NOTE rút thành **nhãn ngắn dạng viên thuốc** (badge) — ví dụ “Ngưng >30 ngày”, “File mồ côi”, “Chưa lưu về PC” — lý do đầy đủ hiện khi rê chuột (title).
+  - Tỷ lệ bề rộng cột cố định; tên file dài tự cắt “…” và xem đầy đủ khi rê chuột.
+  - Nút thao tác từng dòng: **Cho vào thùng rác / Xóa ngay** (hành vi và ref giữ nguyên như trước).
+
+## 4. Header bảng căn giữa, đậm, 14px
+
+**Commit trên GitHub:** `d35178f` (local `4d49455`)
+
+- Header của cả 2 bảng dung lượng: **căn giữa, chữ đậm (700), cỡ 14px**, viết hoa.
+- Riêng header cột SIZE cũng căn giữa; số liệu ở thân bảng SIZE vẫn căn phải như cũ cho dễ đọc số.
+
+## 5. Vỏ giao diện Chat AI — CHỈ GIAO DIỆN, cầu nối CHƯA nối
+
+**Commit trên GitHub:** `5130843` (local `1ce527d` + `7431d66`)
+
+- **Nút “Chat AI” ghim trên thanh trên cùng** của app (icon bong bóng chat 3 chấm + chữ “Chat AI”, id `chatAiTopButton`) — luôn hiển thị, kể cả trên mobile; bấm vào mở trang Chat AI (page `chat-ai`).
+- **Trang Chat AI (bản xem trước):** header có ô “Đang chat với: …” để đổi nguồn xử lý cho riêng đoạn chat; thân trang hiển thị trạng thái trung thực theo nguồn đang chọn.
+- **Mục “Nguồn xử lý” trong Cài đặt:** 3 thanh gạt **Muse / Gemini / Claude** — bật cái này thì các cái khác tự tắt (chỉ một nguồn active), lưu mặc định ngay khi gạt, không cần nút Lưu. Mặc định là **Muse**. Lựa chọn lưu ở localStorage, key `avs_processing_source`. Thanh gạt Claude đang bị mờ/khóa vì app chưa có API key Anthropic.
+
+> ⚠️ **Quan trọng:** Đây mới là **vỏ giao diện để xem trước**. Cầu nối Muse **CHƯA được xây** — ô nhập chat đang bị khóa (`disabled`), nút Gửi cũng khóa, placeholder ghi “Chat sẽ mở khi cầu nối hoàn thành…”. **Trong app chưa có bất kỳ code Supabase nào** (đã kiểm tra: không có chuỗi `supabase` trong `public/index.html`, `src/api.ts`, `src/storage/db.ts`). Sau khi build exe, trang Chat AI sẽ hiển thị trạng thái “cầu nối chưa được kích hoạt” — đó là đúng thiết kế, không phải lỗi.
+
+## 6. Supabase — chuẩn bị bên ngoài, KHÔNG phải code, KHÔNG có thay đổi git
+
+Phần này không nằm trong repo, ghi lại để lần build/nối cầu không phải tìm lại:
+
+- Đã tạo ngày **2026-12-05** qua Chrome của người dùng, trạng thái **Healthy**.
+- Tổ chức (organization): **Khieme**
+- Project: **videostudioai-bridge** — gói **Free**, region **Singapore (ap-southeast-1)**
+- Project ref: `jcupbbeiysvekzpydcjy`
+- **Mật khẩu database:** lúc tạo đã dùng tính năng tự sinh và **cố ý không ghi lại** — khi xây cầu nối, vào Supabase dashboard đặt lại mật khẩu mới rồi mới dùng.
+- **Chưa** lấy API key, **chưa** tạo bảng nào. API key + các bảng tin nhắn/trạng thái sẽ làm ở bước xây cầu nối. **Không có API key nào của Supabase tồn tại trong repo này.**
+
+---
+
+## Checklist khi build lại exe
+
+1. **Pull `main` mới nhất** về máy build trước khi đóng gói.
+2. Bản exe đóng gói kèm `public/index.html` + `src/` nên **toàn bộ thay đổi ở mục 1–5 tự đi theo** — không phải chép tay gì thêm.
+3. Chạy exe lần đầu: DB SQLite local **tự migrate** thêm các cột storage (mục 1) — kiểm tra app mở bình thường, dữ liệu dự án cũ còn nguyên.
+4. Tính năng dung lượng (mục 1–4) **không cần cấu hình thêm** gì ngoài các biến R2 sẵn có; nhớ thử ở tab Công cụ nâng cao ▸ Quản lý dung lượng: Quét + Xem kế hoạch (dry-run) trước, chưa xóa thật vội.
+5. Trang Chat AI sau build sẽ ở trạng thái **“cầu nối chưa được kích hoạt”**, ô chat khóa — đúng như thiết kế (mục 5). Đừng coi là lỗi; cầu nối Muse + Supabase là việc riêng, làm sau.
+6. Sau khi build và kiểm tra xong, cập nhật `desktop/version.json` (tăng version + ghi chú) và dọn file này: chỉ giữ lại các mục phát sinh sau bản exe vừa build.
