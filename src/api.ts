@@ -1204,31 +1204,49 @@ async function handleChatRenameThread(req: IncomingMessage, res: ServerResponse)
 // Muse bridge listener endpoints (/api/bridge/*) — token-guarded, NOT
 // session-guarded. Muse's listener cannot hold the Supabase service key, so
 // it talks to this backend instead; the backend already holds the key.
-// Access is guarded by a per-installation bridge token that the SERVER
-// generates and stores in site_settings under "bridge_token". The owner
-// reveals/regenerates it in Settings (the session-guarded
-// /api/chat/bridge-token endpoints below) and pastes it into Muse's secure
-// vault once. The token is never hard-coded, never logged, and no endpoint
-// returns it except that owner-only reveal.
+// Access is guarded by a per-installation bridge token. Resolution order:
+// the BRIDGE_TOKEN env var wins when set (trimmed, non-empty) — that is the
+// recommended permanent setup, because site_settings lives in the local
+// SQLite that a redeploy wipes, while the env var survives. Otherwise the
+// token is the one the SERVER generated and stored in site_settings under
+// "bridge_token". The owner reveals/regenerates it in Settings (the
+// session-guarded /api/chat/bridge-token endpoints below) and pastes it into
+// Muse's secure vault once. The token is never hard-coded, never logged,
+// and no endpoint returns it except that owner-only reveal.
 // ---------------------------------------------------------------------------
 
 const BRIDGE_TOKEN_KEY = "bridge_token";
+
+type BridgeTokenSource = "env" | "settings";
+
+function getEnvBridgeToken(): string | null {
+  const value = (process.env.BRIDGE_TOKEN ?? "").trim();
+  return value ? value : null;
+}
 
 async function getStoredBridgeToken(): Promise<string | null> {
   const value = await getSiteSetting(BRIDGE_TOKEN_KEY);
   return value && value.trim() ? value.trim() : null;
 }
 
-async function ensureBridgeToken(): Promise<string> {
-  const existing = await getStoredBridgeToken();
-  if (existing) return existing;
+// The effective bridge token: env-pinned when BRIDGE_TOKEN is set, else the
+// settings-stored one (possibly null when nothing was ever generated).
+async function resolveBridgeToken(): Promise<{ token: string | null; source: BridgeTokenSource }> {
+  const envToken = getEnvBridgeToken();
+  if (envToken) return { token: envToken, source: "env" };
+  return { token: await getStoredBridgeToken(), source: "settings" };
+}
+
+async function ensureBridgeToken(): Promise<{ token: string; source: BridgeTokenSource }> {
+  const resolved = await resolveBridgeToken();
+  if (resolved.token) return { token: resolved.token, source: resolved.source };
   const token = randomBytes(32).toString("hex");
   await setSiteSetting(BRIDGE_TOKEN_KEY, token);
-  return token;
+  return { token, source: "settings" };
 }
 
 async function requireBridgeToken(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-  const stored = await getStoredBridgeToken();
+  const { token: stored } = await resolveBridgeToken();
   if (!stored) {
     sendJson(res, 503, { error: "bridge token not configured" });
     return false;
@@ -1405,16 +1423,25 @@ async function handleBridgeSignal(req: IncomingMessage, res: ServerResponse) {
 async function handleChatBridgeTokenGet(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
-  const token = await ensureBridgeToken();
-  sendJson(res, 200, { token });
+  const { token, source } = await ensureBridgeToken();
+  sendJson(res, 200, { token, source });
 }
 
 async function handleChatBridgeTokenRegenerate(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
+  // An env-pinned token cannot be rotated from the UI: changing the
+  // settings value would have no effect while BRIDGE_TOKEN takes
+  // precedence, so refuse plainly instead of faking a rotation.
+  if (getEnvBridgeToken()) {
+    sendJson(res, 400, {
+      error: "Token cầu nối đang được cố định bằng biến BRIDGE_TOKEN trong cấu hình server (Render) nên không tạo lại được tại đây. Muốn đổi token, hãy sửa biến BRIDGE_TOKEN trên Render.",
+    });
+    return;
+  }
   const token = randomBytes(32).toString("hex");
   await setSiteSetting(BRIDGE_TOKEN_KEY, token);
-  sendJson(res, 200, { token });
+  sendJson(res, 200, { token, source: "settings" as BridgeTokenSource });
 }
 
 async function handleAddLibraryAsset(req: IncomingMessage, res: ServerResponse, projectId: string) {
