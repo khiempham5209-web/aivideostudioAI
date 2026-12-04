@@ -4573,6 +4573,13 @@
         previewPlayRaf = 0;
         timelineIsPlaying = false;
         pauseAllTimelineAudio();
+        // The stage <video> runs on its own clock once it starts playing —
+        // stopping the rAF loop does not stop the element, and the render
+        // loop's paused-guard only runs on the NEXT render, which a Pause
+        // click never triggers. Pause the element here directly, or the
+        // picture keeps moving after Pause (reported 2026-12-04).
+        const pv = $("#programPreviewVideo");
+        if (pv && !pv.paused) pv.pause();
         if ($("#previewPlayButton")) $("#previewPlayButton").textContent = "▶";
       }
       function startPreviewPlayback() {
