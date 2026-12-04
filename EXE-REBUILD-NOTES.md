@@ -89,6 +89,7 @@ Phần này không nằm trong repo, ghi lại để lần build/nối cầu kh�
 - Project ref: `jcupbbeiysvekzpydcjy`
 - **Mật khẩu database:** lúc tạo đã dùng tính năng tự sinh và **cố ý không ghi lại** — khi xây cầu nối, vào Supabase dashboard đặt lại mật khẩu mới rồi mới dùng.
 - **Chưa** lấy API key, **chưa** tạo bảng nào. API key + các bảng tin nhắn/trạng thái sẽ làm ở bước xây cầu nối. **Không có API key nào của Supabase tồn tại trong repo này.**
+- **Biến môi trường cho cầu nối chat (chỉ ghi TÊN biến, không ghi giá trị):** backend web (Render) phải có **`SUPABASE_URL`** và **`SUPABASE_SERVICE_ROLE_KEY`** thì chat mới kết nối được — backend là phía duy nhất giữ service key và nói chuyện với Supabase (frontend không bao giờ thấy key, không gọi Supabase trực tiếp). **Bản exe dùng chung backend web cho tính năng chat** (exe không tự giữ key riêng): mở exe → trang Chat AI gọi `/api/chat/*` của backend web → backend đọc/ghi Supabase. Thiếu 2 biến này thì `/api/chat/status` trả `connected: false` và trang Chat AI giữ nguyên trạng thái “cầu nối chưa được kích hoạt”.
 
 ---
 
