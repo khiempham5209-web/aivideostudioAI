@@ -3476,12 +3476,19 @@
           if (!input || chatAiState.sending || !chatAiState.live) return;
           const content = input.value.trim();
           if (!content) return;
-          const outgoing = chatAiState.replyTo ? `> ${chatAiState.replyTo.excerpt}\n\n${content}` : content;
-          if (!chatAiState.threadId) { try { await chatAiCreateThread(); } catch (err) { showError(err); return; } }
+          const replyTo = chatAiState.replyTo;
+          const outgoing = replyTo ? `> ${replyTo.excerpt}\n\n${content}` : content;
+          // Optimistic clear (Khieme's bug report): empty the composer the
+          // moment Gửi is pressed so a slow server never leaves the text
+          // sitting in the box; the text is restored if the send fails.
           chatAiState.sending = true;
           const sendBtn = $("#chatAiSendButton");
-          if (sendBtn) sendBtn.disabled = true;
+          if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Đang gửi…"; }
+          input.value = "";
+          chatAiState.replyTo = null;
+          chatAiRenderReplyBar();
           try {
+            if (!chatAiState.threadId) await chatAiCreateThread();
             const data = await api("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: chatAiState.threadId, content: outgoing }) });
             if (data.userMessage) chatAiState.messages.push(data.userMessage);
             if (data.statusMessage) chatAiState.messages.push(data.statusMessage);
@@ -3491,15 +3498,15 @@
               const td = await api("/api/chat/threads");
               if (Array.isArray(td.threads) && td.threads.length) { chatAiState.threads = td.threads; chatAiRenderThreads(); }
             } catch { /* title refresh is cosmetic */ }
-            input.value = "";
-            chatAiState.replyTo = null;
-            chatAiRenderReplyBar();
             chatAiStartPolling();
           } catch (err) {
+            input.value = content;
+            chatAiState.replyTo = replyTo;
+            chatAiRenderReplyBar();
             showError(err);
           } finally {
             chatAiState.sending = false;
-            if (sendBtn) sendBtn.disabled = !chatAiState.live;
+            if (sendBtn) { sendBtn.disabled = !chatAiState.live; sendBtn.textContent = "Gửi"; }
             input.focus();
           }
         }
