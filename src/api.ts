@@ -181,6 +181,15 @@ const ALLOWED_EMAILS = (process.env.ALLOWED_EMAILS ?? "")
 // you're done letting people in.
 const ALLOW_PUBLIC_ACCESS = process.env.ALLOW_PUBLIC_ACCESS === "true";
 
+// Chat AI bridge (Supabase). The backend is the ONLY side that talks to
+// Supabase: the tables have RLS on with no public policies, so access goes
+// through the service_role key held here in env — the frontend never sees
+// the key and never calls Supabase directly. Missing env = chat endpoints
+// report { connected: false } and the Chat AI page keeps its honest
+// "bridge not connected" shell state.
+const SUPABASE_URL = (process.env.SUPABASE_URL ?? "").replace(/\/+$/, "");
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+
 const TEMPLATE_PRESETS = [
   { id: "review-film", name: "Review phim", style: "Review phim", description: "Hook, tom tat, diem hay, diem yeu va ket luan co dang xem khong." },
   { id: "sales-short", name: "Ban hang ngan", style: "Quang cao san pham", description: "Neu van de, loi ich, bang chung va CTA." },
@@ -975,6 +984,164 @@ async function handleStorageMarkSaved(req: IncomingMessage, res: ServerResponse)
   }
   const updated = updateAssetStorage(asset.id, { local_saved: 1 });
   sendJson(res, 200, { ok: true, asset: updated });
+}
+
+// ---------------------------------------------------------------------------
+// Chat AI bridge — Supabase-backed chat, mediated by this backend.
+// Tables (in the "videostudioai-bridge" Supabase project):
+//   chat_threads(id, title, source, created_at, updated_at)
+//   chat_messages(id, thread_id FK, role user|assistant|system|status,
+//                 content, status, created_at)
+// RLS is enabled with no public policies, so only the service_role key used
+// here can read/write. Upstream error bodies are logged server-side only and
+// never forwarded to the client (they could echo request details).
+// ---------------------------------------------------------------------------
+
+function isSupabaseConfigured() {
+  return Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+}
+
+async function supabaseFetch(path: string, opts: { method?: string; body?: unknown; prefer?: string } = {}): Promise<unknown> {
+  const resp = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    method: opts.method ?? "GET",
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/json",
+      ...(opts.prefer ? { Prefer: opts.prefer } : {}),
+    },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    signal: AbortSignal.timeout(15000),
+  });
+  const text = await resp.text();
+  if (!resp.ok) {
+    console.error(`[chat] Supabase ${opts.method ?? "GET"} ${path.split("?")[0]} -> ${resp.status}: ${text.slice(0, 500)}`);
+    throw new Error(`Supabase request failed (${resp.status})`);
+  }
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function chatUpstreamError(res: ServerResponse) {
+  sendJson(res, 502, { error: "Không kết nối được kho chat (Supabase). Vui lòng thử lại sau." });
+}
+
+async function handleChatStatus(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 200, { connected: false });
+    return;
+  }
+  try {
+    // Real reachability check: env alone doesn't prove the tables exist.
+    await supabaseFetch("chat_threads?select=id&limit=1");
+    sendJson(res, 200, { connected: true });
+  } catch {
+    sendJson(res, 200, { connected: false });
+  }
+}
+
+async function handleChatListThreads(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 200, { connected: false, threads: [] });
+    return;
+  }
+  try {
+    const rows = await supabaseFetch("chat_threads?select=id,title,source,created_at,updated_at&order=updated_at.desc");
+    sendJson(res, 200, { connected: true, threads: Array.isArray(rows) ? rows : [] });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleChatCreateThread(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 503, { connected: false, error: "Cầu nối chat chưa được cấu hình trên máy chủ." });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as { title?: unknown; source?: unknown };
+  const source = typeof body.source === "string" && body.source.trim() ? body.source.trim().slice(0, 40) : "claude_code";
+  const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : "Đoạn chat mới";
+  try {
+    const rows = await supabaseFetch("chat_threads", { method: "POST", body: { title, source }, prefer: "return=representation" });
+    const thread = Array.isArray(rows) ? rows[0] : rows;
+    if (!thread) throw new Error("Empty create-thread response");
+    sendJson(res, 201, { thread });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleChatListMessages(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 200, { connected: false, messages: [] });
+    return;
+  }
+  const threadId = new URL(req.url ?? "", "http://localhost").searchParams.get("threadId") ?? "";
+  if (!threadId) {
+    sendJson(res, 400, { error: "threadId is required" });
+    return;
+  }
+  try {
+    const rows = await supabaseFetch(
+      `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc`,
+    );
+    sendJson(res, 200, { connected: true, messages: Array.isArray(rows) ? rows : [] });
+  } catch {
+    chatUpstreamError(res);
+  }
+}
+
+async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 503, { connected: false, error: "Cầu nối chat chưa được cấu hình trên máy chủ." });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; content?: unknown };
+  const threadId = typeof body.threadId === "string" ? body.threadId : "";
+  const content = typeof body.content === "string" ? body.content.trim().slice(0, 8000) : "";
+  if (!threadId || !content) {
+    sendJson(res, 400, { error: "threadId and non-empty content are required" });
+    return;
+  }
+  try {
+    const userRows = await supabaseFetch("chat_messages", {
+      method: "POST",
+      body: { thread_id: threadId, role: "user", content },
+      prefer: "return=representation",
+    });
+    // Auto-ack: a status row Muse's listener will later supersede with a
+    // real reply. This is what makes the app feel alive within ~2s instead
+    // of leaving the user staring at an unanswered message.
+    const statusRows = await supabaseFetch("chat_messages", {
+      method: "POST",
+      body: { thread_id: threadId, role: "status", status: "received", content: "Đã nhận — đang chờ Muse xử lý" },
+      prefer: "return=representation",
+    });
+    await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      body: { updated_at: new Date().toISOString() },
+    });
+    const userMessage = Array.isArray(userRows) ? userRows[0] : userRows;
+    const statusMessage = Array.isArray(statusRows) ? statusRows[0] : statusRows;
+    if (!userMessage) throw new Error("Empty post-message response");
+    sendJson(res, 201, { userMessage, statusMessage });
+  } catch {
+    chatUpstreamError(res);
+  }
 }
 
 async function handleAddLibraryAsset(req: IncomingMessage, res: ServerResponse, projectId: string) {
@@ -4173,6 +4340,31 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/storage/mark-saved") {
       await handleStorageMarkSaved(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/chat/status") {
+      await handleChatStatus(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/chat/threads") {
+      await handleChatListThreads(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/chat/threads") {
+      await handleChatCreateThread(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/chat/messages") {
+      await handleChatListMessages(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/chat/messages") {
+      await handleChatPostMessage(req, res);
       return;
     }
 
