@@ -103,12 +103,12 @@ export async function renderProjectTimeline(
 
   report("Ghép video/overlay/text", 10);
   const silentVideoPath = join(outputDir, "timeline-silent.mp4");
-  await renderVisualComposite(visualClips, textClips, transitionClips, width, height, durationSec, silentVideoPath, resolveAssetPath);
+  await renderVisualComposite(visualClips, textClips, transitionClips, width, height, durationSec, silentVideoPath, resolveAssetPath, new Set(byType("overlay").map((c) => c.id)));
 
   report("Trộn voice/nhạc/SFX", 55);
   const audioPath = join(outputDir, "voice.mp3");
   if (audioClips.length > 0) {
-    await mixTimelineAudio(audioClips, durationSec, audioPath, resolveAssetPath);
+    await mixTimelineAudio(audioClips, durationSec, audioPath, resolveAssetPath, new Set(byType("voice").map((c) => c.id)));
   } else {
     await run(FFMPEG_BIN, ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", durationSec.toFixed(3), "-c:a", "libmp3lame", "-b:a", "192k", audioPath]);
   }
@@ -228,6 +228,7 @@ async function renderVisualComposite(
   durationSec: number,
   outPath: string,
   resolveAssetPath: ResolveAssetPath,
+  overlayClipIds: Set<string> = new Set(),
 ): Promise<void> {
   const ffArgs: string[] = ["-y", "-f", "lavfi", "-i", `color=c=black:s=${width}x${height}:d=${durationSec.toFixed(3)}:r=${RENDER_FPS}`];
   const filterParts: string[] = [];
@@ -240,8 +241,11 @@ async function renderVisualComposite(
     if (!asset || (asset.type !== "video" && asset.type !== "image")) continue;
     const localPath = await resolveAssetPath(asset);
     const idx = inputIdx++;
-    if (asset.type === "image") {
+    if (asset.type === "image" && !localPath.toLowerCase().endsWith(".gif")) {
       ffArgs.push("-loop", "1", "-i", localPath);
+    } else if (asset.type === "image") {
+      // GIF: the demuxer rejects -loop but loops the animation natively.
+      ffArgs.push("-i", localPath);
     } else {
       ffArgs.push("-i", localPath);
     }
@@ -425,7 +429,22 @@ async function renderVisualComposite(
     }
 
     const nextLabel = `ov${idx}`;
-    filterParts.push(`${base}[${label}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${startExpr},${endTime})'[${nextLabel}]`);
+    const blendMode = overlayClipIds.has(clip.id) ? clip.blend_mode || "normal" : "normal";
+    if (blendMode !== "normal") {
+      // Blend modes (CapCut's overlay blending): the clip is first composited
+      // over a NEUTRAL canvas (black for screen/add/lighten/difference, white
+      // for multiply/darken, 50% gray for overlay/softlight/hardlight), where
+      // the blend is the identity — so outside the clip's window the base
+      // passes through unchanged, and inside it the pixels blend for real.
+      const neutral = blendMode === "multiply" || blendMode === "darken" ? "white" : blendMode === "overlay" || blendMode === "softlight" || blendMode === "hardlight" ? "0x808080" : "black";
+      filterParts.push(`color=c=${neutral}:s=${width}x${height}:r=${RENDER_FPS}:d=${durationSec.toFixed(3)},format=rgba[neut${idx}]`);
+      filterParts.push(`[neut${idx}][${label}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${startExpr},${endTime})'[nlay${idx}]`);
+      filterParts.push(`[nlay${idx}]format=rgb24[nlayf${idx}]`);
+      filterParts.push(`${base}format=rgb24[bb${idx}]`);
+      filterParts.push(`[bb${idx}][nlayf${idx}]blend=all_mode=${blendMode}:shortest=1,format=rgb24[${nextLabel}]`);
+    } else {
+      filterParts.push(`${base}[${label}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${startExpr},${endTime})'[${nextLabel}]`);
+    }
     base = `[${nextLabel}]`;
   }
 
@@ -446,10 +465,15 @@ async function renderVisualComposite(
     else if (anim === "fade-out") alphaStep = `:alpha='(1-min(1,max(0,(t-${(clip.start_time + clip.duration - 0.5).toFixed(3)})/0.500)))*${opacity}'`;
     const xOff = anim === "slide-left" ? `+${slideWinT}` : anim === "slide-right" ? `-${slideWinT}` : "";
     const yOff = anim === "slide-up" ? `+${slideWinT}` : anim === "slide-down" ? `-${slideWinT}` : "";
+    const fontColor = (clip.sub_color || "#ffffff").replace("#", "0x");
+    const fontSize = Math.max(10, Math.round((Number(clip.sub_font_size) || 18) * (height / 660)));
+    const strokeStep = Number(clip.sub_stroke_width) > 0
+      ? `:borderw=${Math.max(1, Math.round(Number(clip.sub_stroke_width) * (height / 660)))}:bordercolor=${(clip.sub_stroke_color || "#000000").replace("#", "0x")}`
+      : "";
     filterParts.push(
-      `${base}drawtext=text='${text}':fontcolor=white@${alphaStep ? 1 : opacity}:fontsize=54:` +
+      `${base}drawtext=text='${text}':fontcolor=${fontColor}@${alphaStep ? 1 : opacity}:fontsize=${fontSize}:` +
         `x=(w-text_w)/2+${Math.round(Number(clip.pos_x) || 0)}${xOff}:y=(h-text_h)/2+${Math.round(Number(clip.pos_y) || 0)}${yOff}:` +
-        `box=1:boxcolor=black@0.35:boxborderw=14${alphaStep}:enable='between(t,${startExpr},${endTime})'[${nextLabel}]`,
+        `box=1:boxcolor=black@0.35:boxborderw=14${strokeStep}${alphaStep}:enable='between(t,${startExpr},${endTime})'[${nextLabel}]`,
     );
     base = `[${nextLabel}]`;
   });
@@ -493,10 +517,12 @@ async function mixTimelineAudio(
   durationSec: number,
   outPath: string,
   resolveAssetPath: ResolveAssetPath,
+  voiceClipIds: Set<string> = new Set(),
 ): Promise<void> {
   const ffArgs: string[] = ["-y"];
   const filterParts: string[] = [];
   const labels: string[] = [];
+  const entries: Array<{ label: string; isVoice: boolean; duck: boolean }> = [];
   let idx = 0;
 
   for (const clip of audioClips) {
@@ -515,12 +541,20 @@ async function mixTimelineAudio(
     const audioFadeSteps =
       (fadeInA > 0 ? `,afade=t=in:st=0:d=${fadeInA.toFixed(3)}` : "") +
       (fadeOutA > 0 ? `,afade=t=out:st=${(clip.duration - fadeOutA).toFixed(3)}:d=${fadeOutA.toFixed(3)}` : "");
+    // Volume keyframes: a linear ramp between the clip's volume_from and
+    // volume_to percents, evaluated per frame over the clip's own timeline
+    // (t restarts at 0 after asetpts, before the delay is applied).
+    const rampStep =
+      clip.volume_from >= 0 && clip.volume_to >= 0 && clip.volume_from !== clip.volume_to
+        ? `,volume='(${(clip.volume_from / 100).toFixed(3)}+(${(clip.volume_to / 100).toFixed(3)}-${(clip.volume_from / 100).toFixed(3)})*t/${clip.duration.toFixed(3)})':eval=frame`
+        : "";
     filterParts.push(
       `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS,atempo=${speed},${voiceFxSteps(clip)}` +
-        `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${volume}${audioFadeSteps}` +
+        `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${volume}${rampStep}${audioFadeSteps}` +
         `${clip.denoise ? ",afftdn=nf=-25" : ""}${clip.normalize ? ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100" : ""}${eqSteps(clip)},adelay=${delayMs}|${delayMs}[${label}]`,
     );
     labels.push(`[${label}]`);
+    entries.push({ label: `[${label}]`, isVoice: voiceClipIds.has(clip.id), duck: Number(clip.duck) === 1 });
     idx++;
   }
 
@@ -529,10 +563,40 @@ async function mixTimelineAudio(
     return;
   }
 
-  if (labels.length === 1) {
-    filterParts.push(`${labels[0]}anull[out]`);
+  // Ducking: music clips flagged duck=1 are compressed by the voice bus via
+  // sidechaincompress, so the music dips under speech and comes back after.
+  const voiceLabels = entries.filter((e) => e.isVoice).map((e) => e.label);
+  const duckEntries = entries.filter((e) => e.duck && !e.isVoice);
+  let finalLabels = entries.map((e) => e.label);
+  if (duckEntries.length > 0 && voiceLabels.length > 0) {
+    if (voiceLabels.length === 1) filterParts.push(`${voiceLabels[0]}asplit=2[vmix][voicebus]`);
+    else filterParts.push(`${voiceLabels.join("")}amix=inputs=${voiceLabels.length}:duration=longest:dropout_transition=0:normalize=0,asplit=2[vmix][voicebus]`);
+    // sidechaincompress ends its output when the sidechain ends, so the
+    // voice bus is padded with silence to the full timeline duration —
+    // otherwise the music (and the mix) would be cut off with the voice.
+    filterParts.push(`[voicebus]apad=whole_dur=${durationSec.toFixed(3)}[voicebusp]`);
+    let busLabels = ["[voicebusp]"];
+    if (duckEntries.length > 1) {
+      const splitLabels = duckEntries.map((_, i) => `[vb${i}]`);
+      filterParts.push(`[voicebusp]asplit=${duckEntries.length}${splitLabels.join("")}`);
+      busLabels = splitLabels;
+    }
+    const duckedTo = new Map<string, string>();
+    duckEntries.forEach((e, i) => {
+      const outLabel = `${e.label.slice(1, -1)}d`;
+      filterParts.push(`${e.label}${busLabels[i]}sidechaincompress=threshold=0.02:ratio=8:attack=40:release=350:makeup=1[${outLabel}]`);
+      duckedTo.set(e.label, `[${outLabel}]`);
+    });
+    finalLabels = entries.map((e) => (e.isVoice ? "[vmix]" : duckedTo.get(e.label) ?? e.label));
+    // [vmix] carries the voice into the final mix exactly once.
+    const seen = new Set<string>();
+    finalLabels = finalLabels.filter((l) => (l === "[vmix]" ? (seen.has(l) ? false : (seen.add(l), true)) : true));
+  }
+
+  if (finalLabels.length === 1) {
+    filterParts.push(`${finalLabels[0]}anull[out]`);
   } else {
-    filterParts.push(`${labels.join("")}amix=inputs=${labels.length}:duration=longest:dropout_transition=0:normalize=0[out]`);
+    filterParts.push(`${finalLabels.join("")}amix=inputs=${finalLabels.length}:duration=longest:dropout_transition=0:normalize=0[out]`);
   }
 
   ffArgs.push(
