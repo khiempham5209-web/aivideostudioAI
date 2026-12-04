@@ -2783,13 +2783,9 @@
           <div class="panel"><div class="panel-body field-stack" id="r2StorageMount"></div></div>
         </section>
         <section class="page" id="chat-ai">
-          <div class="page-head">
+          <div class="page-head" style="align-items:flex-start;">
             <div><h2>Chat AI</h2><p class="muted" id="chatAiHeadNote">Chat trực tiếp với nguồn xử lý bạn đã chọn — ngay trong app. Bản xem trước giao diện: cầu nối chưa được kích hoạt.</p></div>
-            <button class="btn" id="chatAiCloseButton" type="button" title="Đóng chat" aria-label="Đóng chat" style="flex:0 0 auto;font-size:16px;line-height:1;padding:8px 12px;">✕</button>
-          </div>
-          <div class="panel">
-            <div class="panel-head">
-              <h3>Đang chat với: <span id="chatAiCurrentSource">Muse</span><span style="display:inline-flex;align-items:center;gap:6px;margin-left:10px;vertical-align:middle;"><span id="chatAiPresenceDot" style="width:9px;height:9px;border-radius:50%;background:#9aa0a6;display:inline-block;flex:0 0 auto;"></span><span id="chatAiPresenceLabel" class="tiny" style="color:var(--muted);font-weight:normal;">Muse kiểm tra tin mới mỗi ~1 phút</span></span></h3>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;">
               <label class="tiny" style="display:flex;align-items:center;gap:8px;">Nguồn
                 <select id="chatAiSourceSelect">
                   <option value="claude_code" selected>Muse</option>
@@ -2797,9 +2793,6 @@
                   <option value="claude_api" disabled>Claude (cần API key Anthropic)</option>
                 </select>
               </label>
-            </div>
-            <div class="panel-body field-stack">
-              <div class="empty" id="chatAiEmptyState" style="text-align:left;">Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây.</div>
               <div id="chatAiThreadBar" style="display:none;gap:8px;align-items:center;">
                 <label class="tiny" style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">Đoạn chat
                   <select id="chatAiThreadSelect" style="flex:1;min-width:0;"></select>
@@ -2807,7 +2800,16 @@
                 <button class="btn" id="chatAiNewThreadButton" type="button">+ Đoạn mới</button>
                 <button class="btn" id="chatAiRenameThreadButton" type="button" disabled>Đổi tên</button>
               </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Đang chat với: <span id="chatAiCurrentSource">Muse</span><span style="display:inline-flex;align-items:center;gap:6px;margin-left:10px;vertical-align:middle;"><span id="chatAiPresenceDot" style="width:9px;height:9px;border-radius:50%;background:#9aa0a6;display:inline-block;flex:0 0 auto;"></span><span id="chatAiPresenceLabel" class="tiny" style="color:var(--muted);font-weight:normal;">Muse kiểm tra tin mới mỗi ~1 phút</span></span></h3>
+            </div>
+            <div class="panel-body field-stack">
+              <div class="empty" id="chatAiEmptyState" style="text-align:left;">Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây.</div>
               <div id="chatAiMessages" style="display:none;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;padding:4px 2px;"></div>
+              <button class="btn primary" id="chatAiQuoteSelButton" type="button" style="display:none;position:fixed;z-index:80;padding:5px 12px;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.35);">Trích dẫn</button>
               <div id="chatAiReplyBar" style="display:none;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--line);border-left:3px solid var(--accent, #6ea8fe);border-radius:8px;padding:6px 10px;margin-bottom:8px;">
                 <span class="tiny" style="flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Đang trả lời: <span id="chatAiReplyExcerpt" style="color:var(--text);"></span></span>
                 <button class="btn" id="chatAiReplyCancel" type="button" title="Hủy trả lời" aria-label="Hủy trả lời" style="flex:0 0 auto;padding:2px 8px;line-height:1;">✕</button>
@@ -2817,6 +2819,9 @@
                 <button class="btn primary" id="chatAiSendButton" type="button" disabled>Gửi</button>
               </div>
               <p class="tiny" id="chatAiNote">Đây là bản xem trước giao diện (UI shell) — chưa gửi/nhận tin nhắn thật. Nguồn xử lý mặc định đổi ở Cài đặt ▸ Nguồn xử lý, hoặc đổi nhanh ngay tại ô “Nguồn” phía trên; hai chỗ luôn đồng bộ với nhau.</p>
+              <div style="display:flex;justify-content:flex-end;">
+                <button class="btn" id="chatAiCloseButton" type="button" title="Đóng chat" aria-label="Đóng chat" style="flex:0 0 auto;line-height:1;padding:8px 14px;">✕ Đóng</button>
+              </div>
             </div>
           </div>
         </section>
@@ -3195,7 +3200,7 @@
         // note + disabled input. When the backend reports connected:false
         // (SUPABASE_* env missing, or Supabase unreachable) the page keeps
         // the exact shell state above — nothing is faked.
-        const chatAiState = { live: false, threads: [], threadId: "", messages: [], pollTimer: 0, sending: false, replyTo: null, menuFor: "" };
+        const chatAiState = { live: false, threads: [], threadId: "", messages: [], pollTimer: 0, sending: false, replyTo: null, menuFor: "", lastHeartbeatAt: 0 };
         const chatAiEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
         // Message timestamp: always "HH:MM • DD/MM" (viewer-local) — Khieme
@@ -3317,12 +3322,16 @@
             bar.style.display = "none";
           }
         }
-        function chatAiSetReplyTo(message) {
-          chatAiState.replyTo = message ? { excerpt: chatAiExcerptOf(message.content) } : null;
+        function chatAiSetReplyExcerpt(excerpt) {
+          const clean = String(excerpt ?? "").replace(/\s+/g, " ").trim();
+          chatAiState.replyTo = clean ? { excerpt: clean.length > 140 ? clean.slice(0, 140) + "…" : clean } : null;
           chatAiState.menuFor = "";
           chatAiRenderReplyBar();
+          if (clean) $("#chatAiInput")?.focus();
+        }
+        function chatAiSetReplyTo(message) {
+          chatAiSetReplyExcerpt(message ? chatAiExcerptOf(message.content) : "");
           chatAiRenderMessages();
-          $("#chatAiInput")?.focus();
         }
 
         function chatAiRenderMessages() {
@@ -3392,8 +3401,22 @@
           chatAiRenderThreads();
         }
 
+        // Presence heartbeat: while the Chat AI page is open, tell the
+        // backend every ~4s so the bridge signal can report chatOpen=true
+        // and Muse's watcher reacts within seconds. Fire-and-forget —
+        // failures are ignored; the 20s scan stays as fallback when the
+        // chat is closed (or a heartbeat fails).
+        function chatAiSendHeartbeat() {
+          if (!chatAiState.live) return;
+          const now = Date.now();
+          if (now - chatAiState.lastHeartbeatAt < 4000) return;
+          chatAiState.lastHeartbeatAt = now;
+          api("/api/chat/heartbeat", { method: "POST" }).catch(() => {});
+        }
+
         async function chatAiPollOnce() {
           if (!chatAiState.live || !chatAiState.threadId) return;
+          chatAiSendHeartbeat();
           try {
             const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(chatAiState.threadId)}`);
             const msgs = Array.isArray(data.messages) ? data.messages : [];
@@ -3408,6 +3431,7 @@
 
         function chatAiStartPolling() {
           chatAiStopPolling();
+          chatAiSendHeartbeat();
           chatAiState.pollTimer = setInterval(() => { chatAiPollOnce().catch(() => {}); }, 3000);
         }
 
@@ -3500,6 +3524,10 @@
               chatAiInputEl.setRangeText("\n", start, end, "end");
               return;
             }
+            // Device split (Khieme's rule): on phones (coarse pointer) Enter
+            // is a newline and sending is the Gửi button's job; on PC/exe
+            // Enter sends.
+            if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
             e.preventDefault();
             chatAiSend().catch(showError);
           });
@@ -3548,6 +3576,41 @@
         if (chatAiReplyCancelBtn && !chatAiReplyCancelBtn.dataset.bound) {
           chatAiReplyCancelBtn.dataset.bound = "1";
           chatAiReplyCancelBtn.addEventListener("click", () => { chatAiState.replyTo = null; chatAiRenderReplyBar(); });
+        }
+        // Selection quote (Zalo-style): select text inside a message bubble
+        // and a floating "Trích dẫn" button appears; tapping it quotes just
+        // the selected passage into the reply bar.
+        const chatAiQuoteSelBtn = $("#chatAiQuoteSelButton");
+        if (chatAiQuoteSelBtn && !chatAiQuoteSelBtn.dataset.bound) {
+          chatAiQuoteSelBtn.dataset.bound = "1";
+          let chatAiSelTimer = 0;
+          const chatAiHideQuoteSel = () => { chatAiQuoteSelBtn.style.display = "none"; };
+          const chatAiShowQuoteSel = () => {
+            const list = $("#chatAiMessages");
+            const sel = window.getSelection ? window.getSelection() : null;
+            if (!list || !sel || sel.isCollapsed || !sel.rangeCount) { chatAiHideQuoteSel(); return; }
+            const node = sel.anchorNode;
+            if (!node || !list.contains(node.nodeType === 1 ? node : node.parentNode)) { chatAiHideQuoteSel(); return; }
+            if (!String(sel.toString()).trim()) { chatAiHideQuoteSel(); return; }
+            const rect = sel.getRangeAt(0).getBoundingClientRect();
+            if (!rect || (!rect.width && !rect.height)) { chatAiHideQuoteSel(); return; }
+            chatAiQuoteSelBtn.style.display = "";
+            const bw = chatAiQuoteSelBtn.offsetWidth || 96;
+            chatAiQuoteSelBtn.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, rect.left + rect.width / 2 - bw / 2)) + "px";
+            chatAiQuoteSelBtn.style.top = Math.max(8, rect.top - 42) + "px";
+          };
+          document.addEventListener("selectionchange", () => {
+            window.clearTimeout(chatAiSelTimer);
+            chatAiSelTimer = window.setTimeout(chatAiShowQuoteSel, 180);
+          });
+          chatAiListEl?.addEventListener("scroll", chatAiHideQuoteSel);
+          chatAiQuoteSelBtn.addEventListener("click", () => {
+            const sel = window.getSelection ? window.getSelection() : null;
+            const text = sel ? String(sel.toString()) : "";
+            chatAiHideQuoteSel();
+            if (sel) sel.removeAllRanges();
+            if (text.trim()) chatAiSetReplyExcerpt(text);
+          });
         }
         if (!$("#sceneEditorModal")) {
           document.body.insertAdjacentHTML("beforeend", `
