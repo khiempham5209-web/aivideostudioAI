@@ -20,7 +20,15 @@ import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
 import { fetchShopeeGallery, deriveShopeeItemId } from "./assets/shopee-gallery.js";
-import { deleteR2Object, downloadR2ToFile, isR2Configured, r2Uri, signedR2UploadUrl, signedR2Url, uploadFileToR2 } from "./cloud/r2-storage.js";
+import { deleteR2Object, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2UploadUrl, signedR2Url, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
+import {
+  computeExpiresAt,
+  decideSweepAction,
+  isStorageClass,
+  parseR2Key,
+  R2_FREE_TIER_BYTES,
+  type SweepItem,
+} from "./cloud/storage-classes.js";
 import {
   fetchContentQueueRowScript,
   fetchPendingContentQueue,
@@ -50,6 +58,8 @@ import {
   addProjectScene,
   addTrack,
   createAsset,
+  updateAssetStorage,
+  listAssetsForOwner,
   setAssetProxyPath,
   createClip,
   createRenderJob,
@@ -581,6 +591,7 @@ async function handleUploadAsset(req: IncomingMessage, res: ServerResponse, proj
     filePath: storedPath,
     fileSize: file.buffer.length,
     duration,
+    category: folder,
   });
   // HEVC/H.265 uploads (most iPhone footage) cannot play in Chromium-based
   // previews — build a lightweight H.264 proxy in the background so the
@@ -635,6 +646,336 @@ const LIBRARY_ASSETS = new Set<string>([
   "assets/sfx/ding.mp3", "assets/sfx/pop.mp3", "assets/sfx/whoosh.mp3",
   "assets/sfx/error.mp3", "assets/sfx/success.mp3", "assets/sfx/click.mp3",
 ]);
+
+// ---------------------------------------------------------------------------
+// R2 storage management: usage measurement, classification-aware cleanup.
+// See src/cloud/storage-classes.ts for the rulebook. Everything here is
+// scoped to the signed-in owner's projects; the sweeper only ever
+// auto-deletes the explicitly-safe cases decideSweepAction() approves.
+// ---------------------------------------------------------------------------
+
+const STORAGE_SCAN_TTL_MS = 5 * 60 * 1000;
+let storageScanCache: { at: number; objects: R2ObjectInfo[] } | null = null;
+
+async function scanR2ObjectsCached(force = false): Promise<R2ObjectInfo[]> {
+  if (!isR2Configured()) return [];
+  if (!force && storageScanCache && Date.now() - storageScanCache.at < STORAGE_SCAN_TTL_MS) {
+    return storageScanCache.objects;
+  }
+  const objects = await listAllR2Objects();
+  storageScanCache = { at: Date.now(), objects };
+  return objects;
+}
+
+function invalidateStorageScan() {
+  storageScanCache = null;
+}
+
+function ownerKeySegment(ownerEmail: string): string {
+  return sanitizeFileName(ownerEmail.replace("@", "_at_"));
+}
+
+/** All r2:// paths the DB knows about for this owner, mapped to a label —
+ *  anything in the bucket outside this set (under the owner's key prefix)
+ *  is an orphan. */
+function collectKnownR2Paths(ownerEmail: string): Map<string, { projectId: string; label: string }> {
+  const known = new Map<string, { projectId: string; label: string }>();
+  for (const project of listProjects(ownerEmail)) {
+    if (project.thumbnail_path?.startsWith("r2://")) {
+      known.set(project.thumbnail_path, { projectId: project.id, label: "thumbnail" });
+    }
+    for (const asset of listAssets(project.id)) {
+      if (asset.file_path.startsWith("r2://")) known.set(asset.file_path, { projectId: project.id, label: `asset:${asset.id}` });
+      if (asset.proxy_path?.startsWith("r2://")) known.set(asset.proxy_path, { projectId: project.id, label: `assetproxy:${asset.id}` });
+    }
+  }
+  for (const job of listRenderJobsForOwner(ownerEmail, 500)) {
+    for (const [path, label] of [[job.video_path, "video"], [job.audio_path, "audio"], [job.script_path, "script"]] as const) {
+      if (path?.startsWith("r2://")) known.set(path, { projectId: job.project_id, label: `job:${job.id}:${label}` });
+    }
+  }
+  return known;
+}
+
+/** Normalises assets + render-job finals + bucket orphans into the single
+ *  item shape the sweeper rulebook decides on. */
+function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[]): SweepItem[] {
+  const items: SweepItem[] = [];
+  const projectUpdated = new Map<string, string>();
+  for (const project of listProjects(ownerEmail)) projectUpdated.set(project.id, project.updated_at);
+
+  for (const asset of listAssetsForOwner(ownerEmail)) {
+    if (asset.file_path.startsWith("r2://")) {
+      items.push({
+        ref: `asset:${asset.id}`,
+        uri: asset.file_path,
+        projectId: asset.project_id,
+        fileName: asset.file_name,
+        sizeBytes: asset.file_size,
+        storageClass: isStorageClass(asset.storage_class) ? asset.storage_class : null,
+        expiresAt: asset.expires_at,
+        trashedAt: asset.trashed_at,
+        localSaved: asset.local_saved === 1,
+        projectUpdatedAt: projectUpdated.get(asset.project_id) ?? null,
+      });
+    }
+    if (asset.proxy_path?.startsWith("r2://")) {
+      items.push({
+        ref: `assetproxy:${asset.id}`,
+        uri: asset.proxy_path,
+        projectId: asset.project_id,
+        fileName: `${asset.file_name} (proxy)`,
+        sizeBytes: 0,
+        storageClass: "proxy",
+        expiresAt: computeExpiresAt("proxy", new Date(asset.created_at)),
+        trashedAt: asset.trashed_at,
+        localSaved: false,
+        projectUpdatedAt: projectUpdated.get(asset.project_id) ?? null,
+      });
+    }
+  }
+
+  for (const job of listRenderJobsForOwner(ownerEmail, 500)) {
+    if (!job.video_path?.startsWith("r2://")) continue;
+    const isDraft = job.status === "failed" || job.status === "cancelled";
+    items.push({
+      ref: `job:${job.id}`,
+      uri: job.video_path,
+      projectId: job.project_id,
+      fileName: "video.mp4",
+      sizeBytes: 0,
+      storageClass: isDraft ? "draft" : "final_output",
+      expiresAt: isDraft ? computeExpiresAt("draft", new Date(job.finished_at ?? job.updated_at)) : null,
+      trashedAt: job.trashed_at,
+      localSaved: job.local_saved === 1,
+      projectUpdatedAt: projectUpdated.get(job.project_id) ?? null,
+    });
+  }
+
+  const known = collectKnownR2Paths(ownerEmail);
+  const segment = ownerKeySegment(ownerEmail);
+  for (const obj of objects) {
+    const uri = r2Uri(obj.key);
+    if (known.has(uri)) continue;
+    const parsed = parseR2Key(obj.key);
+    if (parsed.owner !== segment) continue; // not this owner's prefix — never touch
+    items.push({
+      ref: `orphan:${uri}`,
+      uri,
+      projectId: parsed.projectId,
+      fileName: parsed.fileName ?? obj.key,
+      sizeBytes: obj.size,
+      storageClass: null,
+      expiresAt: null,
+      trashedAt: null,
+      localSaved: false,
+      projectUpdatedAt: null,
+    });
+  }
+  return items;
+}
+
+async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const force = new URL(req.url ?? "", "http://localhost").searchParams.get("force") === "1";
+  if (!isR2Configured()) {
+    sendJson(res, 200, { configured: false, totalBytes: 0, objectCount: 0, freeTierBytes: R2_FREE_TIER_BYTES, percentUsed: 0, byProject: [], byCategory: [], byClass: [], orphans: [], missing: [], unsavedFinals: [], pendingConfirm: [], autoDeletable: [] });
+    return;
+  }
+  const objects = await scanR2ObjectsCached(force);
+  const totalBytes = objects.reduce((sum, o) => sum + o.size, 0);
+
+  const projectTitles = new Map(listProjects(user.email).map((p) => [p.id, p.title]));
+  const byProjectMap = new Map<string, { projectId: string; title: string | null; bytes: number; objects: number }>();
+  const byCategoryMap = new Map<string, { category: string; bytes: number; objects: number }>();
+  for (const obj of objects) {
+    const parsed = parseR2Key(obj.key);
+    const pid = parsed.projectId ?? "(không rõ)";
+    const entry = byProjectMap.get(pid) ?? { projectId: pid, title: projectTitles.get(pid) ?? null, bytes: 0, objects: 0 };
+    entry.bytes += obj.size;
+    entry.objects += 1;
+    byProjectMap.set(pid, entry);
+    const cat = parsed.category ?? "(không rõ)";
+    const catEntry = byCategoryMap.get(cat) ?? { category: cat, bytes: 0, objects: 0 };
+    catEntry.bytes += obj.size;
+    catEntry.objects += 1;
+    byCategoryMap.set(cat, catEntry);
+  }
+
+  const items = buildSweepItems(user.email, objects);
+  const now = new Date();
+  const byClassMap = new Map<string, { storageClass: string; bytes: number; objects: number }>();
+  const pendingConfirm: Array<SweepItem & { reason: string }> = [];
+  const autoDeletable: Array<SweepItem & { reason: string }> = [];
+  for (const item of items) {
+    const cls = item.storageClass ?? "unclassified";
+    const entry = byClassMap.get(cls) ?? { storageClass: cls, bytes: 0, objects: 0 };
+    entry.bytes += item.sizeBytes;
+    entry.objects += 1;
+    byClassMap.set(cls, entry);
+    const decision = decideSweepAction(item, now);
+    if (decision.action === "needs_confirm") pendingConfirm.push({ ...item, reason: decision.reason });
+    if (decision.action === "delete_now") autoDeletable.push({ ...item, reason: decision.reason });
+  }
+
+  const known = collectKnownR2Paths(user.email);
+  const presentUris = new Set(objects.map((o) => r2Uri(o.key)));
+  const orphans = items
+    .filter((i) => i.ref.startsWith("orphan:"))
+    .map((i) => ({ uri: i.uri, sizeBytes: i.sizeBytes, lastModified: objects.find((o) => r2Uri(o.key) === i.uri)?.lastModified ?? null }));
+  const missing = [...known.keys()]
+    .filter((uri) => !presentUris.has(uri))
+    .map((uri) => ({ uri, ...known.get(uri)! }));
+
+  const unsavedFinals = listRenderJobsForOwner(user.email, 500)
+    .filter((job) => job.status === "completed" && job.video_path && job.local_saved !== 1)
+    .map((job) => ({
+      jobId: job.id,
+      projectId: job.project_id,
+      projectTitle: projectTitles.get(job.project_id) ?? null,
+      videoPath: job.video_path,
+      driveLink: job.drive_link,
+      finishedAt: job.finished_at,
+      createdAt: job.created_at,
+    }));
+
+  sendJson(res, 200, {
+    configured: true,
+    scannedAt: new Date(storageScanCache?.at ?? Date.now()).toISOString(),
+    totalBytes,
+    objectCount: objects.length,
+    freeTierBytes: R2_FREE_TIER_BYTES,
+    percentUsed: Math.round((totalBytes / R2_FREE_TIER_BYTES) * 1000) / 10,
+    byProject: [...byProjectMap.values()].sort((a, b) => b.bytes - a.bytes),
+    byCategory: [...byCategoryMap.values()].sort((a, b) => b.bytes - a.bytes),
+    byClass: [...byClassMap.values()].sort((a, b) => b.bytes - a.bytes),
+    orphans,
+    missing,
+    unsavedFinals,
+    pendingConfirm,
+    autoDeletable,
+  });
+}
+
+/** Permanently removes one sweep item's R2 object and clears its DB
+ *  reference. Returns a log line; throws are captured by the caller. */
+async function deleteSweepItem(item: SweepItem): Promise<string> {
+  if (item.uri) await deleteR2Object(item.uri);
+  const kind = item.ref.slice(0, item.ref.indexOf(":"));
+  const id = item.ref.slice(item.ref.indexOf(":") + 1);
+  if (kind === "asset") {
+    deleteAsset(id);
+    return `deleted asset ${id} (${item.fileName})`;
+  }
+  if (kind === "assetproxy") {
+    setAssetProxyPath(id, "");
+    return `deleted proxy of asset ${id}`;
+  }
+  if (kind === "job") {
+    updateRenderJob(id, { video_path: null, trashed_at: null });
+    return `deleted final video of job ${id}`;
+  }
+  return `deleted orphan object ${item.uri}`;
+}
+
+async function handleStorageSweep(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as {
+    dryRun?: unknown;
+    trashRefs?: unknown;
+    deleteRefs?: unknown;
+  };
+  const dryRun = body.dryRun !== false; // default: dry-run, always
+  const trashRefs = Array.isArray(body.trashRefs) ? body.trashRefs.filter((r): r is string => typeof r === "string") : [];
+  const deleteRefs = new Set(Array.isArray(body.deleteRefs) ? body.deleteRefs.filter((r): r is string => typeof r === "string") : []);
+
+  const objects = await scanR2ObjectsCached();
+  const now = new Date();
+  const report: { deleted: string[]; trashed: string[]; skipped: string[]; errors: string[] } = { deleted: [], trashed: [], skipped: [], errors: [] };
+
+  // Explicit user-confirmed actions first (these run even in dry-run mode:
+  // the refs themselves ARE the confirmation).
+  const initialByRef = new Map(buildSweepItems(user.email, objects).map((i) => [i.ref, i]));
+  for (const ref of trashRefs) {
+    const item = initialByRef.get(ref);
+    if (!item) { report.skipped.push(`${ref}: not found`); continue; }
+    if (deleteRefs.has(ref)) continue; // handled as immediate delete below
+    const stamp = now.toISOString();
+    if (ref.startsWith("asset:")) updateAssetStorage(ref.slice(6), { trashed_at: stamp });
+    else if (ref.startsWith("job:")) updateRenderJob(ref.slice(4), { trashed_at: stamp });
+    else { report.skipped.push(`${ref}: orphans cannot be trashed — delete immediately or keep`); continue; }
+    console.log(`[storage-sweep] trashed ${ref} (${item.fileName}) at ${stamp} — grace 7 days`);
+    report.trashed.push(ref);
+  }
+
+  // Rebuild AFTER the trash mutations so the returned plan reflects the
+  // state the user just created, not the pre-trash snapshot.
+  const items = buildSweepItems(user.email, objects);
+  const plan = items.map((item) => ({ item, decision: decideSweepAction(item, now) }));
+  if (!dryRun || deleteRefs.size > 0) {
+    for (const { item, decision } of plan) {
+      const immediate = deleteRefs.has(item.ref);
+      if (!immediate && decision.action !== "delete_now") continue;
+      if (!immediate && dryRun) continue;
+      try {
+        const line = await deleteSweepItem(item);
+        console.log(`[storage-sweep] ${line} — ${immediate ? "user-confirmed immediate delete" : decision.reason}`);
+        report.deleted.push(`${item.ref}: ${decision.reason}${immediate ? " (immediate)" : ""}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`[storage-sweep] failed to delete ${item.ref}: ${message}`);
+        report.errors.push(`${item.ref}: ${message}`);
+      }
+    }
+    if (report.deleted.length > 0) invalidateStorageScan();
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    dryRun,
+    plan: plan.map(({ item, decision }) => ({
+      ref: item.ref,
+      fileName: item.fileName,
+      projectId: item.projectId,
+      storageClass: item.storageClass,
+      sizeBytes: item.sizeBytes,
+      action: decision.action,
+      reason: decision.reason,
+    })),
+    ...report,
+  });
+}
+
+async function handleStorageMarkSaved(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as { kind?: unknown; id?: unknown };
+  const kind = body.kind === "asset" ? "asset" : body.kind === "job" ? "job" : null;
+  const idValue = typeof body.id === "string" ? body.id : "";
+  if (!kind || !idValue) {
+    sendJson(res, 400, { error: "kind ('job' | 'asset') and id are required" });
+    return;
+  }
+  if (kind === "job") {
+    const job = getRenderJob(idValue);
+    if (!job || !getUserProject(user.email, job.project_id)) {
+      sendJson(res, 404, { error: "Render job not found" });
+      return;
+    }
+    updateRenderJob(job.id, { local_saved: 1 });
+    sendJson(res, 200, { ok: true, job: getRenderJob(job.id) });
+    return;
+  }
+  const asset = getAsset(idValue);
+  if (!asset || !getUserProject(user.email, asset.project_id)) {
+    sendJson(res, 404, { error: "Asset not found" });
+    return;
+  }
+  const updated = updateAssetStorage(asset.id, { local_saved: 1 });
+  sendJson(res, 200, { ok: true, asset: updated });
+}
 
 async function handleAddLibraryAsset(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
@@ -876,6 +1217,7 @@ async function handleConfirmDirectAssetUpload(req: IncomingMessage, res: ServerR
       await rm(probePath, { force: true }).catch(() => {});
     }
   }
+  const folder = type === "video" ? "source" : type === "audio" ? "audio" : type === "image" ? "image" : "other";
   const asset = createAsset({
     projectId,
     type,
@@ -884,6 +1226,7 @@ async function handleConfirmDirectAssetUpload(req: IncomingMessage, res: ServerR
     filePath,
     fileSize,
     duration,
+    category: folder,
   });
   sendJson(res, 201, { ok: true, asset });
 }
@@ -929,6 +1272,7 @@ async function handleCreatePresetSfx(req: IncomingMessage, res: ServerResponse, 
     filePath: storedPath,
     fileSize: info.size,
     duration: spec.duration,
+    category: "audio",
   });
   sendJson(res, 201, { ok: true, asset });
 }
@@ -1144,6 +1488,7 @@ async function attachProductMediaToScenes(
         mimeType,
         filePath: storedPath,
         fileSize: fileStat.size,
+        category: downloaded.type,
       });
       assetIds.push(asset.id);
     } catch (error) {
@@ -3813,6 +4158,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const user = requireUser(req, res);
       if (!user) return;
       sendJson(res, 200, { settings: getUserSettings(user.email) });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/storage/usage") {
+      await handleStorageUsage(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/storage/sweep") {
+      await handleStorageSweep(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/storage/mark-saved") {
+      await handleStorageMarkSaved(req, res);
       return;
     }
 
