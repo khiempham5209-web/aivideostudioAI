@@ -15,7 +15,7 @@ import { createTtsClient } from "./tts/tts-client.js";
 import { loadConfig } from "./config.js";
 import { toSlug } from "./utils/slug.js";
 import { hashPassword, verifyPassword, generateTotpSecret, verifyTotpCode, buildTotpQrCode } from "./auth/local-auth.js";
-import { FFMPEG_BIN } from "./utils/binaries.js";
+import { FFMPEG_BIN, FFPROBE_BIN } from "./utils/binaries.js";
 import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
@@ -50,6 +50,7 @@ import {
   addProjectScene,
   addTrack,
   createAsset,
+  setAssetProxyPath,
   createClip,
   createRenderJob,
   createVideoGenJob,
@@ -581,7 +582,40 @@ async function handleUploadAsset(req: IncomingMessage, res: ServerResponse, proj
     fileSize: file.buffer.length,
     duration,
   });
+  // HEVC/H.265 uploads (most iPhone footage) cannot play in Chromium-based
+  // previews — build a lightweight H.264 proxy in the background so the
+  // editor preview is smooth. Local storage only (the desktop exe); with
+  // R2 configured the original lives in the cloud and this is skipped.
+  if (type === "video" && !isR2Configured()) void maybeGenerateProxy(asset.id, filePath, projectId);
   sendJson(res, 201, { ok: true, asset });
+}
+
+function runCapture(cmd: string, args: string[]): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const proc = spawn(cmd, args, { windowsHide: true });
+    let out = "";
+    let err = "";
+    proc.stdout.on("data", (chunk) => (out += chunk.toString()));
+    proc.stderr.on("data", (chunk) => (err += chunk.toString()));
+    proc.on("close", (code) => (code === 0 ? resolvePromise(out) : reject(new Error(`${cmd} failed (${code}): ${err}`))));
+    proc.on("error", reject);
+  });
+}
+
+async function maybeGenerateProxy(assetId: string, localFile: string, projectId: string): Promise<void> {
+  try {
+    const probe = await runCapture(FFPROBE_BIN, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "json", localFile]);
+    const codec = String((JSON.parse(probe)?.streams?.[0]?.codec_name as string) || "").toLowerCase();
+    if (codec !== "hevc" && codec !== "h265") return;
+    const dir = resolve(STORAGE_DIR, projectId, "proxies");
+    await mkdir(dir, { recursive: true });
+    const out = join(dir, `${assetId}.mp4`);
+    await runProcess(FFMPEG_BIN, ["-y", "-i", localFile, "-vf", "scale='min(720,iw)':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out]);
+    setAssetProxyPath(assetId, out);
+  } catch {
+    // Proxy generation is best-effort — the original file still works for
+    // rendering; only the in-browser preview stays black for HEVC.
+  }
 }
 
 // Built-in sticker/SFX pack shipped with the app (public/assets/stickers,
@@ -596,6 +630,8 @@ const LIBRARY_ASSETS = new Set<string>([
   "assets/stickers/pin.png", "assets/stickers/love_eyes.png", "assets/stickers/clap.png",
   "assets/stickers/point_right.png", "assets/stickers/warning.png", "assets/stickers/100.png",
   "assets/stickers/thinking.png", "assets/stickers/cry.png",
+  "assets/stickers/heart_beat.gif", "assets/stickers/star_twinkle.gif",
+  "assets/stickers/sale_tag.gif", "assets/stickers/arrow_bounce.gif",
   "assets/sfx/ding.mp3", "assets/sfx/pop.mp3", "assets/sfx/whoosh.mp3",
   "assets/sfx/error.mp3", "assets/sfx/success.mp3", "assets/sfx/click.mp3",
 ]);
@@ -628,13 +664,13 @@ async function handleAddLibraryAsset(req: IncomingMessage, res: ServerResponse, 
     sendJson(res, 404, { error: "Built-in asset file missing on server" });
     return;
   }
-  const type = assetType(libraryPath.endsWith(".mp3") ? "audio/mpeg" : "image/png", fileName);
+  const type = assetType(libraryPath.endsWith(".mp3") ? "audio/mpeg" : libraryPath.endsWith(".gif") ? "image/gif" : "image/png", fileName);
   const duration = type === "audio" ? await getDurationSec(filePath).catch(() => undefined) : undefined;
   const asset = createAsset({
     projectId: project.id,
     type,
     fileName,
-    mimeType: libraryPath.endsWith(".mp3") ? "audio/mpeg" : "image/png",
+    mimeType: libraryPath.endsWith(".mp3") ? "audio/mpeg" : libraryPath.endsWith(".gif") ? "image/gif" : "image/png",
     filePath,
     fileSize: stats.size,
     duration,
@@ -4598,6 +4634,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         kf_y_from: nullableNumberField("kfYFrom"),
         kf_y_to: nullableNumberField("kfYTo"),
         freeze: numberField("freeze"),
+        duck: numberField("duck"),
+        volume_from: numberField("volumeFrom"),
+        volume_to: numberField("volumeTo"),
+        blend_mode: stringField("blendMode"),
+        sub_stroke_width: numberField("subStrokeWidth"),
+        sub_stroke_color: stringField("subStrokeColor"),
         fx_effect: stringField("fxEffect"),
         speed_mode: stringField("speedMode"),
         voice_fx: stringField("voiceFx"),
