@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 function configured() {
@@ -99,4 +99,37 @@ export async function signedR2UploadUrl(key: string, contentType = "application/
 export async function deleteR2Object(uri: string) {
   const { bucket, key } = parseR2Uri(uri);
   await client().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+}
+
+export interface R2ObjectInfo {
+  key: string;
+  size: number;
+  lastModified: string | null;
+}
+
+/** Lists EVERY object in the configured bucket (paginated, 1000/page) —
+ *  the ground truth for the storage-usage scan. Sizes and timestamps come
+ *  from Cloudflare itself, independent of what the app DB thinks exists. */
+export async function listAllR2Objects(): Promise<R2ObjectInfo[]> {
+  const bucket = process.env.R2_BUCKET!;
+  const s3 = client();
+  const objects: R2ObjectInfo[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({
+      Bucket: bucket,
+      ContinuationToken: continuationToken,
+      MaxKeys: 1000,
+    }));
+    for (const obj of page.Contents ?? []) {
+      if (!obj.Key) continue;
+      objects.push({
+        key: obj.Key,
+        size: obj.Size ?? 0,
+        lastModified: obj.LastModified ? obj.LastModified.toISOString() : null,
+      });
+    }
+    continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (continuationToken);
+  return objects;
 }
