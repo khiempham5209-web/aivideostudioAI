@@ -3381,8 +3381,17 @@
         }
 
         async function chatAiLoadMessages() {
-          if (!chatAiState.threadId) { chatAiState.messages = []; chatAiRenderMessages(); return; }
-          const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(chatAiState.threadId)}`);
+          const tid = chatAiState.threadId;
+          if (!tid) { chatAiState.messages = []; chatAiRenderMessages(); return; }
+          // Instant feedback on a thread switch: clear + loading row right
+          // away instead of leaving the previous thread's messages frozen
+          // on screen while the (free-tier) server responds.
+          chatAiState.messages = [];
+          chatAiRenderMessages();
+          const list = $("#chatAiMessages");
+          if (list) list.innerHTML = `<div class="tiny" style="text-align:center;color:var(--muted);padding:12px 4px;">Đang tải đoạn chat…</div>`;
+          const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(tid)}`);
+          if (chatAiState.threadId !== tid) return; // switched again meanwhile
           chatAiState.messages = Array.isArray(data.messages) ? data.messages : [];
           chatAiRenderMessages();
         }
@@ -3561,6 +3570,9 @@
             chatAiState.replyTo = null;
             chatAiState.menuFor = "";
             chatAiRenderReplyBar();
+            // Title in the frame head follows the switch instantly (it is
+            // rendered from the already-loaded thread list, no network).
+            chatAiRenderThreads();
             chatAiLoadMessages().catch(showError);
           });
         }
