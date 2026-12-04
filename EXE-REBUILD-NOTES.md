@@ -57,7 +57,19 @@
 - Header của cả 2 bảng dung lượng: **căn giữa, chữ đậm (700), cỡ 14px**, viết hoa.
 - Riêng header cột SIZE cũng căn giữa; số liệu ở thân bảng SIZE vẫn căn phải như cũ cho dễ đọc số.
 
-## 5. Vỏ giao diện Chat AI — CHỈ GIAO DIỆN, cầu nối CHƯA nối
+## 5. Nhãn NOTE có màu theo mức độ nghiêm trọng
+
+**Commit trên GitHub:** `c8cb0f2` (local `9d903c0`)
+
+- Nhãn ở cột NOTE của cả 2 bảng dung lượng được **tô màu theo mức độ** để quét mắt nhanh:
+  - **“Chưa lưu về PC”** → **vàng** (warn — cảnh báo).
+  - **“File mồ côi” / “File mồ côi (lớn)”** → **đỏ** (danger).
+  - **“Đã lưu PC — dọn được”** → **xanh lá** (ok — an toàn).
+  - **“Ngưng >30 ngày”** → **cam** (caution).
+  - Các nhãn nhẹ — proxy hết hạn, file tạm hết hạn, bản nháp hết hạn, chưa phân loại → **xám** (neutral).
+- Màu tự thích ứng với giao diện tối/sáng của app (nền nhạt + chữ đậm cùng tông, đọc rõ trên cả hai nền).
+
+## 6. Vỏ giao diện Chat AI — CHỈ GIAO DIỆN, cầu nối CHƯA nối
 
 **Commit trên GitHub:** `5130843` (local `1ce527d` + `7431d66`)
 
@@ -67,7 +79,7 @@
 
 > ⚠️ **Quan trọng:** Đây mới là **vỏ giao diện để xem trước**. Cầu nối Muse **CHƯA được xây** — ô nhập chat đang bị khóa (`disabled`), nút Gửi cũng khóa, placeholder ghi “Chat sẽ mở khi cầu nối hoàn thành…”. **Trong app chưa có bất kỳ code Supabase nào** (đã kiểm tra: không có chuỗi `supabase` trong `public/index.html`, `src/api.ts`, `src/storage/db.ts`). Sau khi build exe, trang Chat AI sẽ hiển thị trạng thái “cầu nối chưa được kích hoạt” — đó là đúng thiết kế, không phải lỗi.
 
-## 6. Supabase — chuẩn bị bên ngoài, KHÔNG phải code, KHÔNG có thay đổi git
+## 7. Supabase — chuẩn bị bên ngoài, KHÔNG phải code, KHÔNG có thay đổi git
 
 Phần này không nằm trong repo, ghi lại để lần build/nối cầu không phải tìm lại:
 
@@ -83,8 +95,8 @@ Phần này không nằm trong repo, ghi lại để lần build/nối cầu kh�
 ## Checklist khi build lại exe
 
 1. **Pull `main` mới nhất** về máy build trước khi đóng gói.
-2. Bản exe đóng gói kèm `public/index.html` + `src/` nên **toàn bộ thay đổi ở mục 1–5 tự đi theo** — không phải chép tay gì thêm.
+2. Bản exe đóng gói kèm `public/index.html` + `src/` nên **toàn bộ thay đổi ở mục 1–6 tự đi theo** — không phải chép tay gì thêm.
 3. Chạy exe lần đầu: DB SQLite local **tự migrate** thêm các cột storage (mục 1) — kiểm tra app mở bình thường, dữ liệu dự án cũ còn nguyên.
-4. Tính năng dung lượng (mục 1–4) **không cần cấu hình thêm** gì ngoài các biến R2 sẵn có; nhớ thử ở tab Công cụ nâng cao ▸ Quản lý dung lượng: Quét + Xem kế hoạch (dry-run) trước, chưa xóa thật vội.
-5. Trang Chat AI sau build sẽ ở trạng thái **“cầu nối chưa được kích hoạt”**, ô chat khóa — đúng như thiết kế (mục 5). Đừng coi là lỗi; cầu nối Muse + Supabase là việc riêng, làm sau.
+4. Tính năng dung lượng (mục 1–5) **không cần cấu hình thêm** gì ngoài các biến R2 sẵn có; nhớ thử ở tab Công cụ nâng cao ▸ Quản lý dung lượng: Quét + Xem kế hoạch (dry-run) trước, chưa xóa thật vội.
+5. Trang Chat AI sau build sẽ ở trạng thái **“cầu nối chưa được kích hoạt”**, ô chat khóa — đúng như thiết kế (mục 6). Đừng coi là lỗi; cầu nối Muse + Supabase là việc riêng, làm sau.
 6. Sau khi build và kiểm tra xong, cập nhật `desktop/version.json` (tăng version + ghi chú) và dọn file này: chỉ giữ lại các mục phát sinh sau bản exe vừa build.
