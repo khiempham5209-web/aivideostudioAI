@@ -1012,6 +1012,93 @@
         font-size: 12px;
       }
 
+      /* Storage-manager (Quản lý dung lượng) cleanup lists: readable
+         14px tables that scroll sideways on narrow screens instead of
+         shrinking. Scoped to #r2StorageSection so no other page's
+         tables or layout change. */
+      .r2-table-wrap {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        margin: 6px 0 12px;
+      }
+
+      #r2StorageSection .r2-table {
+        font-size: 14px;
+        min-width: 900px;
+        table-layout: fixed;
+      }
+
+      #r2StorageSection .r2-table th {
+        font-size: 12.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+
+      #r2StorageSection .r2-table td {
+        padding: 8px 10px;
+        vertical-align: middle;
+      }
+
+      #r2StorageSection .r2-table th.r2-num,
+      #r2StorageSection .r2-table td.r2-num {
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      #r2StorageSection .r2-table td.r2-nowrap {
+        white-space: nowrap;
+      }
+
+      #r2StorageSection .r2-table td.r2-filename,
+      #r2StorageSection .r2-table td.r2-project {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #r2StorageSection .r2-badge {
+        display: inline-block;
+        max-width: 100%;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(127, 127, 127, 0.18);
+        border: 1px solid var(--line);
+        font-size: 12.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        vertical-align: middle;
+      }
+
+      #r2StorageSection .r2-table .r2-actions {
+        white-space: nowrap;
+      }
+
+      #r2StorageSection .r2-table .r2-actions .btn + .btn {
+        margin-left: 6px;
+      }
+
+      #r2StorageSection .r2-list-title {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 14px 0 4px;
+      }
+
+      #r2StorageSection .r2-warn-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #f59e0b;
+        margin: 14px 0 4px;
+      }
+
+      #r2StorageSection #r2StorageStatus,
+      #r2StorageSection #r2StorageBreakdown,
+      #r2StorageSection #r2SweepResult {
+        font-size: 13.5px;
+        line-height: 1.55;
+      }
+
       .file-warning {
         display: none;
         margin-bottom: 14px;
@@ -2673,6 +2760,41 @@
           // --- Dung lượng đám mây (R2): đo thật, phân loại, dọn theo quy tắc ---
           const r2Fmt = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; let v = Number(n || 0); while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return (i === 0 ? String(v) : v.toFixed(2)) + " " + u[i]; };
           const r2ReasonText = { expired_proxy: "Proxy đã hết hạn", expired_exchange_tmp: "File trao đổi đã hết hạn", expired_draft: "Bản nháp của việc đã đóng, quá hạn", trashed_past_grace: "Đã ở thùng rác quá 7 ngày", final_not_saved: "Video hoàn chỉnh CHƯA lưu về PC", final_saved_clearable: "Video hoàn chỉnh đã lưu về PC — có thể dọn bản cloud", inactive_project: "Dự án không hoạt động quá 30 ngày", orphan: "File mồ côi (không dự án nào dùng)", orphan_large: "File mồ côi dung lượng lớn", unclassified: "Chưa phân loại được" };
+          const r2Esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+          // Sweep items carry no timestamp of their own: orphans resolve
+          // through the usage payload's orphans[].lastModified (keyed by
+          // uri); everything else falls back to the yyyymmdd-hhmmss stamp
+          // r2Key() embeds at the start of the R2 file segment, or a stamp
+          // embedded in the file name itself (voiceover-20260829-135734.mp3).
+          const r2ParseStamp = (text) => {
+            const m = String(text || "").match(/(20\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
+            if (!m) return null;
+            return { date: m[3] + "/" + m[2] + "/" + m[1], time: m[4] + ":" + m[5] + ":" + m[6] };
+          };
+          const r2ItemStamp = (it, orphanModified) => {
+            if (it.uri && orphanModified && orphanModified.has(it.uri)) {
+              const dt = new Date(orphanModified.get(it.uri));
+              if (!Number.isNaN(dt.getTime())) return { date: dt.toLocaleDateString("vi-VN"), time: dt.toLocaleTimeString("vi-VN", { hour12: false }) };
+            }
+            return r2ParseStamp(it.uri) || r2ParseStamp(it.fileName);
+          };
+          const r2TypeLabel = (it) => {
+            const name = String(it.fileName || "").toLowerCase();
+            const ext = ((name.replace(/\s*\(proxy\)\s*$/, "").match(/\.([a-z0-9]+)$/) || [])[1] || "");
+            const seg = String(it.uri || "").split("/"); // r2://<bucket>/<owner>/<projectId>/<category>/<file>
+            const category = seg.length >= 6 ? seg[5].toLowerCase() : "";
+            if (category === "thumbnail" || name.includes("thumbnail")) return "Thumbnail";
+            if (["mp3", "wav", "m4a", "ogg"].includes(ext) || category === "audio") return "Voice";
+            if (["mp4", "mov", "webm", "mkv"].includes(ext)) return "Video";
+            if (["jpg", "jpeg", "png", "webp", "gif", "svg"].includes(ext)) return "Ảnh";
+            if (ext === "srt") return "Phụ đề";
+            if (["json", "txt", "md"].includes(ext)) return "Text";
+            if (category) return category;
+            if (it.storageClass === "project_asset") return "Project";
+            return "—";
+          };
+          const r2ReasonShort = { expired_proxy: "Proxy hết hạn", expired_exchange_tmp: "File trao đổi hết hạn", expired_draft: "Bản nháp quá hạn", trashed_past_grace: "Thùng rác quá 7 ngày", final_not_saved: "Chưa lưu về PC", final_saved_clearable: "Đã lưu PC — dọn được", inactive_project: "Dự án ngưng >30 ngày", orphan: "File mồ côi", orphan_large: "File mồ côi (lớn)", unclassified: "Chưa phân loại" };
+          const r2TableHead = "<colgroup><col style='width:9%'><col style='width:8%'><col style='width:9%'><col style='width:21%'><col style='width:13%'><col style='width:9%'><col style='width:17%'><col style='width:14%'></colgroup><thead><tr><th>DATE</th><th>TIME</th><th>TYPE</th><th>FILE NAME</th><th>PROJECT</th><th class='r2-num'>SIZE</th><th>NOTE</th><th>ACTION</th></tr></thead>";
           const r2Post = (url, payload) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
           async function r2LoadUsage(force) {
             const status = $("#r2StorageStatus");
@@ -2692,17 +2814,37 @@
                   + ((d.orphans || []).length ? "<div>File mồ côi: " + d.orphans.length + " file, " + r2Fmt(d.orphans.reduce((s, o) => s + o.sizeBytes, 0)) + ".</div>" : "")
                   + ((d.missing || []).length ? "<div>⚠️ " + d.missing.length + " đường dẫn trong app không còn file trên R2.</div>" : "");
               }
+              const r2ProjNames = new Map((d.byProject || []).map((p) => [p.projectId, p.title]));
+              const r2ProjLabel = (pid, title) => { if (title) return title; if (!pid) return "—"; const t = r2ProjNames.get(pid); if (t) return t; return pid.length > 12 ? pid.slice(0, 10) + "…" : pid; };
+              const r2OrphanModified = new Map((d.orphans || []).map((o) => [o.uri, o.lastModified]));
               const uf = $("#r2UnsavedFinals");
               if (uf) {
                 uf.innerHTML = (d.unsavedFinals || []).length
-                  ? "<p class='tiny' style='color:#f59e0b;'>⚠️ Đang lưu tạm trên cloud — chưa lưu về PC, cần lưu tránh để mất:</p>" + d.unsavedFinals.map((j) => "<div style='display:flex;gap:8px;align-items:center;margin:4px 0;'><span class='tiny' style='flex:1;'>" + (j.projectTitle || j.projectId) + " — video render " + (j.finishedAt ? new Date(j.finishedAt).toLocaleString() : "") + "</span><button class='btn' type='button' data-r2-saved='" + j.jobId + "'>Đã lưu về PC</button></div>").join("")
+                  ? "<p class='r2-warn-title'>⚠️ Đang lưu tạm trên cloud — chưa lưu về PC, cần lưu tránh để mất:</p>"
+                    + "<div class='r2-table-wrap'><table class='table r2-table'>" + r2TableHead + "<tbody>"
+                    + d.unsavedFinals.map((j) => {
+                        const when = j.finishedAt || j.createdAt;
+                        const dt = when ? new Date(when) : null;
+                        const ok = dt && !Number.isNaN(dt.getTime());
+                        const fname = String(j.videoPath || "").split(/[\\/]/).pop() || "video.mp4";
+                        const proj = r2ProjLabel(j.projectId, j.projectTitle);
+                        return "<tr><td class='r2-nowrap'>" + (ok ? dt.toLocaleDateString("vi-VN") : "—") + "</td><td class='r2-nowrap'>" + (ok ? dt.toLocaleTimeString("vi-VN", { hour12: false }) : "—") + "</td><td class='r2-nowrap'>Video</td><td class='r2-filename' title='" + r2Esc(fname) + "'>" + r2Esc(fname) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>—</td><td><span class='r2-badge' title='" + r2Esc(r2ReasonText.final_not_saved) + "'>" + r2Esc(r2ReasonShort.final_not_saved) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-saved='" + r2Esc(j.jobId) + "'>Đã lưu về PC</button></td></tr>";
+                      }).join("")
+                    + "</tbody></table></div>"
                   : "";
                 uf.querySelectorAll("[data-r2-saved]").forEach((btn) => btn.addEventListener("click", async () => { await r2Post("/api/storage/mark-saved", { kind: "job", id: btn.getAttribute("data-r2-saved") }); toast("Đã đánh dấu: video này đã lưu về PC."); r2LoadUsage(true); }));
               }
               const pc = $("#r2PendingConfirm");
               if (pc) {
                 pc.innerHTML = (d.pendingConfirm || []).length
-                  ? "<p class='tiny'>Danh sách chờ duyệt xóa (duyệt = vào thùng rác giữ 7 ngày, hoặc xóa ngay):</p>" + d.pendingConfirm.map((it) => "<div style='display:flex;gap:8px;align-items:center;margin:4px 0;'><span class='tiny' style='flex:1;'>" + it.fileName + " — " + r2Fmt(it.sizeBytes) + " — " + (r2ReasonText[it.reason] || it.reason) + "</span><button class='btn' type='button' data-r2-trash='" + it.ref + "'>Cho vào thùng rác</button><button class='btn' type='button' data-r2-delete='" + it.ref + "'>Xóa ngay</button></div>").join("")
+                  ? "<p class='r2-list-title'>Danh sách chờ duyệt xóa (duyệt = vào thùng rác giữ 7 ngày, hoặc xóa ngay):</p>"
+                    + "<div class='r2-table-wrap'><table class='table r2-table'>" + r2TableHead + "<tbody>"
+                    + d.pendingConfirm.map((it) => {
+                        const st = r2ItemStamp(it, r2OrphanModified);
+                        const proj = r2ProjLabel(it.projectId);
+                        return "<tr><td class='r2-nowrap'>" + (st ? st.date : "—") + "</td><td class='r2-nowrap'>" + (st ? st.time : "—") + "</td><td class='r2-nowrap'>" + r2Esc(r2TypeLabel(it)) + "</td><td class='r2-filename' title='" + r2Esc(it.fileName) + "'>" + r2Esc(it.fileName) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>" + r2Fmt(it.sizeBytes) + "</td><td><span class='r2-badge' title='" + r2Esc(r2ReasonText[it.reason] || it.reason) + "'>" + r2Esc(r2ReasonShort[it.reason] || r2ReasonText[it.reason] || it.reason) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-trash='" + r2Esc(it.ref) + "'>Cho vào thùng rác</button><button class='btn' type='button' data-r2-delete='" + r2Esc(it.ref) + "'>Xóa ngay</button></td></tr>";
+                      }).join("")
+                    + "</tbody></table></div>"
                   : "<p class='tiny'>Không có mục nào chờ duyệt xóa.</p>";
                 pc.querySelectorAll("[data-r2-trash]").forEach((btn) => btn.addEventListener("click", async () => { const r = await r2Post("/api/storage/sweep", { dryRun: true, trashRefs: [btn.getAttribute("data-r2-trash")] }); toast("Đã cho vào thùng rác: " + (r.trashed || []).length + " mục (giữ 7 ngày)."); r2LoadUsage(true); }));
                 pc.querySelectorAll("[data-r2-delete]").forEach((btn) => btn.addEventListener("click", async () => { if (!window.confirm("Xóa ngay file này khỏi R2? Không qua thùng rác.")) return; const r = await r2Post("/api/storage/sweep", { dryRun: false, deleteRefs: [btn.getAttribute("data-r2-delete")] }); toast("Đã xóa: " + (r.deleted || []).length + " mục."); r2LoadUsage(true); }));
