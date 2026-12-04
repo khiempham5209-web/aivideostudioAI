@@ -2034,6 +2034,19 @@
             <div class="src-row"><div><strong>Gemini</strong><div class="tiny">AI của Google đã có sẵn trong app — trả lời trong vài giây, hợp việc nhẹ cần ngay.</div></div><input class="src-switch" type="checkbox" id="srcToggleGemini" data-source="gemini" /></div>
             <div class="src-row"><div><strong>Claude</strong><div class="tiny">AI của Anthropic — cần API key Anthropic (chưa cài trong app) nên chưa gạt bật được.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeApi" data-source="claude_api" disabled /></div>
           </div>
+          <div><label>Token cầu nối Muse</label><p class="tiny" style="margin-top:4px;">Token để Muse (qua cầu nối) đọc tin nhắn Chat AI và trả lời vào app. Dán token này vào khung bảo mật Muse đưa khi được hỏi. Tạo lại sẽ làm token cũ hết hiệu lực.</p>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
+              <span class="tiny" id="bridgeTokenMasked" style="font-family:monospace;font-size:13px;">••••••••</span>
+              <button class="btn" id="bridgeTokenShowButton" type="button">Hiện token</button>
+              <button class="btn" id="bridgeTokenRegenButton" type="button">Tạo lại</button>
+            </div>
+            <div id="bridgeTokenRevealBox" style="display:none;margin-top:8px;">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input id="bridgeTokenInput" type="text" readonly style="flex:1;min-width:0;font-family:monospace;" />
+                <button class="btn" id="bridgeTokenCopyButton" type="button">Copy</button>
+              </div>
+            </div>
+          </div>
         </div>
         <footer>
           <button class="btn" id="cancelSettingsButton" type="button">Hủy</button>
@@ -3078,6 +3091,65 @@
           chatAiSel.addEventListener("change", () => setProcessingSource(chatAiSel.value));
         }
         renderProcessingSource();
+
+        // --- Token cầu nối Muse: owner-only view/regenerate (Settings).
+        // The token itself is generated and stored server-side (site_settings);
+        // this UI only reveals it to the owner's own session so he can paste
+        // it into Muse's secure vault. The masked label shows just the first
+        // 6 chars; the full value appears only after "Hiện token".
+        let bridgeTokenValue = "";
+        function renderBridgeTokenMasked() {
+          const el = $("#bridgeTokenMasked");
+          if (el) el.textContent = bridgeTokenValue ? bridgeTokenValue.slice(0, 6) + "••••" : "••••••••";
+        }
+        async function loadBridgeToken() {
+          try {
+            const d = await api("/api/chat/bridge-token");
+            if (d && d.token) { bridgeTokenValue = d.token; renderBridgeTokenMasked(); }
+          } catch {}
+        }
+        const bridgeShowBtn = $("#bridgeTokenShowButton");
+        if (bridgeShowBtn && !bridgeShowBtn.dataset.bound) {
+          bridgeShowBtn.dataset.bound = "1";
+          bridgeShowBtn.addEventListener("click", async () => {
+            await loadBridgeToken();
+            if (!bridgeTokenValue) { toast("Không lấy được token cầu nối."); return; }
+            const box = $("#bridgeTokenRevealBox");
+            const input = $("#bridgeTokenInput");
+            if (input) input.value = bridgeTokenValue;
+            if (box) box.style.display = "";
+          });
+        }
+        const bridgeCopyBtn = $("#bridgeTokenCopyButton");
+        if (bridgeCopyBtn && !bridgeCopyBtn.dataset.bound) {
+          bridgeCopyBtn.dataset.bound = "1";
+          bridgeCopyBtn.addEventListener("click", async () => {
+            const input = $("#bridgeTokenInput");
+            const value = input ? input.value : bridgeTokenValue;
+            if (!value) return;
+            try { await navigator.clipboard.writeText(value); toast("Đã copy token cầu nối."); }
+            catch { if (input) { input.select(); document.execCommand("copy"); toast("Đã copy token cầu nối."); } }
+          });
+        }
+        const bridgeRegenBtn = $("#bridgeTokenRegenButton");
+        if (bridgeRegenBtn && !bridgeRegenBtn.dataset.bound) {
+          bridgeRegenBtn.dataset.bound = "1";
+          bridgeRegenBtn.addEventListener("click", async () => {
+            if (!window.confirm("Tạo lại token cầu nối? Token cũ sẽ hết hiệu lực ngay — Muse sẽ cần token mới để tiếp tục đọc/trả lời tin nhắn.")) return;
+            try {
+              const d = await api("/api/chat/bridge-token/regenerate", { method: "POST" });
+              if (d && d.token) {
+                bridgeTokenValue = d.token;
+                renderBridgeTokenMasked();
+                const input = $("#bridgeTokenInput");
+                if (input) input.value = d.token;
+                toast("Đã tạo token cầu nối mới.");
+              }
+            } catch { toast("Tạo lại token thất bại."); }
+          });
+        }
+        renderBridgeTokenMasked();
+        loadBridgeToken();
 
         // --- Chat AI live wiring: page <-> /api/chat/* <-> Supabase, always
         // through this app's backend — the browser never sees the Supabase
