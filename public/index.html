@@ -2804,7 +2804,10 @@
           </div>
           <div class="panel">
             <div class="panel-head">
-              <h3>Đang chat với: <span id="chatAiCurrentSource">Muse</span><span style="display:inline-flex;align-items:center;gap:6px;margin-left:10px;vertical-align:middle;"><span id="chatAiPresenceDot" style="width:9px;height:9px;border-radius:50%;background:#9aa0a6;display:inline-block;flex:0 0 auto;"></span><span id="chatAiPresenceLabel" class="tiny" style="color:var(--muted);font-weight:normal;">Muse kiểm tra tin mới mỗi ~1 phút</span></span></h3>
+              <div style="min-width:0;">
+                <h3 id="chatAiThreadTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Đoạn chat</h3>
+                <div class="tiny" style="display:flex;align-items:center;gap:6px;color:var(--muted);margin-top:3px;"><span id="chatAiPresenceDot" style="width:9px;height:9px;border-radius:50%;background:#9aa0a6;display:inline-block;flex:0 0 auto;"></span><span><span id="chatAiCurrentSource">Muse</span> · <span id="chatAiPresenceLabel">Muse kiểm tra tin mới mỗi ~1 phút</span></span></div>
+              </div>
             </div>
             <div class="panel-body field-stack">
               <div class="empty" id="chatAiEmptyState" style="text-align:left;">Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây.</div>
@@ -3234,22 +3237,26 @@
               }
             }
           }
+          // Messenger-style presence: while the bridge is live the dot stays
+          // GREEN (the listener is always on duty); grey means not
+          // connected. The label carries the pipeline detail instead, so
+          // "waiting for Muse" never reads as "Muse is offline".
           if (state === "processing") {
             dot.style.background = "#22c55e";
             dot.style.animation = "chatAiPulse 1.2s ease-in-out infinite";
-            label.textContent = "Muse đang xử lý";
-          } else if (state === "active") {
+            label.textContent = "đang xử lý tin của bạn…";
+          } else if (state === "received") {
+            dot.style.background = "#22c55e";
+            dot.style.animation = "chatAiPulse 1.2s ease-in-out infinite";
+            label.textContent = "đã nhận tin — đang vào việc ngay";
+          } else if (chatAiState.live) {
             dot.style.background = "#22c55e";
             dot.style.animation = "";
-            label.textContent = "Muse đang hoạt động";
-          } else if (state === "received") {
-            dot.style.background = "#9aa0a6";
-            dot.style.animation = "";
-            label.textContent = "Đã gửi — chờ Muse vào việc";
+            label.textContent = "đang trực trong chat này";
           } else {
             dot.style.background = "#9aa0a6";
             dot.style.animation = "";
-            label.textContent = "Muse kiểm tra tin mới mỗi ~1 phút";
+            label.textContent = "chưa kết nối";
           }
         }
 
@@ -3293,6 +3300,13 @@
           if (chatAiState.threadId) sel.value = chatAiState.threadId;
           const renameBtn = $("#chatAiRenameThreadButton");
           if (renameBtn) renameBtn.disabled = !chatAiState.live || !chatAiState.threadId;
+          // Messenger-style header: the frame head shows the CURRENT
+          // thread's name (Khieme's request), with Muse's status under it.
+          const titleEl = $("#chatAiThreadTitle");
+          if (titleEl) {
+            const cur = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
+            titleEl.textContent = cur ? (cur.title || "Đoạn chat mới") : "Đoạn chat";
+          }
         }
 
         // Quote-reply: a reply carries its quote INSIDE the message text as a
@@ -3591,16 +3605,21 @@
         if (chatAiQuoteSelBtn && !chatAiQuoteSelBtn.dataset.bound) {
           chatAiQuoteSelBtn.dataset.bound = "1";
           let chatAiSelTimer = 0;
-          const chatAiHideQuoteSel = () => { chatAiQuoteSelBtn.style.display = "none"; };
+          const chatAiHideQuoteSel = () => { chatAiQuoteSelBtn.style.display = "none"; chatAiQuoteSelBtn.dataset.text = ""; };
           const chatAiShowQuoteSel = () => {
             const list = $("#chatAiMessages");
             const sel = window.getSelection ? window.getSelection() : null;
             if (!list || !sel || sel.isCollapsed || !sel.rangeCount) { chatAiHideQuoteSel(); return; }
             const node = sel.anchorNode;
             if (!node || !list.contains(node.nodeType === 1 ? node : node.parentNode)) { chatAiHideQuoteSel(); return; }
-            if (!String(sel.toString()).trim()) { chatAiHideQuoteSel(); return; }
+            const text = String(sel.toString());
+            if (!text.trim()) { chatAiHideQuoteSel(); return; }
             const rect = sel.getRangeAt(0).getBoundingClientRect();
             if (!rect || (!rect.width && !rect.height)) { chatAiHideQuoteSel(); return; }
+            // Capture the text NOW: on phones the selection collapses the
+            // moment the button is tapped, so reading it in the tap handler
+            // returns "" and the quote never lands (Khieme's bug report).
+            chatAiQuoteSelBtn.dataset.text = text;
             chatAiQuoteSelBtn.style.display = "";
             const bw = chatAiQuoteSelBtn.offsetWidth || 96;
             chatAiQuoteSelBtn.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, rect.left + rect.width / 2 - bw / 2)) + "px";
@@ -3611,13 +3630,17 @@
             chatAiSelTimer = window.setTimeout(chatAiShowQuoteSel, 180);
           });
           chatAiListEl?.addEventListener("scroll", chatAiHideQuoteSel);
-          chatAiQuoteSelBtn.addEventListener("click", () => {
-            const sel = window.getSelection ? window.getSelection() : null;
-            const text = sel ? String(sel.toString()) : "";
+          const chatAiApplyQuoteSel = (e) => {
+            if (e) e.preventDefault();
+            const text = chatAiQuoteSelBtn.dataset.text || "";
             chatAiHideQuoteSel();
+            const sel = window.getSelection ? window.getSelection() : null;
             if (sel) sel.removeAllRanges();
             if (text.trim()) chatAiSetReplyExcerpt(text);
-          });
+          };
+          // pointerdown fires before the tap collapses the selection.
+          chatAiQuoteSelBtn.addEventListener("pointerdown", chatAiApplyQuoteSel);
+          chatAiQuoteSelBtn.addEventListener("click", () => { if (chatAiQuoteSelBtn.dataset.text) chatAiApplyQuoteSel(null); });
         }
         if (!$("#sceneEditorModal")) {
           document.body.insertAdjacentHTML("beforeend", `
