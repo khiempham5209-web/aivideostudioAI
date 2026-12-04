@@ -1126,6 +1126,57 @@
         vertical-align: middle;
       }
 
+      /* NOTE badge severity tones: translucent tint + matching text and
+         border so the cleanup lists scan at a glance. Default values are
+         tuned for the dark theme; body.light overrides use darker text
+         shades for the beige background (same pattern as the rest of
+         the app's light re-skin). */
+      #r2StorageSection .r2-badge.r2-tone-warn {
+        background: rgba(245, 158, 11, 0.16);
+        border-color: rgba(245, 158, 11, 0.5);
+        color: #fbbf24;
+      }
+
+      #r2StorageSection .r2-badge.r2-tone-danger {
+        background: rgba(239, 68, 68, 0.15);
+        border-color: rgba(239, 68, 68, 0.5);
+        color: #f87171;
+      }
+
+      #r2StorageSection .r2-badge.r2-tone-ok {
+        background: rgba(34, 197, 94, 0.14);
+        border-color: rgba(34, 197, 94, 0.45);
+        color: #4ade80;
+      }
+
+      #r2StorageSection .r2-badge.r2-tone-caution {
+        background: rgba(249, 115, 22, 0.15);
+        border-color: rgba(249, 115, 22, 0.5);
+        color: #fb923c;
+      }
+
+      #r2StorageSection .r2-badge.r2-tone-neutral {
+        background: rgba(100, 116, 139, 0.18);
+        border-color: var(--line);
+        color: var(--muted);
+      }
+
+      body.light #r2StorageSection .r2-badge.r2-tone-warn {
+        color: #b45309;
+      }
+
+      body.light #r2StorageSection .r2-badge.r2-tone-danger {
+        color: #dc2626;
+      }
+
+      body.light #r2StorageSection .r2-badge.r2-tone-ok {
+        color: #15803d;
+      }
+
+      body.light #r2StorageSection .r2-badge.r2-tone-caution {
+        color: #c2410c;
+      }
+
       #r2StorageSection .r2-table .r2-actions {
         white-space: nowrap;
       }
@@ -2880,6 +2931,8 @@
             return "—";
           };
           const r2ReasonShort = { expired_proxy: "Proxy hết hạn", expired_exchange_tmp: "File trao đổi hết hạn", expired_draft: "Bản nháp quá hạn", trashed_past_grace: "Thùng rác quá 7 ngày", final_not_saved: "Chưa lưu về PC", final_saved_clearable: "Đã lưu PC — dọn được", inactive_project: "Dự án ngưng >30 ngày", orphan: "File mồ côi", orphan_large: "File mồ côi (lớn)", unclassified: "Chưa phân loại" };
+          const r2ReasonTone = { final_not_saved: "warn", orphan: "danger", orphan_large: "danger", final_saved_clearable: "ok", inactive_project: "caution", expired_proxy: "neutral", expired_exchange_tmp: "neutral", expired_draft: "neutral", trashed_past_grace: "neutral", unclassified: "neutral" };
+          const r2BadgeClass = (reason) => "r2-badge r2-tone-" + (r2ReasonTone[reason] || "neutral");
           const r2TableHead = "<colgroup><col style='width:9%'><col style='width:8%'><col style='width:9%'><col style='width:21%'><col style='width:13%'><col style='width:9%'><col style='width:17%'><col style='width:14%'></colgroup><thead><tr><th>DATE</th><th>TIME</th><th>TYPE</th><th>FILE NAME</th><th>PROJECT</th><th class='r2-num'>SIZE</th><th>NOTE</th><th>ACTION</th></tr></thead>";
           const r2Post = (url, payload) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
           async function r2LoadUsage(force) {
@@ -2914,7 +2967,7 @@
                         const ok = dt && !Number.isNaN(dt.getTime());
                         const fname = String(j.videoPath || "").split(/[\\/]/).pop() || "video.mp4";
                         const proj = r2ProjLabel(j.projectId, j.projectTitle);
-                        return "<tr><td class='r2-nowrap'>" + (ok ? dt.toLocaleDateString("vi-VN") : "—") + "</td><td class='r2-nowrap'>" + (ok ? dt.toLocaleTimeString("vi-VN", { hour12: false }) : "—") + "</td><td class='r2-nowrap'>Video</td><td class='r2-filename' title='" + r2Esc(fname) + "'>" + r2Esc(fname) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>—</td><td><span class='r2-badge' title='" + r2Esc(r2ReasonText.final_not_saved) + "'>" + r2Esc(r2ReasonShort.final_not_saved) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-saved='" + r2Esc(j.jobId) + "'>Đã lưu về PC</button></td></tr>";
+                        return "<tr><td class='r2-nowrap'>" + (ok ? dt.toLocaleDateString("vi-VN") : "—") + "</td><td class='r2-nowrap'>" + (ok ? dt.toLocaleTimeString("vi-VN", { hour12: false }) : "—") + "</td><td class='r2-nowrap'>Video</td><td class='r2-filename' title='" + r2Esc(fname) + "'>" + r2Esc(fname) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>—</td><td><span class='" + r2BadgeClass("final_not_saved") + "' title='" + r2Esc(r2ReasonText.final_not_saved) + "'>" + r2Esc(r2ReasonShort.final_not_saved) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-saved='" + r2Esc(j.jobId) + "'>Đã lưu về PC</button></td></tr>";
                       }).join("")
                     + "</tbody></table></div>"
                   : "";
@@ -2928,7 +2981,7 @@
                     + d.pendingConfirm.map((it) => {
                         const st = r2ItemStamp(it, r2OrphanModified);
                         const proj = r2ProjLabel(it.projectId);
-                        return "<tr><td class='r2-nowrap'>" + (st ? st.date : "—") + "</td><td class='r2-nowrap'>" + (st ? st.time : "—") + "</td><td class='r2-nowrap'>" + r2Esc(r2TypeLabel(it)) + "</td><td class='r2-filename' title='" + r2Esc(it.fileName) + "'>" + r2Esc(it.fileName) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>" + r2Fmt(it.sizeBytes) + "</td><td><span class='r2-badge' title='" + r2Esc(r2ReasonText[it.reason] || it.reason) + "'>" + r2Esc(r2ReasonShort[it.reason] || r2ReasonText[it.reason] || it.reason) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-trash='" + r2Esc(it.ref) + "'>Cho vào thùng rác</button><button class='btn' type='button' data-r2-delete='" + r2Esc(it.ref) + "'>Xóa ngay</button></td></tr>";
+                        return "<tr><td class='r2-nowrap'>" + (st ? st.date : "—") + "</td><td class='r2-nowrap'>" + (st ? st.time : "—") + "</td><td class='r2-nowrap'>" + r2Esc(r2TypeLabel(it)) + "</td><td class='r2-filename' title='" + r2Esc(it.fileName) + "'>" + r2Esc(it.fileName) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>" + r2Fmt(it.sizeBytes) + "</td><td><span class='" + r2BadgeClass(it.reason) + "' title='" + r2Esc(r2ReasonText[it.reason] || it.reason) + "'>" + r2Esc(r2ReasonShort[it.reason] || r2ReasonText[it.reason] || it.reason) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-trash='" + r2Esc(it.ref) + "'>Cho vào thùng rác</button><button class='btn' type='button' data-r2-delete='" + r2Esc(it.ref) + "'>Xóa ngay</button></td></tr>";
                       }).join("")
                     + "</tbody></table></div>"
                   : "<p class='tiny'>Không có mục nào chờ duyệt xóa.</p>";
