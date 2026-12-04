@@ -2629,6 +2629,21 @@
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
+            <div id="r2StorageSection">
+              <label>Dung lượng đám mây (R2)</label>
+              <p class="tiny" id="r2StorageStatus">Chưa quét — bấm “Quét dung lượng” để đo dung lượng thật đang dùng trên R2.</p>
+              <div style="height:8px;border-radius:6px;background:rgba(127,127,127,.25);overflow:hidden;margin:6px 0;"><div id="r2StorageBar" style="height:100%;width:0%;background:#10b981;"></div></div>
+              <div id="r2StorageBreakdown" class="tiny"></div>
+              <div id="r2UnsavedFinals"></div>
+              <div id="r2PendingConfirm"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <button class="btn" id="r2ScanButton" type="button">Quét dung lượng</button>
+                <button class="btn" id="r2PlanButton" type="button">Xem kế hoạch dọn dẹp</button>
+                <button class="btn" id="r2SweepButton" type="button">Dọn ngay phần rác tự động</button>
+              </div>
+              <div id="r2SweepResult" class="tiny" style="white-space:pre-wrap;margin-top:6px;"></div>
+              <p class="tiny">Quy tắc dọn: file tạm (proxy / trao đổi / bản nháp của việc đã đóng) hết hạn thì tự dọn được. Video hoàn chỉnh CHƯA xác nhận đã lưu về PC thì không bao giờ tự xóa — chỉ nằm trong danh sách chờ bạn duyệt, và khi duyệt cũng vào thùng rác giữ 7 ngày trước khi xóa hẳn.</p>
+            </div>
           `);
           $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = "/api/auth/google/drive"; });
           api("/api/drive/status").then((d) => {
@@ -2637,6 +2652,64 @@
             const b = $("#connectDriveButton");
             if (b && d.connected) b.textContent = "Kết nối lại Google Drive";
           }).catch(() => {});
+          // --- Dung lượng đám mây (R2): đo thật, phân loại, dọn theo quy tắc ---
+          const r2Fmt = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; let v = Number(n || 0); while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return (i === 0 ? String(v) : v.toFixed(2)) + " " + u[i]; };
+          const r2ReasonText = { expired_proxy: "Proxy đã hết hạn", expired_exchange_tmp: "File trao đổi đã hết hạn", expired_draft: "Bản nháp của việc đã đóng, quá hạn", trashed_past_grace: "Đã ở thùng rác quá 7 ngày", final_not_saved: "Video hoàn chỉnh CHƯA lưu về PC", final_saved_clearable: "Video hoàn chỉnh đã lưu về PC — có thể dọn bản cloud", inactive_project: "Dự án không hoạt động quá 30 ngày", orphan: "File mồ côi (không dự án nào dùng)", orphan_large: "File mồ côi dung lượng lớn", unclassified: "Chưa phân loại được" };
+          const r2Post = (url, payload) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          async function r2LoadUsage(force) {
+            const status = $("#r2StorageStatus");
+            if (!status) return;
+            status.textContent = "Đang quét R2…";
+            try {
+              const d = await api("/api/storage/usage" + (force ? "?force=1" : ""));
+              if (!d.configured) { status.textContent = "R2 chưa được cấu hình trên server này — mục này chỉ hoạt động khi R2 đã bật."; return; }
+              status.textContent = "Đã dùng " + r2Fmt(d.totalBytes) + " / " + r2Fmt(d.freeTierBytes) + " free (" + d.percentUsed + "%) — " + d.objectCount + " file. Quét lúc " + new Date(d.scannedAt).toLocaleString() + ".";
+              const bar = $("#r2StorageBar");
+              if (bar) { bar.style.width = Math.min(100, d.percentUsed) + "%"; bar.style.background = d.percentUsed > 90 ? "#ef4444" : d.percentUsed > 70 ? "#f59e0b" : "#10b981"; }
+              const bd = $("#r2StorageBreakdown");
+              if (bd) {
+                const byClass = (d.byClass || []).map((c) => c.storageClass + ": " + r2Fmt(c.bytes) + " (" + c.objects + " file)").join(" · ");
+                const byProject = (d.byProject || []).slice(0, 8).map((p) => (p.title || p.projectId) + ": " + r2Fmt(p.bytes)).join(" · ");
+                bd.innerHTML = "<div>Theo loại: " + byClass + "</div><div>Theo dự án: " + byProject + "</div>"
+                  + ((d.orphans || []).length ? "<div>File mồ côi: " + d.orphans.length + " file, " + r2Fmt(d.orphans.reduce((s, o) => s + o.sizeBytes, 0)) + ".</div>" : "")
+                  + ((d.missing || []).length ? "<div>⚠️ " + d.missing.length + " đường dẫn trong app không còn file trên R2.</div>" : "");
+              }
+              const uf = $("#r2UnsavedFinals");
+              if (uf) {
+                uf.innerHTML = (d.unsavedFinals || []).length
+                  ? "<p class='tiny' style='color:#f59e0b;'>⚠️ Đang lưu tạm trên cloud — chưa lưu về PC, cần lưu tránh để mất:</p>" + d.unsavedFinals.map((j) => "<div style='display:flex;gap:8px;align-items:center;margin:4px 0;'><span class='tiny' style='flex:1;'>" + (j.projectTitle || j.projectId) + " — video render " + (j.finishedAt ? new Date(j.finishedAt).toLocaleString() : "") + "</span><button class='btn' type='button' data-r2-saved='" + j.jobId + "'>Đã lưu về PC</button></div>").join("")
+                  : "";
+                uf.querySelectorAll("[data-r2-saved]").forEach((btn) => btn.addEventListener("click", async () => { await r2Post("/api/storage/mark-saved", { kind: "job", id: btn.getAttribute("data-r2-saved") }); toast("Đã đánh dấu: video này đã lưu về PC."); r2LoadUsage(true); }));
+              }
+              const pc = $("#r2PendingConfirm");
+              if (pc) {
+                pc.innerHTML = (d.pendingConfirm || []).length
+                  ? "<p class='tiny'>Danh sách chờ duyệt xóa (duyệt = vào thùng rác giữ 7 ngày, hoặc xóa ngay):</p>" + d.pendingConfirm.map((it) => "<div style='display:flex;gap:8px;align-items:center;margin:4px 0;'><span class='tiny' style='flex:1;'>" + it.fileName + " — " + r2Fmt(it.sizeBytes) + " — " + (r2ReasonText[it.reason] || it.reason) + "</span><button class='btn' type='button' data-r2-trash='" + it.ref + "'>Cho vào thùng rác</button><button class='btn' type='button' data-r2-delete='" + it.ref + "'>Xóa ngay</button></div>").join("")
+                  : "<p class='tiny'>Không có mục nào chờ duyệt xóa.</p>";
+                pc.querySelectorAll("[data-r2-trash]").forEach((btn) => btn.addEventListener("click", async () => { const r = await r2Post("/api/storage/sweep", { dryRun: true, trashRefs: [btn.getAttribute("data-r2-trash")] }); toast("Đã cho vào thùng rác: " + (r.trashed || []).length + " mục (giữ 7 ngày)."); r2LoadUsage(true); }));
+                pc.querySelectorAll("[data-r2-delete]").forEach((btn) => btn.addEventListener("click", async () => { if (!window.confirm("Xóa ngay file này khỏi R2? Không qua thùng rác.")) return; const r = await r2Post("/api/storage/sweep", { dryRun: false, deleteRefs: [btn.getAttribute("data-r2-delete")] }); toast("Đã xóa: " + (r.deleted || []).length + " mục."); r2LoadUsage(true); }));
+              }
+            } catch (e) {
+              status.textContent = "Quét thất bại: " + (e && e.error ? e.error : "lỗi không rõ");
+            }
+          }
+          $("#r2ScanButton")?.addEventListener("click", () => r2LoadUsage(true));
+          $("#r2PlanButton")?.addEventListener("click", async () => {
+            const out = $("#r2SweepResult");
+            try {
+              const r = await r2Post("/api/storage/sweep", { dryRun: true });
+              if (out) out.textContent = "Kế hoạch dọn dẹp (chưa xóa gì):\n" + (r.plan || []).map((p) => "- " + p.fileName + " [" + (p.storageClass || "chưa phân loại") + "] → " + p.action + " (" + (r2ReasonText[p.reason] || p.reason) + ")").join("\n");
+            } catch (e) { if (out) out.textContent = "Không lấy được kế hoạch dọn dẹp."; }
+          });
+          $("#r2SweepButton")?.addEventListener("click", async () => {
+            const out = $("#r2SweepResult");
+            try {
+              const r = await r2Post("/api/storage/sweep", { dryRun: false });
+              if (out) out.textContent = "Đã dọn " + (r.deleted || []).length + " mục rác tự động.\n" + (r.deleted || []).join("\n") + ((r.errors || []).length ? "\nLỗi: " + r.errors.join("; ") : "");
+              toast("Đã dọn " + (r.deleted || []).length + " mục rác tự động.");
+              r2LoadUsage(true);
+            } catch (e) { if (out) out.textContent = "Dọn thất bại."; }
+          });
         }
         if (!$("#sceneEditorModal")) {
           document.body.insertAdjacentHTML("beforeend", `
