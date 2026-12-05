@@ -1634,6 +1634,13 @@ export function getProduct(ownerEmail: string, id: string): ProductRecord | unde
   return db.prepare("SELECT * FROM products WHERE owner_email = ? AND id = ?").get(ownerEmail, id) as ProductRecord | undefined;
 }
 
+/** Lookup by the marketplace item_id instead of the app id — the bridge
+ *  patch endpoint only knows the item_id Muse originally found the
+ *  product under. Newest row wins if duplicates ever slipped in. */
+export function getProductByItemId(itemId: string): ProductRecord | undefined {
+  return db.prepare("SELECT * FROM products WHERE item_id = ? ORDER BY created_at DESC LIMIT 1").get(itemId) as ProductRecord | undefined;
+}
+
 export function listPublicProducts(): ProductRecord[] {
   // Single-tenant landing page — no auth, so no owner filter. Only products
   // with a real affiliate link are worth showing (no dead "Xem trên Shopee" buttons).
