@@ -2291,8 +2291,10 @@
                   <button class="btn" id="generateConceptsButton" type="button" style="width:100%;margin-top:8px;" disabled>🎬 AI gợi ý concept cho sản phẩm này</button>
                   <div id="conceptWizardList" style="display:none;margin-top:10px;flex-direction:column;gap:8px;"></div>
                 </div>
-                <div><label for="projectName">Tên dự án</label><input id="projectName" placeholder="Ví dụ: Review phim Kung Fu Panda 3" /></div>
-                <div><label for="prompt">Đề tài</label><textarea id="prompt" placeholder="Ví dụ: tạo video review phim Kung Fu Panda 3 trong khoảng hai phút, giọng kể chuyện cuốn hút, có nhận xét điểm hay điểm yếu và kết luận có đáng xem không"></textarea></div>
+                <div class="field-stack" id="contentNameTopicFields">
+                  <div><label for="projectName">Tên dự án</label><input id="projectName" placeholder="Ví dụ: Review phim Kung Fu Panda 3" /></div>
+                  <div><label for="prompt">Đề tài</label><textarea id="prompt" placeholder="Ví dụ: tạo video review phim Kung Fu Panda 3 trong khoảng hai phút, giọng kể chuyện cuốn hút, có nhận xét điểm hay điểm yếu và kết luận có đáng xem không"></textarea></div>
+                </div>
                 <div><label for="language">Ngôn ngữ</label><select id="language"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
                 <div id="contentDurationField"><label>Độ dài video</label><div class="segmented" id="durationPicker"><button type="button" data-sec="auto">Tự động</button><button type="button" data-sec="30">30s</button><button type="button" data-sec="60">1 phút</button><button class="active" type="button" data-sec="120">2 phút</button><button type="button" data-sec="180">3 phút</button><button type="button" data-sec="300">5 phút</button><button type="button" data-sec="600">10 phút</button><button type="button" data-sec="900">15 phút</button><button type="button" data-sec="1200">20 phút</button><button type="button" data-sec="1800">30 phút</button><button type="button" data-sec="custom">Tùy chỉnh</button></div><input id="durationCustomSec" type="number" min="10" max="1800" step="5" placeholder="Nhập số giây, từ 10 đến 1800 (tối đa 30 phút)" style="display:none;margin-top:8px;" /><p class="tiny" id="durationAutoHint" style="display:none;margin-top:4px;">AI sẽ tự quyết định độ dài phù hợp với nội dung — chủ đề đơn giản ra video ngắn, chủ đề nhiều ý sẽ ra video dài, không gò ép theo số phút cố định.</p></div>
                 <div><label>Tỷ lệ video</label><div class="segmented" id="ratioPicker"><button type="button">16:9</button><button class="active" type="button">9:16</button><button type="button">1:1</button></div></div>
@@ -5140,6 +5142,11 @@
         $$("#modePicker button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
         if ($("#contentDurationField")) $("#contentDurationField").style.display = mode === "affiliate" ? "none" : "block";
+        // Mode affiliate bỏ hẳn 2 ô Tên dự án / Đề tài (tên lấy theo sản
+        // phẩm, đề tài tự sinh từ sản phẩm — xem handler submit) và nút
+        // AI gợi ý concept (vốn ghi vào ô Đề tài). Content giữ nguyên.
+        if ($("#contentNameTopicFields")) $("#contentNameTopicFields").style.display = mode === "affiliate" ? "none" : "";
+        if ($("#generateConceptsButton")) $("#generateConceptsButton").style.display = mode === "affiliate" ? "none" : "";
         $("#conceptWizardList").style.display = "none";
         $("#conceptWizardList").innerHTML = "";
         if (mode === "affiliate") {
@@ -8806,6 +8813,20 @@
         $("#createProjectButton").disabled = true;
         try {
           const mode = activeMode();
+          if (mode === "affiliate") {
+            // Dự án AFF luôn = 1 sản phẩm, và mode này đã bỏ hẳn 2 ô Tên
+            // dự án / Đề tài: chưa chọn sản phẩm thì chặn lại; đã chọn thì
+            // set tên + đề tài tự sinh thẳng vào 2 input (đang ẩn) để
+            // payload phía dưới đọc như thường, không dính giá trị rỗng.
+            const affProductId = $("#createProductSelect")?.value || "";
+            const affProduct = (state.products || []).find((p) => p.id === affProductId);
+            if (!affProduct) {
+              toast("Hãy chọn sản phẩm Affiliate trước — dự án AFF luôn gắn với 1 sản phẩm.");
+              return;
+            }
+            $("#projectName").value = affProduct.product_name;
+            $("#prompt").value = buildAffiliatePromptForProduct(affProduct);
+          }
           // ChatGPT (gpt-4o-mini) hard-caps completions at 16k tokens — a long
           // Content video (or "Tự động") needs far more than that, so the
           // script silently truncates well before reaching the requested
