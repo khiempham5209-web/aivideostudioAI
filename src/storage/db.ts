@@ -184,6 +184,16 @@ export interface UserSettingsRecord {
   storage_mode: string;
   save_root: string | null;
   nav_config: string | null;
+  /** Số tab hiện ở thanh bên (5–15) — synced per-account like nav_config.
+   *  Null = the client has never saved it (frontend keeps its
+   *  localStorage/default 9). */
+  nav_visible_count: number | null;
+  /** Epoch ms of the client's most recent settings save (F1c newest-wins):
+   *  loadSettings compares it against the browser's local timestamp and,
+   *  when the local copy is newer, re-PUTs local state to heal the server
+   *  instead of letting a stale server row clobber newer local edits.
+   *  Null = never stamped. */
+  client_saved_at: number | null;
   speech_normalize: number;
   /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
    *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
@@ -480,6 +490,8 @@ db.exec(`
     storage_mode TEXT NOT NULL DEFAULT 'server',
     save_root TEXT,
     nav_config TEXT,
+    nav_visible_count INTEGER,
+    client_saved_at INTEGER,
     speech_normalize INTEGER NOT NULL DEFAULT 1,
     product_rules TEXT,
     created_at TEXT NOT NULL,
@@ -742,6 +754,8 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'server'",
   "ALTER TABLE user_settings ADD COLUMN save_root TEXT",
   "ALTER TABLE user_settings ADD COLUMN nav_config TEXT",
+  "ALTER TABLE user_settings ADD COLUMN nav_visible_count INTEGER",
+  "ALTER TABLE user_settings ADD COLUMN client_saved_at INTEGER",
   "ALTER TABLE user_settings ADD COLUMN speech_normalize INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE users ADD COLUMN google_refresh_token TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
@@ -1007,6 +1021,8 @@ async function initPostgresMirror() {
         storage_mode TEXT NOT NULL DEFAULT 'server',
         save_root TEXT,
         nav_config TEXT,
+        nav_visible_count INTEGER,
+        client_saved_at BIGINT,
         speech_normalize INTEGER NOT NULL DEFAULT 1,
         product_rules TEXT,
         created_at TEXT NOT NULL,
@@ -1330,6 +1346,8 @@ async function initPostgresMirror() {
     { label: "user_settings.storage_mode", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS storage_mode TEXT NOT NULL DEFAULT 'server'` },
     { label: "user_settings.save_root", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS save_root TEXT` },
     { label: "user_settings.nav_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS nav_config TEXT` },
+    { label: "user_settings.nav_visible_count", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS nav_visible_count INTEGER` },
+    { label: "user_settings.client_saved_at", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS client_saved_at BIGINT` },
     { label: "render_jobs.script_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS script_path TEXT` },
     { label: "render_jobs.video_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS video_path TEXT` },
     { label: "render_jobs.audio_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS audio_path TEXT` },
@@ -1452,11 +1470,31 @@ async function pgExec(sql: string, params: unknown[] = []) {
   const pool = pgPool;
   if (!pool) return;
   pgWriteQueue = pgWriteQueue
-    .then(() =>
-      pool.query(sql, params).then(() => {
-        pgWriteSuccessCount++;
-      }),
-    )
+    .then(async () => {
+      // Retry transient failures before giving up: Neon cold starts and
+      // dropped connections are routine on the free tier, and a single-shot
+      // mirror write that fails is lost forever — for user_settings that
+      // silently reverted the owner's saved nav/theme customization on
+      // the next boot restore (Postgres is the only durable store; the
+      // Render disk is ephemeral). 3 attempts total, ~800ms then ~1600ms
+      // backoff, still serialized through the same write queue; only a
+      // write that exhausts its retries counts as a failure.
+      const backoffsMs = [800, 1600];
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt <= backoffsMs.length; attempt++) {
+        try {
+          await pool.query(sql, params);
+          pgWriteSuccessCount++;
+          return;
+        } catch (error) {
+          lastError = error;
+          if (attempt < backoffsMs.length) {
+            await new Promise((resolve) => setTimeout(resolve, backoffsMs[attempt]));
+          }
+        }
+      }
+      throw lastError;
+    })
     .catch((error) => {
       pgWriteFailureCount++;
       pgLastWriteError = error instanceof Error ? error.message : String(error);
@@ -3410,12 +3448,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "speech_normalize" | "product_rules">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "product_rules">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, speech_normalize = ?, product_rules = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, product_rules = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -3428,6 +3466,8 @@ export function updateUserSettings(
     data.storage_mode ?? current.storage_mode,
     data.save_root === undefined ? current.save_root : data.save_root,
     data.nav_config === undefined ? current.nav_config : data.nav_config,
+    data.nav_visible_count === undefined ? (current.nav_visible_count ?? null) : data.nav_visible_count,
+    data.client_saved_at === undefined ? (current.client_saved_at ?? null) : data.client_saved_at,
     data.speech_normalize ?? current.speech_normalize ?? 1,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
     nowIso(),
