@@ -1075,6 +1075,50 @@
         font-size: 12px;
       }
 
+      /* Bảng danh sách dự án (Quản lý AFF / Story) + bảng Lịch sử giao
+         việc: hàng bấm được để chọn dự án, hàng đang chọn highlight tím
+         + vạch màu trạng thái tổng ở mép trái. */
+      .prod-table-wrap {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .prod-table {
+        min-width: 660px;
+      }
+
+      .prod-table tbody tr {
+        cursor: pointer;
+      }
+
+      .prod-table tbody tr:hover td {
+        background: rgba(124, 58, 237, 0.08);
+      }
+
+      .prod-table td:first-child {
+        border-left: 5px solid transparent;
+      }
+
+      .prod-table tbody tr.selected td {
+        background: linear-gradient(135deg, rgba(91, 33, 182, 0.3), rgba(124, 58, 237, 0.1));
+      }
+
+      .prod-table tbody tr.selected td:first-child {
+        border-left-color: var(--row-accent, rgba(168, 85, 247, 0.85));
+      }
+
+      .prod-table .prod-title {
+        display: block;
+        max-width: 360px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .history-table {
+        min-width: 720px;
+      }
+
       /* Storage-manager (Quản lý dung lượng) cleanup lists: readable
          14px tables that scroll sideways on narrow screens instead of
          shrinking. Scoped to #r2StorageSection so no other page's
@@ -2528,6 +2572,7 @@
             <button class="active" type="button" data-tab="products">📦 Sản phẩm</button>
             <button type="button" data-tab="search">🔎 Tìm ngách</button>
             <button type="button" data-tab="content">📝 Nội dung</button>
+            <button type="button" data-tab="history">🕘 Lịch sử</button>
           </div>
 
           <div id="productsTabPanel">
@@ -2572,7 +2617,7 @@
                 </div>
                 <div><label>Tiêu chí thêm (không bắt buộc)</label><input id="nicheNote" placeholder="Ví dụ: ưu tiên hoa hồng cao, ít creator đang làm…" /></div>
                 <button class="btn primary" id="sendProductSearchButton" type="button">🤖 Giao Muse tìm</button>
-                <div id="productSearchRequests" class="field-stack" style="gap:6px;"></div>
+                <div id="productSearchPendingLine" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"></div>
               </div>
             </div>
             <div class="panel" id="pendingProductsPanel" style="margin-bottom:12px;display:none;">
@@ -2593,7 +2638,7 @@
                 <div><label>Chủ đề có sẵn</label><select id="storyTopicPreset"><option value="">— Tự nhập bên dưới —</option><option>Tình thân gia đình</option><option>Mẹ và con</option><option>Cha và con gái</option><option>Tình bạn tuổi học trò</option><option>Người lạ tử tế</option><option>Chuyến xe đêm</option><option>Quê hương và người đi xa</option><option>Tuổi 25 bế tắc</option><option>Lần đầu đi làm xa nhà</option><option>Hàng xóm cũ</option><option>Người thầy năm xưa</option><option>Chiếc xe đạp cũ của bố</option><option>Bữa cơm cuối năm</option><option>Thư gửi chính mình 10 năm sau</option><option>Con mèo hoang trước cửa nhà</option></select></div>
                 <div><label>Chủ đề / yêu cầu riêng (không bắt buộc)</label><input id="storyTopicNote" placeholder="Ví dụ: chủ đề tuổi 30, tránh trùng các tập đã làm…" /></div>
                 <button class="btn primary" id="sendStoryKeyButton" type="button">🤖 Giao Muse tìm key + viết kịch bản</button>
-                <div id="storyKeyRequests" class="field-stack" style="gap:6px;"></div>
+                <div id="storyKeyPendingLine" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"></div>
               </div>
             </div>
 
@@ -2603,6 +2648,15 @@
             <div class="empty" id="contentQueueStatus" style="text-align:left;margin-bottom:12px;display:none;"></div>
             <div class="grid" id="contentQueueList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
               <div class="empty">Chưa đồng bộ — bấm "Đồng bộ Google Sheet" để lấy toàn bộ nội dung từ tab KichBanYTB.</div>
+            </div>
+          </div>
+          <div id="requestHistoryTabPanel" style="display:none;">
+            <div class="panel">
+              <div class="panel-head"><div><h3>🕘 Lịch sử giao việc cho Muse</h3><p class="tiny">Toàn bộ yêu cầu bạn đã giao Muse — tìm ngách, key story, nạp số liệu kênh, viết kịch bản AFF — mới nhất xếp trên, chỉ để tra cứu. Việc đang chờ xử lý được báo ngay dưới mỗi form giao việc, không chất đống ở đây nữa.</p></div><button class="btn" id="refreshRequestHistoryButton" type="button">🔄 Làm mới</button></div>
+              <div class="panel-body field-stack">
+                <div id="requestHistoryList" class="field-stack" style="gap:6px;"><div class="empty">Đang tải lịch sử…</div></div>
+                <div id="requestHistoryPager"></div>
+              </div>
             </div>
           </div>
 
@@ -4024,7 +4078,7 @@
         if (page === "ai-prompt") apInit();
         if (page === "voice") refreshVoicePageStatus().catch(showError);
         if (page === "project-explorer") { loadJobs().then(renderProjectExplorer).catch(showError); renderProjectExplorer(); }
-        if (page === "products") { loadProducts().catch(showError); loadContentQueue().catch(() => {}); renderClaudeRequests("product_search", "#productSearchRequests").catch(() => {}); renderClaudeRequests("story_key", "#storyKeyRequests").catch(() => {}); }
+        if (page === "products") { loadProducts().catch(showError); loadContentQueue().catch(() => {}); renderRequestPendingLine("product_search").catch(() => {}); renderRequestPendingLine("story_key").catch(() => {}); }
         if (page === "channels") loadChannels().catch(showError);
         if (page === "aff-projects" || page === "story-projects") { loadProducts().catch(() => {}); loadProductionProjects().catch(showError); }
         if (page === "dashboard") loadQuickOverview().catch(() => {});
@@ -9679,14 +9733,22 @@
         });
       }
 
-      $("#warehouseTabPicker")?.addEventListener("click", (e) => {
-        if (e.target.tagName !== "BUTTON") return;
-        $$("#warehouseTabPicker button").forEach((b) => b.classList.toggle("active", b === e.target));
-        const tab = e.target.dataset.tab;
+      // Chuyển segment trong trang Kho (Sản phẩm / Tìm ngách / Nội dung /
+      // Lịch sử) — dùng chung cho thanh chọn và nút "Xem lịch sử →" dưới
+      // các form giao việc. data-tab="history" ở đây là segment của trang
+      // Kho, KHÔNG liên quan trang "Lịch sử dự án" (page id "history").
+      function switchWarehouseTab(tab) {
+        $$("#warehouseTabPicker button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
         if ($("#productsTabPanel")) $("#productsTabPanel").style.display = tab === "products" ? "block" : "none";
         if ($("#searchTabPanel")) $("#searchTabPanel").style.display = tab === "search" ? "block" : "none";
         if ($("#contentQueueTabPanel")) $("#contentQueueTabPanel").style.display = tab === "content" ? "block" : "none";
-        if (tab === "content") { loadContentQueue().catch(() => {}); renderClaudeRequests("story_key", "#storyKeyRequests").catch(() => {}); }
+        if ($("#requestHistoryTabPanel")) $("#requestHistoryTabPanel").style.display = tab === "history" ? "block" : "none";
+        if (tab === "content") { loadContentQueue().catch(() => {}); renderRequestPendingLine("story_key").catch(() => {}); }
+        if (tab === "history") { loadRequestHistory().catch(() => {}); }
+      }
+      $("#warehouseTabPicker")?.addEventListener("click", (e) => {
+        if (e.target.tagName !== "BUTTON") return;
+        switchWarehouseTab(e.target.dataset.tab);
       });
 
       async function fetchSheetContentIntoProject(projectId, existingScenes) {
@@ -9859,33 +9921,106 @@
         const data = await api("/api/claude-requests", { method: "POST", body: JSON.stringify({ kind, payload }) });
         return data.request;
       }
-      async function renderClaudeRequests(kind, containerSelector) {
-        const box = $(containerSelector);
+      /* ---------- Lịch sử giao việc cho Muse + dòng chờ dưới form ----------
+         Trước đây mỗi form giao việc (Tìm ngách / Nội dung) render cả danh
+         sách yêu cầu ngay dưới form — danh sách là LỊCH SỬ, dài vô hạn.
+         Nay: dưới form chỉ còn 1 dòng báo số yêu cầu đang chờ + nút nhảy
+         sang segment "🕘 Lịch sử" của trang Kho; toàn bộ lịch sử (mọi
+         kind, gồm cả channel_reload + aff_script) nằm ở segment đó. */
+      const CLAUDE_REQUEST_KIND_LABELS = {
+        product_search: "Tìm ngách",
+        story_key: "Key story",
+        channel_reload: "Nạp số liệu kênh",
+        aff_script: "Kịch bản AFF",
+      };
+      const REQUEST_HISTORY_KINDS = ["product_search", "story_key", "channel_reload", "aff_script"];
+      const REQUEST_HISTORY_PAGE_SIZE = 20;
+      const requestHistoryUi = { page: 1, items: [] };
+      const REQUEST_PENDING_LINES = { product_search: "#productSearchPendingLine", story_key: "#storyKeyPendingLine" };
+      // API trả payload_json (chuỗi) — parse tại client; chịu cả trường
+      // hợp bản ghi đã có sẵn payload dạng object.
+      function claudeRequestPayload(r) {
+        if (r.payload && typeof r.payload === "object") return r.payload;
+        try { return JSON.parse(r.payload_json || "{}") || {}; } catch { return {}; }
+      }
+      function claudeRequestSummary(r) {
+        const p = claudeRequestPayload(r);
+        if (r.kind === "product_search") {
+          if (p.claudePropose) return ["Để Muse tự đề xuất ngách", p.note || ""].filter(Boolean).join(" · ");
+          return [p.niche || p.mode || "", p.category || "", p.note || ""].filter(Boolean).join(" · ") || "Tìm sản phẩm / ngách";
+        }
+        if (r.kind === "story_key") {
+          return [p.note || "", p.genre || "", p.style || "", p.length || ""].filter(Boolean).join(" · ") || "Key story";
+        }
+        if (r.kind === "channel_reload") return `Kênh ${p.platform || "tiktok"}`;
+        if (r.kind === "aff_script") return p.productName || "Kịch bản sản phẩm AFF";
+        return "";
+      }
+      // Dòng duy nhất dưới mỗi form giao việc trong trang Kho: badge số
+      // yêu cầu ĐANG CHỜ của đúng kind đó + nút sang tab Lịch sử. Cập
+      // nhật khi mở trang / mở segment / vừa giao việc mới.
+      async function renderRequestPendingLine(kind) {
+        const box = $(REQUEST_PENDING_LINES[kind]);
         if (!box) return;
         try {
           const data = await api(`/api/claude-requests?kind=${kind}`);
-          const items = data.requests || [];
-          if (!items.length) { box.innerHTML = ""; return; }
-          box.innerHTML = items.slice(0, 8).map((r) => {
-            const st = r.status === "done" ? '<span class="pill ok">Đã xong</span>' : r.status === "failed" ? '<span class="pill warn">Lỗi</span>' : '<span class="pill" style="background:#f59e0b;color:#1f2937;">Đang chờ Muse xử lý</span>';
-            const summary = r.kind === "product_search"
-              ? `Tìm: ${escapeHtml(r.payload?.niche || r.payload?.mode || "")}${r.payload?.category ? " · " + escapeHtml(r.payload.category) : ""}`
-              : r.kind === "story_key"
-                ? `Key story: ${escapeHtml(r.payload?.genre || "mặc định")}${r.payload?.style ? " · " + escapeHtml(r.payload.style) : ""}${r.payload?.length ? " · " + escapeHtml(r.payload.length) : ""}`
-                : "Yêu cầu";
-            // Ghi chú kết quả dài (vd toàn bộ kịch bản Muse trả): rút gọn
-            // thành "bấm để xem kết quả", mở rộng tại chỗ khi bấm vào dòng.
-            const expandable = r.status === "done" && r.result_note && r.result_note.length > 120;
-            if (expandable) {
-              return `<div><div data-note-toggle="${r.id}" title="Bấm để xem toàn bộ kết quả" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;cursor:pointer;"><span class="tiny">${fmtWhen(r.created_at)}</span>${st}<span class="tiny">${summary}</span><span class="tiny">— 📄 bấm để xem kết quả ▾</span></div><div data-note-body="${r.id}" class="tiny" style="display:none;white-space:pre-wrap;margin-top:6px;padding:10px;border:1px solid rgba(127,127,127,.3);border-radius:10px;">${escapeHtml(r.result_note)}</div></div>`;
-            }
-            return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span class="tiny">${fmtWhen(r.created_at)}</span>${st}<span class="tiny">${summary}</span>${r.result_note ? `<span class="tiny">— ${escapeHtml(r.result_note)}</span>` : ""}</div>`;
-          }).join("");
-          box.querySelectorAll("[data-note-toggle]").forEach((el) => el.addEventListener("click", () => {
-            const body = box.querySelector(`[data-note-body="${el.dataset.noteToggle}"]`);
-            if (body) body.style.display = body.style.display === "none" ? "block" : "none";
+          const pending = (data.requests || []).filter((r) => r.status === "pending").length;
+          box.innerHTML = `<span class="pill" style="background:${pending ? "#f59e0b" : "rgba(127,127,127,.28)"};color:${pending ? "#1f2937" : "inherit"};">⏳ Đang chờ Muse xử lý: ${pending} yêu cầu</span><button class="btn" type="button" data-goto-history>🕘 Xem lịch sử →</button>`;
+          box.querySelector("[data-goto-history]")?.addEventListener("click", () => switchWarehouseTab("history"));
+        } catch { /* dòng chờ là phụ, lỗi thì bỏ qua */ }
+      }
+      // Nạp lịch sử: endpoint hiện có chỉ lọc theo từng kind (tối đa 100
+      // bản ghi mới nhất/kind, đủ mọi trạng thái) — gọi cả 4 kind rồi
+      // gộp + sắp xếp mới nhất lên đầu tại client, không cần sửa server.
+      async function loadRequestHistory() {
+        const box = $("#requestHistoryList");
+        if (!box) return;
+        const lists = await Promise.all(REQUEST_HISTORY_KINDS.map(async (kind) => {
+          try {
+            const data = await api(`/api/claude-requests?kind=${kind}`);
+            return data.requests || [];
+          } catch { return []; }
+        }));
+        requestHistoryUi.items = lists.flat().sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+        paintRequestHistory();
+      }
+      function paintRequestHistory() {
+        const box = $("#requestHistoryList");
+        const pager = $("#requestHistoryPager");
+        if (!box) return;
+        const items = requestHistoryUi.items;
+        if (!items.length) {
+          box.innerHTML = '<div class="empty">Chưa có yêu cầu nào được giao cho Muse.</div>';
+          if (pager) pager.innerHTML = "";
+          return;
+        }
+        const totalPages = Math.max(1, Math.ceil(items.length / REQUEST_HISTORY_PAGE_SIZE));
+        if (requestHistoryUi.page > totalPages) requestHistoryUi.page = totalPages;
+        if (requestHistoryUi.page < 1) requestHistoryUi.page = 1;
+        const pageItems = items.slice((requestHistoryUi.page - 1) * REQUEST_HISTORY_PAGE_SIZE, requestHistoryUi.page * REQUEST_HISTORY_PAGE_SIZE);
+        box.innerHTML = `<div class="prod-table-wrap"><table class="table history-table"><thead><tr><th>Thời gian</th><th>Loại việc</th><th>Nội dung</th><th>Trạng thái</th><th>Kết quả</th></tr></thead><tbody>${pageItems.map((r) => {
+          const st = r.status === "done"
+            ? '<span class="pill ok">✅ Đã xong</span>'
+            : r.status === "failed"
+              ? '<span class="pill warn">❌ Lỗi</span>'
+              : '<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang chờ</span>';
+          const note = r.result_note ? String(r.result_note) : "";
+          const noteShort = note.length > 120 ? `${note.slice(0, 120)}…` : note;
+          return `<tr><td style="white-space:nowrap;">${fmtWhen(r.created_at)}</td><td style="white-space:nowrap;">${escapeHtml(CLAUDE_REQUEST_KIND_LABELS[r.kind] || r.kind || "")}</td><td>${escapeHtml(claudeRequestSummary(r))}</td><td style="white-space:nowrap;">${st}</td><td class="tiny" title="${escapeHtml(note)}">${note ? escapeHtml(noteShort) : "—"}</td></tr>`;
+        }).join("")}</tbody></table></div>`;
+        if (pager) {
+          pager.innerHTML = totalPages > 1
+            ? `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;">
+                <button class="btn" type="button" data-history-page="prev" ${requestHistoryUi.page <= 1 ? "disabled" : ""}>← Trước</button>
+                <span class="tiny" style="font-weight:700;">Trang ${requestHistoryUi.page} / ${totalPages} · ${items.length} yêu cầu</span>
+                <button class="btn" type="button" data-history-page="next" ${requestHistoryUi.page >= totalPages ? "disabled" : ""}>Sau →</button>
+              </div>`
+            : "";
+          pager.querySelectorAll("[data-history-page]").forEach((btn) => btn.addEventListener("click", () => {
+            requestHistoryUi.page += btn.dataset.historyPage === "next" ? 1 : -1;
+            paintRequestHistory();
           }));
-        } catch { /* danh sách yêu cầu là phụ, lỗi thì bỏ qua */ }
+        }
       }
 
       function productMissingFields(p) {
@@ -10018,9 +10153,10 @@
         { key: "error", label: "⚠️ Lỗi" },
       ];
       const productionUi = {
-        affiliate: { filter: "all", selectedId: null, projects: [], containerSelector: "#affProjectList" },
-        content: { filter: "all", selectedId: null, projects: [], containerSelector: "#storyProjectList" },
+        affiliate: { filter: "all", search: "", page: 1, selectedId: null, projects: [], containerSelector: "#affProjectList" },
+        content: { filter: "all", search: "", page: 1, selectedId: null, projects: [], containerSelector: "#storyProjectList" },
       };
+      const PRODUCTION_PAGE_SIZE = 20;
       // Nhóm lọc của 1 dự án, suy từ trạng thái các phần: có phần lỗi →
       // "error"; xong hết → "done"; chưa đụng phần nào → "todo"; còn lại
       // (đang làm / chờ duyệt / làm được một phần) → "doing". Bốn nhóm rời
@@ -10044,16 +10180,22 @@
           : partStatuses.includes("doing") ? "doing" : "todo";
         const errorPartLabels = PART_DEFS.filter((def, i) => partStatuses[i] === "error").map((def) => def.label);
         const undonePartLabels = PART_DEFS.filter((def, i) => partStatuses[i] !== "done").map((def) => def.label);
+        const bucket = productionBucket(partStatuses);
+        // Tag phải khớp nhóm lọc của productionBucket: dự án chưa đụng
+        // phần nào (bucket "todo") là "⚪ Chưa làm" chứ không phải "Đang
+        // làm dở" — trước đây tag nói một đằng, bộ lọc đếm một nẻo.
         const aggTag = errorPartLabels.length
           ? `<span class="pill" style="background:#dc2626;color:#fff;">⚠️ Có phần lỗi: ${escapeHtml(errorPartLabels.join(", "))}</span>`
-          : undonePartLabels.length
-            ? `<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang làm dở — còn ${undonePartLabels.length} phần chưa xong: ${escapeHtml(undonePartLabels.join(", "))}</span>`
-            : `<span class="pill" style="background:#16a34a;color:#fff;">✅ Hoàn thành</span>`;
+          : bucket === "todo"
+            ? `<span class="pill" style="background:#6b7280;color:#fff;">⚪ Chưa làm</span>`
+            : undonePartLabels.length
+              ? `<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang làm dở — còn ${undonePartLabels.length} phần chưa xong: ${escapeHtml(undonePartLabels.join(", "))}</span>`
+              : `<span class="pill" style="background:#16a34a;color:#fff;">✅ Hoàn thành</span>`;
         return {
           project, parts, product, partStatuses, aggStatus, aggTag,
           aggColor: PART_STATUS[aggStatus].bg,
           doneCount: partStatuses.filter((s) => s === "done").length,
-          bucket: productionBucket(partStatuses),
+          bucket,
           scriptWaiting: !!(parts.script && parts.script.status === "waiting"),
         };
       }
@@ -10124,33 +10266,75 @@
         const counts = { all: infos.length, done: 0, doing: 0, todo: 0, error: 0 };
         infos.forEach((info) => { counts[info.bucket] += 1; });
         const filtered = ui.filter === "all" ? infos : infos.filter((info) => info.bucket === ui.filter);
-        // Dự án đang chọn phải nằm trong nhóm đang lọc: ưu tiên lựa chọn
-        // hiện tại, rồi tới dự án đang áp dụng, cuối cùng là dự án đầu tiên
-        // của nhóm — để khu xử lý luôn có đúng 1 dự án để thao tác.
-        if (!filtered.some((info) => info.project.id === ui.selectedId)) {
-          const active = filtered.find((info) => info.project.id === state.activeProjectId);
-          ui.selectedId = active ? active.project.id : (filtered[0] ? filtered[0].project.id : null);
+        // Lọc tiếp theo ô tìm kiếm (tên dự án + tên sản phẩm, không phân
+        // biệt hoa thường) — cộng dồn với bộ lọc trạng thái ở trên.
+        const query = (ui.search || "").trim().toLowerCase();
+        const searched = query
+          ? filtered.filter((info) => {
+            const title = (info.project.title || info.project.topic || "").toLowerCase();
+            const productName = (info.product ? info.product.product_name || "" : "").toLowerCase();
+            return title.includes(query) || productName.includes(query);
+          })
+          : filtered;
+        // Phân trang 20 dự án/trang: kẹp trang hiện tại vào khoảng hợp lệ
+        // để danh sách co lại (đổi lọc / tìm kiếm / xong việc) không bao
+        // giờ để trang trống.
+        const totalPages = Math.max(1, Math.ceil(searched.length / PRODUCTION_PAGE_SIZE));
+        if (ui.page > totalPages) ui.page = totalPages;
+        if (ui.page < 1) ui.page = 1;
+        const pageItems = searched.slice((ui.page - 1) * PRODUCTION_PAGE_SIZE, ui.page * PRODUCTION_PAGE_SIZE);
+        // Dự án đang chọn phải nằm trong tập đang hiển thị (sau lọc +
+        // tìm): ưu tiên lựa chọn hiện tại, rồi tới dự án đang áp dụng,
+        // cuối cùng là dự án đầu tiên của tập — để khu xử lý luôn có
+        // đúng 1 dự án để thao tác.
+        if (!searched.some((info) => info.project.id === ui.selectedId)) {
+          const active = searched.find((info) => info.project.id === state.activeProjectId);
+          ui.selectedId = active ? active.project.id : (searched[0] ? searched[0].project.id : null);
         }
-        const selected = filtered.find((info) => info.project.id === ui.selectedId) || null;
+        const selected = searched.find((info) => info.project.id === ui.selectedId) || null;
         const filterBar = `<div class="segmented" style="display:flex;flex-wrap:wrap;">${PRODUCTION_FILTERS.map((f) => `<button type="button" data-prod-filter="${f.key}" class="${ui.filter === f.key ? "active" : ""}" style="flex:1 1 auto;">${f.label} (${counts[f.key]})</button>`).join("")}</div>`;
-        const rowsHtml = filtered.length
-          ? `<div class="field-stack" style="gap:8px;">${filtered.map((info) => {
+        const searchHtml = `<input type="search" data-prod-search placeholder="🔍 Tìm theo tên dự án${kind === "affiliate" ? " hoặc sản phẩm" : ""}…" value="${escapeHtml(ui.search || "")}" />`;
+        const tableHtml = pageItems.length
+          ? `<div class="prod-table-wrap"><table class="table prod-table"><thead><tr><th>Dự án</th>${kind === "affiliate" ? "<th>Sản phẩm</th>" : ""}<th>Trạng thái</th><th>Tiến độ</th><th></th></tr></thead><tbody>${pageItems.map((info) => {
             const p = info.project;
             const isSel = !!selected && p.id === selected.project.id;
-            return `<div data-prod-select="${p.id}" title="Bấm để mở khu xử lý của dự án này" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid ${isSel ? "rgba(168,85,247,.75)" : "var(--line)"};border-left:5px solid ${info.aggColor};border-radius:9px;background:${isSel ? "linear-gradient(135deg, rgba(91,33,182,.30), rgba(124,58,237,.10))" : "rgba(7,10,16,.38)"};cursor:pointer;">
-              <span style="flex:1 1 200px;min-width:0;">
-                <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.title || p.topic || "Dự án")}</strong>
-                ${info.product ? `<span class="tiny" style="opacity:.85;">Sản phẩm: ${escapeHtml(info.product.product_name)}</span>` : ""}
-              </span>
-              ${info.aggTag}
-              <span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span>
-              <button class="btn primary" type="button" data-prod-open="${p.id}">Xử lý →</button>
-            </div>`;
-          }).join("")}</div>`
-          : `<div class="empty">Không có dự án nào trong nhóm này.</div>`;
-        box.innerHTML = filterBar + rowsHtml + (selected ? productionCardHtml(kind, selected) : "");
+            return `<tr data-prod-select="${p.id}" class="${isSel ? "selected" : ""}" style="--row-accent:${info.aggColor};" title="Bấm để mở khu xử lý của dự án này">
+              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong></td>
+              ${kind === "affiliate" ? `<td>${info.product ? escapeHtml(info.product.product_name) : '<span class="tiny">—</span>'}</td>` : ""}
+              <td>${info.aggTag}</td>
+              <td><span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span></td>
+              <td style="text-align:right;"><button class="btn primary" type="button" data-prod-open="${p.id}">Xử lý →</button></td>
+            </tr>`;
+          }).join("")}</tbody></table></div>`
+          : `<div class="empty">${query || ui.filter !== "all" ? "Không có dự án nào khớp bộ lọc / từ khóa tìm kiếm." : "Không có dự án nào trong nhóm này."}</div>`;
+        const pagerHtml = totalPages > 1
+          ? `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;">
+              <button class="btn" type="button" data-prod-page="prev" ${ui.page <= 1 ? "disabled" : ""}>← Trước</button>
+              <span class="tiny" style="font-weight:700;">Trang ${ui.page} / ${totalPages} · ${searched.length} dự án</span>
+              <button class="btn" type="button" data-prod-page="next" ${ui.page >= totalPages ? "disabled" : ""}>Sau →</button>
+            </div>`
+          : "";
+        box.innerHTML = filterBar + searchHtml + tableHtml + pagerHtml + (selected ? productionCardHtml(kind, selected) : "");
         box.querySelectorAll("[data-prod-filter]").forEach((btn) => btn.addEventListener("click", () => {
           ui.filter = btn.dataset.prodFilter;
+          ui.page = 1;
+          paintProductionList(kind);
+        }));
+        const searchInput = box.querySelector("[data-prod-search]");
+        if (searchInput) searchInput.addEventListener("input", () => {
+          ui.search = searchInput.value;
+          ui.page = 1;
+          paintProductionList(kind);
+          // Vẽ lại toàn bộ sẽ thay ô tìm kiếm bằng ô mới — lấy lại focus
+          // + đặt con trỏ cuối chuỗi để gõ tiếp không bị gián đoạn.
+          const again = box.querySelector("[data-prod-search]");
+          if (again) {
+            again.focus();
+            try { again.setSelectionRange(again.value.length, again.value.length); } catch { /* một số trình duyệt không hỗ trợ trên input search */ }
+          }
+        });
+        box.querySelectorAll("[data-prod-page]").forEach((btn) => btn.addEventListener("click", () => {
+          ui.page += btn.dataset.prodPage === "next" ? 1 : -1;
           paintProductionList(kind);
         }));
         box.querySelectorAll("[data-prod-select]").forEach((row) => row.addEventListener("click", () => {
@@ -10430,7 +10614,7 @@
             note: $("#nicheNote")?.value.trim() || "",
           });
           toast("Đã giao Muse tìm — kết quả sẽ vào khu Chờ duyệt khi Muse xử lý xong.");
-          await renderClaudeRequests("product_search", "#productSearchRequests");
+          await renderRequestPendingLine("product_search");
         } catch (err) { showError(err); }
       });
       $("#sendStoryKeyButton")?.addEventListener("click", async () => {
@@ -10444,9 +10628,10 @@
             note: presetTopic ? (freeNote ? `${presetTopic}: ${freeNote}` : presetTopic) : freeNote,
           });
           toast("Đã giao Muse tìm key + viết kịch bản — đề tài mới sẽ xuất hiện ở danh sách Nội dung sau khi đồng bộ Sheet.");
-          await renderClaudeRequests("story_key", "#storyKeyRequests");
+          await renderRequestPendingLine("story_key");
         } catch (err) { showError(err); }
       });
+      $("#refreshRequestHistoryButton")?.addEventListener("click", () => { loadRequestHistory().catch(() => {}); });
       $("#channelPlatformPicker")?.querySelectorAll("[data-platform]").forEach((btn) => btn.addEventListener("click", () => {
         channelPlatform = btn.dataset.platform;
         $("#channelPlatformPicker").querySelectorAll("[data-platform]").forEach((b) => b.classList.toggle("active", b === btn));
