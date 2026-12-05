@@ -2141,7 +2141,7 @@
         </nav>
         <div class="storage" id="sideStorageBox">
           <div style="display:flex;justify-content:space-between;gap:10px;">
-            <strong>Dung lượng đám mây (R2)</strong>
+            <strong>Dung lượng đám mây</strong>
             <span class="tiny" id="storageText">Đang đo...</span>
           </div>
           <div class="bar" style="margin-top:10px;"><span id="storageBar" style="width:0%;"></span></div>
@@ -2916,21 +2916,25 @@
           <div class="panel" id="opsPanel" style="margin-bottom:16px;">
             <div class="panel-head">
               <div><h3>📊 Vận hành tổng hợp</h3><p class="tiny">Dashboard tổng hợp của plan: Kênh → AFF → Story → Shop → Ngách → Kho, kèm biểu đồ. Mục chưa có số sẽ ghi rõ “chưa có dữ liệu”.</p></div>
-              <div class="segmented" id="opsRangePicker">
-                <button type="button" data-range="day">Ngày</button>
-                <button class="active" type="button" data-range="week">Tuần</button>
-                <button type="button" data-range="month">Tháng</button>
-                <button type="button" data-range="year">Năm</button>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <div class="segmented" id="opsRangePicker">
+                  <button type="button" data-range="day">Ngày</button>
+                  <button class="active" type="button" data-range="week">Tuần</button>
+                  <button type="button" data-range="month">Tháng</button>
+                  <button type="button" data-range="year">Năm</button>
+                </div>
+                <button class="btn" id="opsRefreshButton" type="button">🔄 Làm mới</button>
               </div>
             </div>
             <div class="panel-body">
+              <div class="tiny" id="opsComputedAt" style="margin-bottom:8px;"></div>
               <div class="grid" id="opsSummary" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:14px;"></div>
               <div id="opsBlocks" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;"><div class="empty">Đang tải số vận hành…</div></div>
             </div>
           </div>
           <div class="grid metrics">
             <div class="card"><span class="muted">Số video</span><strong id="statVideo">0</strong><span class="trend">Tổng project</span></div>
-            <div class="card"><span class="muted">Dung lượng</span><strong id="statStorage">0 B</strong><span class="trend" id="statStorageTrend">Đo trên server</span></div>
+            <div class="card"><span class="muted">Dung lượng Supabase</span><strong id="statStorage">—</strong><span class="trend" id="statStorageTrend">Dữ liệu Chat AI trên Supabase</span></div>
             <div class="card"><span class="muted">Lượt xuất video</span><strong id="statExport">0</strong><span class="trend">Render hoàn tất</span></div>
             <div class="card"><span class="muted">Tỷ lệ render thành công</span><strong id="statCompletionRate">-</strong><span class="trend" id="statCompletionTrend">Chưa có job nào</span></div>
           </div>
@@ -4016,7 +4020,7 @@
         if (page === "channels") loadChannels().catch(showError);
         if (page === "aff-projects" || page === "story-projects") { loadProducts().catch(() => {}); loadProductionProjects().catch(showError); }
         if (page === "dashboard") loadQuickOverview().catch(() => {});
-        if (page === "stats") loadOpsStats().catch(() => {});
+        if (page === "stats") { loadOpsStats().catch(() => {}); loadSupabaseStorageCard().catch(() => {}); }
         if (page === "create") loadProducts().catch(showError);
 
         // Push a real browser-history entry per page switch so Back/Forward
@@ -5199,7 +5203,30 @@
           </div>`;
       }
 
+      /* Thẻ "Dung lượng Supabase" ở trang Thống kê: dữ liệu Chat AI
+       * (chat_threads + chat_messages) trên Supabase so với quota free 500MB. */
+      async function loadSupabaseStorageCard() {
+        const valEl = $("#statStorage");
+        const trendEl = $("#statStorageTrend");
+        if (!valEl) return;
+        try {
+          const d = await api("/api/storage/supabase");
+          if (!d || !d.configured) {
+            valEl.textContent = "—";
+            if (trendEl) trendEl.textContent = "Chưa kết nối Supabase";
+            return;
+          }
+          const mb = (b) => (b / (1024 * 1024)).toLocaleString("vi-VN", { maximumFractionDigits: 2 });
+          valEl.textContent = `${mb(d.bytes || 0)} MB / ${Math.round((d.quotaBytes || 0) / (1024 * 1024))} MB`;
+          if (trendEl) trendEl.textContent = `Dữ liệu Chat AI trên Supabase · ${fmtNum(d.messageCount || 0)} tin nhắn`;
+        } catch {
+          valEl.textContent = "—";
+          if (trendEl) trendEl.textContent = "Chưa kết nối Supabase";
+        }
+      }
+
       function renderDashboard() {
+        loadSupabaseStorageCard().catch(() => {});
         syncProjectControls();
         const total = state.stats?.totalVideos ?? state.projects.length;
         const completed = state.stats?.completedVideos ?? state.projects.filter((p) => p.status === "completed").length;
@@ -5223,9 +5250,10 @@
           // do loadSideR2Storage() nạp riêng. Chỉ các thẻ Trang chủ/Thống kê
           // (storageUsed, statStorage...) mới dùng số server này.
           $("#storageUsed").textContent = storage.usedHuman;
-          $("#statStorage").textContent = storage.usedHuman;
           $("#storageQuota").textContent = `${storage.percent}% quota server`;
-          $("#statStorageTrend").textContent = `${storage.usedBytes.toLocaleString("vi-VN")} bytes trên server (không phải máy bạn)`;
+          // #statStorage (thẻ Dung lượng ở Thống kê) không còn dùng số đĩa
+          // server này — nó nay là Dung lượng Supabase, do
+          // loadSupabaseStorageCard() nạp từ /api/storage/supabase.
         }
         if (state.stats?.localDisk && $("#localDiskCard")) {
           const disk = state.stats.localDisk;
@@ -9949,7 +9977,7 @@
       }
 
       /* ----- Trang Thống kê: Vận hành tổng hợp (biểu đồ đầy đủ theo khoảng) ----- */
-      async function loadOpsStats() {
+      async function loadOpsStats(fresh = false) {
         const box = $("#opsBlocks");
         if (!box) return;
         const summary = $("#opsSummary");
@@ -9957,8 +9985,14 @@
         const block = (title, color, inner, wide) => `<div class="card" style="text-align:left;${wide ? "grid-column:1/-1;" : ""}"><span style="font-weight:700;color:${color};">${title}</span><div style="margin-top:6px;" class="field-stack">${inner}</div></div>`;
         let d = null;
         let snaps = null;
-        try { d = await api(`/api/ops-stats?range=${opsRange}`); } catch { d = null; }
+        try { d = await api(`/api/ops-stats?range=${opsRange}${fresh ? "&fresh=1" : ""}`); } catch { d = null; }
         if (!d) { box.innerHTML = '<div class="empty">Chưa tải được số vận hành.</div>'; if (summary) summary.innerHTML = ""; return; }
+        const computedEl = $("#opsComputedAt");
+        if (computedEl) {
+          computedEl.textContent = d.computedAt
+            ? `Số liệu tính lúc ${new Date(d.computedAt).toLocaleTimeString("vi-VN")}${d.cached ? " · bản lưu sẵn trong database, tự cập nhật thêm khi có dữ liệu mới" : ""}`
+            : "";
+        }
         try { const sd = await api("/api/channels/snapshots?platform=tiktok"); snaps = sd.snapshots || []; } catch { snaps = null; }
 
         const wh = d.warehouse || {};
@@ -10144,6 +10178,7 @@
         $("#opsRangePicker").querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("active", b === btn));
         loadOpsStats().catch(() => {});
       }));
+      $("#opsRefreshButton")?.addEventListener("click", () => { loadOpsStats(true).catch(() => {}); });
 
       async function loadContentQueue({ silent = true } = {}) {
         const status = $("#contentQueueStatus");
