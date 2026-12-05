@@ -2210,17 +2210,20 @@
             </div>
             <button class="btn primary" data-page="create">+ Tạo dự án mới</button>
           </div>
-          <div class="panel" id="opsPanel" style="margin-bottom:16px;">
+          <div class="panel" id="quickOverviewPanel" style="margin-bottom:16px;">
             <div class="panel-head">
-              <div><h3>Vận hành</h3><p class="tiny">Nhịp kinh doanh tổng: Kênh → AFF → Story → Shop → Ngách → Kho. Số chưa có dữ liệu sẽ ghi rõ “chưa có dữ liệu”.</p></div>
-              <div class="segmented" id="opsRangePicker">
-                <button type="button" data-range="day">Ngày</button>
-                <button class="active" type="button" data-range="week">Tuần</button>
-                <button type="button" data-range="month">Tháng</button>
-                <button type="button" data-range="year">Năm</button>
+              <div><h3>⚡ Tổng quan nhanh</h3><p class="tiny">Vài số chính của tuần này, xem nhanh tại Trang chủ — biểu đồ vận hành đầy đủ nằm ở trang Thống kê.</p></div>
+              <button class="btn" type="button" data-page="stats">📊 Xem thống kê chi tiết →</button>
+            </div>
+            <div class="panel-body">
+              <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;">
+                <div class="card"><span class="muted">Follow TikTok gần nhất</span><strong id="qoFollowers">—</strong><span class="trend">Mốc ghi mới nhất</span></div>
+                <div class="card"><span class="muted">Dự án AFF đang làm</span><strong id="qoAffActive">—</strong><span class="trend">Chưa hoàn thành / chưa lỗi</span></div>
+                <div class="card"><span class="muted">Đề tài Story chờ duyệt</span><strong id="qoStoryWaiting">—</strong><span class="trend">Có phần đang chờ bạn duyệt</span></div>
+                <div class="card"><span class="muted">Sản phẩm trong kho</span><strong id="qoWarehouseTotal">—</strong><span class="trend">Kho chính</span></div>
+                <div class="card"><span class="muted">SP chờ duyệt vào kho</span><strong id="qoPendingApproval">—</strong><span class="trend">Khu chờ duyệt</span></div>
               </div>
             </div>
-            <div class="panel-body"><div id="opsBlocks" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;"><div class="empty">Đang tải số vận hành…</div></div></div>
           </div>
 
           <div class="grid metrics">
@@ -2889,6 +2892,21 @@
         <section class="page" id="stats">
           <div class="page-head">
             <div><h2>Thống kê</h2><p class="muted">Số video, dung lượng, lượt xuất video — toàn bộ số liệu thật từ dữ liệu của bạn.</p></div>
+          </div>
+          <div class="panel" id="opsPanel" style="margin-bottom:16px;">
+            <div class="panel-head">
+              <div><h3>📊 Vận hành tổng hợp</h3><p class="tiny">Dashboard tổng hợp của plan: Kênh → AFF → Story → Shop → Ngách → Kho, kèm biểu đồ. Mục chưa có số sẽ ghi rõ “chưa có dữ liệu”.</p></div>
+              <div class="segmented" id="opsRangePicker">
+                <button type="button" data-range="day">Ngày</button>
+                <button class="active" type="button" data-range="week">Tuần</button>
+                <button type="button" data-range="month">Tháng</button>
+                <button type="button" data-range="year">Năm</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="grid" id="opsSummary" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:14px;"></div>
+              <div id="opsBlocks" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;"><div class="empty">Đang tải số vận hành…</div></div>
+            </div>
           </div>
           <div class="grid metrics">
             <div class="card"><span class="muted">Số video</span><strong id="statVideo">0</strong><span class="trend">Tổng project</span></div>
@@ -3977,7 +3995,8 @@
         if (page === "products") { loadProducts().catch(showError); loadContentQueue().catch(() => {}); renderClaudeRequests("product_search", "#productSearchRequests").catch(() => {}); renderClaudeRequests("story_key", "#storyKeyRequests").catch(() => {}); }
         if (page === "channels") loadChannels().catch(showError);
         if (page === "aff-projects" || page === "story-projects") { loadProducts().catch(() => {}); loadProductionProjects().catch(showError); }
-        if (page === "dashboard") loadOpsStats().catch(() => {});
+        if (page === "dashboard") loadQuickOverview().catch(() => {});
+        if (page === "stats") loadOpsStats().catch(() => {});
         if (page === "create") loadProducts().catch(showError);
 
         // Push a real browser-history entry per page switch so Back/Forward
@@ -7599,7 +7618,7 @@
         const data = await api("/api/stats");
         state.stats = data;
         renderDashboard();
-        loadOpsStats().catch(() => {});
+        loadQuickOverview().catch(() => {});
       }
 
       async function loadSettings() {
@@ -9735,41 +9754,197 @@
         }));
       }
 
-      /* ---------- Mục 5: Dashboard Vận hành ---------- */
+      /* ---------- Mục 5: Vận hành — Tổng quan nhanh (Trang chủ) + Vận hành tổng hợp (Thống kê) ---------- */
       let opsRange = "week";
+      const OPS_PALETTE = ["#16a34a", "#0ea5e9", "#f59e0b", "#db2777", "#7c3aed", "#f97316", "#14b8a6", "#eab308", "#6366f1", "#84cc16"];
+      function fmtDay(iso) { try { return new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" }); } catch { return ""; } }
+      function fmtPct(x) { return Number(x).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + "%"; }
+      // /api/ops-stats shape (backend): channel.latest is keyed by platform;
+      // tolerate the older flat shape too so a stale backend never breaks the page.
+      function opsChannelLatest(d) {
+        const l = d && d.channel && d.channel.latest;
+        if (!l) return null;
+        return l.followers != null ? l : (l.tiktok || null);
+      }
+      function opsByNiche(d) {
+        if (Array.isArray(d && d.niches)) return d.niches.map((n) => ({ niche: n.niche, total: n.count != null ? n.count : (n.total || 0), newInRange: n.newInRange || 0 }));
+        return (d && d.niche && d.niche.byNiche) || [];
+      }
+      function opsVChart(items, color) {
+        if (!items.length) return "";
+        const max = Math.max(...items.map((i) => i.value || 0), 1);
+        return `<div style="display:flex;align-items:flex-end;gap:6px;min-height:104px;margin-top:8px;">${items.map((i) => `<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;"><span class="tiny" style="font-weight:700;">${fmtNum(i.value)}</span><div title="${escapeHtml(i.label)}: ${fmtNum(i.value)}" style="width:72%;max-width:44px;background:${color};border-radius:4px 4px 0 0;height:${Math.max(5, Math.round(((i.value || 0) / max) * 62))}px;"></div><span class="tiny" style="opacity:.75;text-align:center;word-break:break-word;">${escapeHtml(i.label)}</span></div>`).join("")}</div>`;
+      }
+      function opsHChart(items, color) {
+        if (!items.length) return "";
+        const max = Math.max(...items.map((i) => i.value || 0), 1);
+        return `<div class="field-stack" style="gap:6px;margin-top:8px;">${items.map((i) => `<div style="display:flex;align-items:center;gap:8px;"><span class="tiny" style="min-width:118px;">${escapeHtml(i.label)}</span><div style="flex:1;height:12px;background:rgba(127,127,127,.22);border-radius:6px;overflow:hidden;"><div style="height:100%;width:${Math.max(2, Math.round(((i.value || 0) / max) * 100))}%;background:${color};"></div></div><b class="tiny">${fmtNum(i.value)}</b></div>`).join("")}</div>`;
+      }
+      function opsDonut(items) {
+        const total = items.reduce((s, i) => s + (i.value || 0), 0);
+        if (!total) return "";
+        const R = 54, C = 2 * Math.PI * R;
+        let acc = 0;
+        const segs = items.map((it, idx) => {
+          const frac = (it.value || 0) / total;
+          const len = Math.max(frac * C - 2, frac > 0 ? 1 : 0);
+          const seg = `<circle cx="75" cy="75" r="${R}" fill="none" stroke="${OPS_PALETTE[idx % OPS_PALETTE.length]}" stroke-width="20" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-acc * C}" transform="rotate(-90 75 75)"></circle>`;
+          acc += frac;
+          return seg;
+        }).join("");
+        return `<svg viewBox="0 0 150 150" role="img" style="width:150px;height:150px;max-width:100%;">${segs}<text x="75" y="72" text-anchor="middle" style="font-size:20px;font-weight:800;fill:currentColor;">${fmtNum(total)}</text><text x="75" y="91" text-anchor="middle" style="font-size:10px;fill:currentColor;opacity:.7;">sản phẩm</text></svg>`;
+      }
+
+      /* ----- Trang chủ: Tổng quan nhanh (chỉ range=week, không bộ chuyển) ----- */
+      async function loadQuickOverview() {
+        const setText = (sel, val) => { const el = $(sel); if (el) el.textContent = val; };
+        const ids = ["#qoFollowers", "#qoAffActive", "#qoStoryWaiting", "#qoWarehouseTotal", "#qoPendingApproval"];
+        try {
+          const d = await api("/api/ops-stats?range=week");
+          const latest = opsChannelLatest(d);
+          setText("#qoFollowers", latest ? fmtNum(latest.followers) : "—");
+          const affBy = (d.aff && d.aff.projectsByStatus) || {};
+          const affActive = d.aff && d.aff.inProduction != null ? d.aff.inProduction
+            : ["draft", "generating_script", "rendering"].reduce((sum, k) => sum + (affBy[k] || 0), 0);
+          setText("#qoAffActive", fmtNum(affActive));
+          let storyWaiting = null;
+          const q = d.story && d.story.queue;
+          if (q && q.byStatus) {
+            const keys = Object.keys(q.byStatus).filter((k) => k.includes("Chờ duyệt"));
+            if (keys.length) storyWaiting = keys.reduce((sum, k) => sum + q.byStatus[k], 0);
+          }
+          if (storyWaiting == null && d.story) storyWaiting = d.story.pendingReview != null ? d.story.pendingReview : null;
+          setText("#qoStoryWaiting", storyWaiting == null ? "—" : fmtNum(storyWaiting));
+          setText("#qoWarehouseTotal", fmtNum((d.warehouse && d.warehouse.total) || 0));
+          setText("#qoPendingApproval", fmtNum((d.warehouse && d.warehouse.pending) != null ? d.warehouse.pending : ((d.aff && d.aff.pendingApproval) || 0)));
+        } catch {
+          ids.forEach((sel) => setText(sel, "—"));
+        }
+      }
+
+      /* ----- Trang Thống kê: Vận hành tổng hợp (biểu đồ đầy đủ theo khoảng) ----- */
       async function loadOpsStats() {
         const box = $("#opsBlocks");
         if (!box) return;
-        try {
-          const d = await api(`/api/ops-stats?range=${opsRange}`);
-          const noData = '<span class="tiny">chưa có dữ liệu</span>';
-          const block = (title, inner) => `<div class="card" style="text-align:left;"><span class="muted" style="font-weight:700;">${title}</span><div style="margin-top:6px;" class="field-stack">${inner}</div></div>`;
-          const ch = d.channel;
-          const channelHtml = ch.latest
-            ? `<span class="tiny">Follow hiện tại: <b>${fmtNum(ch.latest.followers)}</b> (${escapeHtml(ch.latest.source)}, ${fmtWhen(ch.latest.created_at)})</span><span class="tiny">Tăng trong kỳ: <b>${ch.growth == null ? "chưa đủ 2 mốc để tính" : (ch.growth >= 0 ? "+" : "") + fmtNum(ch.growth) + " follow"}</b></span>`
-            : noData;
-          const aff = d.aff;
-          const affHtml = `<span class="tiny">SP mới vào kho: <b>${aff.newProducts}</b> · Chờ duyệt: <b>${aff.pendingApproval}</b></span><span class="tiny">Đã có video: <b>${aff.withVideo}</b> · Chờ đăng: <b>${aff.waitingPost}</b> · Đã đăng: <b>${aff.posted}</b></span>`;
-          const st = d.story;
-          const storyHtml = `<span class="tiny">Đề tài mới: <b>${st.newTopics}</b> · Đang sản xuất: <b>${st.inProduction}</b> · Hoàn thành: <b>${st.completed}</b></span>`;
-          const shop = d.shop;
-          const shopHtml = shop.totalVisits || shop.totalClicks
-            ? `<span class="tiny">Lượt truy cập web: <b>${fmtNum(shop.totalVisits)}</b> · Lượt click SP: <b>${fmtNum(shop.totalClicks)}</b></span><span class="tiny">Click theo nền tảng: ${Object.entries(shop.clicksByPlatform || {}).map(([k, v]) => `${escapeHtml(k)} ${v}`).join(" · ") || "—"}</span>`
-            : noData;
-          const nicheHtml = d.niches && d.niches.length
-            ? d.niches.map((n) => `<span class="tiny">${escapeHtml(n.niche)}: <b>${n.count}</b> SP</span>`).join("")
-            : noData;
-          const wh = d.warehouse;
-          const whHtml = `<span class="tiny">Tổng SP trong kho: <b>${wh.total}</b> · SP mới kỳ này: <b>${wh.newInRange}</b></span><span class="tiny">Trạng thái: ${Object.entries(wh.byStatus || {}).map(([k, v]) => `${escapeHtml(k)} ${v}`).join(" · ")}</span>`;
-          box.innerHTML = [
-            block("📺 KÊNH", channelHtml),
-            block("🛒 AFF", affHtml),
-            block("🎙️ STORY", storyHtml),
-            block("🌐 SHOP", shopHtml),
-            block("🧭 NGÁCH", nicheHtml),
-            block("📦 KHO", whHtml),
+        const summary = $("#opsSummary");
+        const noData = '<span class="tiny">chưa có dữ liệu</span>';
+        const block = (title, color, inner, wide) => `<div class="card" style="text-align:left;${wide ? "grid-column:1/-1;" : ""}"><span style="font-weight:700;color:${color};">${title}</span><div style="margin-top:6px;" class="field-stack">${inner}</div></div>`;
+        let d = null;
+        let snaps = null;
+        try { d = await api(`/api/ops-stats?range=${opsRange}`); } catch { d = null; }
+        if (!d) { box.innerHTML = '<div class="empty">Chưa tải được số vận hành.</div>'; if (summary) summary.innerHTML = ""; return; }
+        try { const sd = await api("/api/channels/snapshots?platform=tiktok"); snaps = sd.snapshots || []; } catch { snaps = null; }
+
+        const wh = d.warehouse || {};
+        const shop = d.shop || {};
+        const niches = opsByNiche(d);
+
+        /* Hàng thẻ tổng kết đầu khối */
+        if (summary) {
+          const sumCard = (label, value, color) => `<div class="card"><span class="muted">${label}</span><strong style="color:${color};">${value}</strong></div>`;
+          summary.innerHTML = [
+            sumCard("Tổng SP kho", fmtNum(wh.total || 0), "#db2777"),
+            sumCard("SP mới trong kỳ", fmtNum(wh.newInRange || 0), "#16a34a"),
+            sumCard("Số ngách", fmtNum((d.niche && d.niche.totalNiches) != null ? d.niche.totalNiches : niches.filter((n) => n.niche !== "Chưa phân ngách").length), "#16a34a"),
+            sumCard("Kịch bản YTB đã có", d.story && d.story.queue ? fmtNum(d.story.queue.withScript) : "—", "#d97706"),
+            sumCard("SP chờ duyệt", fmtNum(wh.pending || 0), "#f59e0b"),
+            sumCard("Click shop", fmtNum(shop.totalClicks || 0), "#0ea5e9"),
           ].join("");
-        } catch { box.innerHTML = '<div class="empty">Chưa tải được số vận hành.</div>'; }
+        }
+
+        /* 📺 KÊNH (tím) */
+        const latest = opsChannelLatest(d);
+        const growthMap = (d.channel && d.channel.followerGrowth) || null;
+        const growth = growthMap ? (growthMap.tiktok != null ? growthMap.tiktok : null) : (d.channel && d.channel.growth != null ? d.channel.growth : null);
+        let channelHtml;
+        if (latest || (snaps && snaps.length)) {
+          const head = latest
+            ? `<span class="tiny">Follow: <b>${fmtNum(latest.followers)}</b> · Video: <b>${fmtNum(latest.video_count)}</b> · Like: <b>${fmtNum(latest.total_likes)}</b> · View: <b>${fmtNum(latest.total_views)}</b></span><span class="tiny">Tăng follow trong kỳ: <b>${growth == null ? "chưa đủ 2 mốc để tính" : (growth >= 0 ? "+" : "") + fmtNum(growth)}</b> · Mốc gần nhất: ${fmtWhen(latest.created_at)} (${escapeHtml(latest.source || "")})</span>`
+            : "";
+          const chrono = snaps ? [...snaps].reverse() : [];
+          const chart = chrono.length ? opsVChart(chrono.map((s) => ({ label: fmtDay(s.created_at), value: s.followers || 0 })), "#7c3aed") : "";
+          channelHtml = head + chart;
+        } else channelHtml = noData;
+
+        /* 🛒 AFF (xanh dương) — phễu SP theo trạng thái kho + tiến độ dự án */
+        const aff = d.aff || {};
+        const byStatus = wh.byStatus || {};
+        const funnelSteps = ["Chưa tạo", "Đã tạo", "Chờ đăng", "Đã đăng"];
+        const funnel = funnelSteps.map((s) => ({ label: s, value: byStatus[s] || 0 }));
+        const funnelTotal = funnel.reduce((sum, i) => sum + i.value, 0);
+        const affCompletedProjects = (aff.projectsByStatus && aff.projectsByStatus.completed) || 0;
+        const affHtml = `<span class="tiny">Dự án AFF mới trong kỳ: <b>${fmtNum(aff.projectsInRange || 0)}</b> · SP đã đăng: <b>${fmtNum(aff.productsPosted != null ? aff.productsPosted : (byStatus["Đã đăng"] || 0))}</b> · Dự án AFF hoàn thành: <b>${fmtNum(affCompletedProjects)}</b></span>`
+          + (funnelTotal ? opsHChart(funnel, "#2563eb") : noData);
+
+        /* 🎙️ STORY / KỊCH BẢN YTB (hổ phách) — từ hàng đợi Sheet KichBanYTB */
+        const st = d.story || {};
+        let storyHtml;
+        if (!st.queue) {
+          storyHtml = `<span class="tiny" style="color:#d97706;">⚠️ Chưa đọc được hàng đợi YTB — cần deploy bản Apps Script mới nhất trên Sheet (bản có action listContentQueueAll).</span><span class="tiny">Phía app: dự án Story mới trong kỳ: <b>${fmtNum(st.projectsInRange || 0)}</b> · Tạo từ hàng đợi Sheet: <b>${fmtNum(st.fromSheetQueue || 0)}</b></span>`;
+        } else {
+          const q = st.queue;
+          const statusOrder = ["Chờ viết", "Đã viết - Chờ duyệt", "Đã duyệt", "Đã xong"];
+          const statusKeys = [...statusOrder.filter((k) => k in q.byStatus), ...Object.keys(q.byStatus).filter((k) => !statusOrder.includes(k))];
+          const styleItems = Object.entries(q.byStyle || {}).map(([k, v]) => ({ label: k, value: v })).sort((a, b) => b.value - a.value);
+          storyHtml = `<span class="tiny">Tổng đề tài: <b>${fmtNum(q.total)}</b> · Đã có kịch bản: <b>${fmtNum(q.withScript)}</b> · Chưa có kịch bản: <b>${fmtNum(q.total - q.withScript)}</b></span>`
+            + (statusKeys.length ? `<span class="tiny" style="font-weight:700;">Theo trạng thái hàng đợi</span>` + opsVChart(statusKeys.map((k) => ({ label: k, value: q.byStatus[k] })), "#d97706") : "")
+            + (styleItems.length ? `<span class="tiny" style="font-weight:700;">Theo phong cách / chủ đề</span>` + opsHChart(styleItems, "#b45309") : "");
+        }
+
+        /* 🌐 SHOP (xanh trời) */
+        const visits = shop.totalVisits || 0;
+        const clicks = shop.totalClicks || 0;
+        const shopHtml = (visits || clicks)
+          ? `<span class="tiny">Lượt truy cập web: <b>${fmtNum(visits)}</b> · Lượt click SP: <b>${fmtNum(clicks)}</b></span>` + opsVChart([{ label: "Truy cập", value: visits }, { label: "Click SP", value: clicks }], "#0ea5e9") + '<span class="tiny">Tổng lũy kế toàn thời gian (bộ đếm chưa tách theo kỳ).</span>'
+          : noData;
+
+        /* 🧭 NGÁCH (xanh lá) — donut tỉ lệ + bảng chi tiết */
+        let nicheHtml;
+        const nicheTotalAll = niches.reduce((sum, n) => sum + (n.total || 0), 0);
+        if (niches.length && nicheTotalAll) {
+          const donutItems = niches.map((n) => ({ label: n.niche, value: n.total || 0 }));
+          const legend = niches.map((n, idx) => `<span class="tiny" style="display:inline-flex;align-items:center;gap:5px;margin-right:10px;"><span style="width:10px;height:10px;border-radius:3px;background:${OPS_PALETTE[idx % OPS_PALETTE.length]};display:inline-block;"></span>${escapeHtml(n.niche)}: <b>${fmtPct(nicheTotalAll ? (n.total / nicheTotalAll) * 100 : 0)}</b></span>`).join("");
+          const rows = niches.map((n) => {
+            const share = nicheTotalAll ? (n.total / nicheTotalAll) * 100 : 0;
+            const base = n.total - n.newInRange;
+            const growthTxt = base > 0 ? fmtPct((n.newInRange / base) * 100) : "—";
+            const badge = n.newInRange > 0
+              ? '<span class="pill" style="background:#16a34a;color:#fff;">Mới</span>'
+              : '<span class="pill" style="background:#6b7280;color:#fff;">Cũ</span>';
+            return `<tr><td>${escapeHtml(n.niche)}</td><td><b>${fmtNum(n.total)}</b></td><td>${fmtNum(n.newInRange)}</td><td>${fmtPct(share)}</td><td>${growthTxt}</td><td>${badge}</td></tr>`;
+          }).join("");
+          nicheHtml = `<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;"><div>${opsDonut(donutItems)}</div><div style="flex:1;min-width:220px;" class="field-stack"><span class="tiny">Tổng số ngách: <b>${fmtNum((d.niche && d.niche.totalNiches) != null ? d.niche.totalNiches : niches.filter((n) => n.niche !== "Chưa phân ngách").length)}</b> · Tổng SP đã phân ngách: <b>${fmtNum(nicheTotalAll)}</b></span><span>${legend}</span></div></div>`
+            + `<div style="overflow-x:auto;"><table class="table"><thead><tr><th>Ngách</th><th>Tổng SP</th><th>Mới trong kỳ</th><th>Tỉ lệ %</th><th>Tăng trưởng kỳ</th><th>Nhãn</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        } else nicheHtml = noData;
+
+        /* 📦 KHO & THAO TÁC SP (hồng) */
+        const ops = wh.operations || null;
+        let warehouseHtml = `<span class="tiny">Tổng SP trong kho: <b>${fmtNum(wh.total || 0)}</b> · SP mới trong kỳ: <b>${fmtNum(wh.newInRange || 0)}</b> · Chờ duyệt vào kho: <b>${fmtNum(wh.pending || 0)}</b></span>`;
+        const statusItems = Object.entries(byStatus).map(([k, v]) => ({ label: k, value: v }));
+        warehouseHtml += statusItems.length ? `<span class="tiny" style="font-weight:700;">Theo trạng thái kho</span>` + opsVChart(statusItems, "#db2777") : "";
+        if (ops) {
+          const opItems = [];
+          if (ops.withScript != null) {
+            opItems.push({ label: "Đã lên kịch bản", value: ops.withScript || 0 }, { label: "Chưa lên kịch bản", value: ops.withoutScript || 0 });
+          }
+          opItems.push({ label: "Đã tạo dự án", value: ops.withProject || 0 }, { label: "Chưa tạo dự án", value: ops.withoutProject || 0 });
+          warehouseHtml += `<span class="tiny" style="font-weight:700;">Phễu thao tác sản phẩm</span>` + opsHChart(opItems, "#db2777");
+          if (ops.withScript == null) warehouseHtml += '<span class="tiny">⚠️ Chưa đọc được Sheet — cần đồng bộ Google Sheet để có số kịch bản (script_text).</span>';
+        }
+        warehouseHtml += `<span class="tiny">✅ SP tạo thành công: <b>${fmtNum(aff.productsCompleted || 0)}</b> SP đã có video/trạng thái “Đã tạo” · <b>${fmtNum(affCompletedProjects)}</b> dự án AFF hoàn thành</span>`;
+        const failed = aff.failedProjects || [];
+        warehouseHtml += failed.length
+          ? `<span class="tiny" style="font-weight:700;color:#dc2626;">❌ SP / dự án lỗi (${failed.length}):</span>` + failed.map((f) => `<span class="tiny" style="color:#dc2626;">• ${escapeHtml(f.title || f.id)} — ${escapeHtml(f.error || "lỗi không rõ")}</span>`).join("")
+          : '<span class="tiny">✅ Không có lỗi trong kỳ.</span>';
+
+        box.innerHTML = [
+          block("📺 KÊNH", "#7c3aed", channelHtml),
+          block("🛒 AFF", "#2563eb", affHtml),
+          block("🎙️ STORY / KỊCH BẢN YTB", "#d97706", storyHtml),
+          block("🌐 SHOP", "#0ea5e9", shopHtml),
+          block("🧭 NGÁCH", "#16a34a", nicheHtml, true),
+          block("📦 KHO & THAO TÁC SP", "#db2777", warehouseHtml, true),
+        ].join("");
       }
 
       /* ---------- Bindings cho các mục VIP ---------- */
