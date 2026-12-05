@@ -36,6 +36,7 @@ import {
   fetchProductsFromSheet,
   fetchRowsMissingItemId,
   fillSheetRowFields,
+  type SheetPushUpdate,
   type SheetRowFill,
   isProductSheetConfigured,
   logProductClick,
@@ -3097,7 +3098,7 @@ async function handleManualFillProduct(req: IncomingMessage, res: ServerResponse
 // must not be hidden from the caller.
 async function syncProductsWithSheet(
   ownerEmail: string,
-): Promise<{ pulled: number; pushed: number; pruned: number; pushError: string | null }> {
+): Promise<{ pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[] }> {
   let pulled = 0;
   const sheetRows = await fetchProductsFromSheet();
   // Google Sheets cells that look like plain numbers (e.g. a price typed as
@@ -3195,7 +3196,7 @@ async function syncProductsWithSheet(
   } catch (error) {
     pushError = error instanceof Error ? error.message : "Đẩy trạng thái lên Sheet thất bại";
   }
-  return { pulled, pushed, pruned, pushError };
+  return { pulled, pushed, pruned, pushError, sheetItemIds: [...sheetItemIds] };
 }
 
 // ---- Plan Project VIP (05/12/2026): channels, Claude requests, product
@@ -3276,6 +3277,34 @@ function productCompleteness(p: NonNullable<ReturnType<typeof getProduct>>): str
   return missing;
 }
 
+/** Full Sheet row for one product — used when a product must EXIST on the
+ *  Sheet (approval from the pending gate, sync backfill), not just have its
+ *  progress fields updated. The Apps Script appends a new row when the
+ *  item_id isn't on the Sheet yet, so every field the app holds goes along.
+ *  (script_text is not sent: the app DB doesn't store it — it lives only on
+ *  the Sheet, column Q.) */
+function fullSheetUpdateForProduct(p: NonNullable<ReturnType<typeof getProduct>>): SheetPushUpdate {
+  return {
+    item_id: p.item_id,
+    product_name: p.product_name,
+    shop_name: p.shop_name ?? undefined,
+    original_url: p.original_url ?? undefined,
+    affiliate_url: p.affiliate_url ?? undefined,
+    variation: p.variation ?? undefined,
+    price_reference: p.price_reference ?? undefined,
+    commission_type: p.commission_type ?? undefined,
+    key_points: p.key_points ?? undefined,
+    status: p.status?.trim() ? p.status : "Chưa tạo",
+    video_file: p.video_file ?? undefined,
+    tiktok_post_url: p.tiktok_post_url ?? undefined,
+    views_clicks_orders: p.views_clicks_orders ?? undefined,
+    commission: p.commission ?? undefined,
+    image_url: p.image_url ?? undefined,
+    category: p.category ?? undefined,
+    niche: p.niche ?? undefined,
+  };
+}
+
 async function handleApproveProduct(req: IncomingMessage, res: ServerResponse, productId: string) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -3294,7 +3323,32 @@ async function handleApproveProduct(req: IncomingMessage, res: ServerResponse, p
     return;
   }
   const updated = updateProduct(product.id, { approval_state: "main" });
-  sendJson(res, 200, { ok: true, product: productToJson(updated) });
+  const finalProduct = updated ?? product;
+  // The Sheet is the warehouse of record — an approved product must exist
+  // there too, not only in the app DB (previously this handler never wrote
+  // to the Sheet at all, so approved products silently never appeared in
+  // it). A Sheet failure must NOT roll back the approval — the sync
+  // backfill in handleSyncProducts retries missing rows later — so it is
+  // reported in the response and the UI warns instead of claiming success.
+  let sheetSync: "ok" | "failed" = "ok";
+  let sheetError: string | undefined;
+  try {
+    await pushProductUpdatesToSheet([fullSheetUpdateForProduct(finalProduct)]);
+  } catch (error) {
+    sheetSync = "failed";
+    sheetError = error instanceof Error ? error.message : "Ghi sang Google Sheet thất bại";
+    console.warn(`Approve product ${product.id}: Sheet push failed: ${sheetError}`);
+  }
+  const webWarning = finalProduct.affiliate_url?.trim()
+    ? undefined
+    : "Chưa có link affiliate nên sản phẩm chưa hiển thị trên web công khai — bổ sung link affiliate ở phần sửa sản phẩm.";
+  sendJson(res, 200, {
+    ok: true,
+    product: productToJson(finalProduct),
+    sheetSync,
+    ...(sheetError ? { sheetError } : {}),
+    ...(webWarning ? { webWarning } : {}),
+  });
   void triggerVercelShopRebuild();
 }
 
@@ -3582,12 +3636,17 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
     itemId,
     productName,
     shopName: body.shopName ? String(body.shopName) : null,
-    originalUrl: body.originalUrl ? String(body.originalUrl) : null,
+    // sourceUrl is the name the bridge connector doc has always used for the
+    // product's source link — accept it as an alias of originalUrl so links
+    // Muse sends stop falling on the floor.
+    originalUrl: body.originalUrl ? String(body.originalUrl) : body.sourceUrl ? String(body.sourceUrl) : null,
     affiliateUrl: body.affiliateUrl ? String(body.affiliateUrl) : null,
     variation: body.variation ? String(body.variation) : null,
     priceReference: body.priceReference ? String(body.priceReference) : null,
     commissionType: body.commissionType ? String(body.commissionType) : null,
-    keyPoints: body.keyPoints ? String(body.keyPoints) : null,
+    // Same story for sales evidence: the doc's salesNote lands in key_points
+    // (Sheet column I) when no explicit keyPoints were sent.
+    keyPoints: body.keyPoints ? String(body.keyPoints) : body.salesNote ? String(body.salesNote) : null,
     imageUrl: body.imageUrl ? String(body.imageUrl) : null,
     category: body.category ? String(body.category) : null,
     niche: body.niche ? String(body.niche) : null,
@@ -3603,14 +3662,30 @@ async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
     sendJson(res, 400, { error: "Chưa cấu hình PRODUCT_SHEET_SYNC_URL / PRODUCT_SHEET_SECRET trong .env.local" });
     return;
   }
-  let result: { pulled: number; pushed: number; pruned: number; pushError: string | null };
+  let result: { pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[] };
   try {
     result = await syncProductsWithSheet(user.email);
   } catch (error) {
     sendJson(res, 502, { error: error instanceof Error ? error.message : "Đồng bộ Google Sheet thất bại (lấy dữ liệu)" });
     return;
   }
-  sendJson(res, 200, { ok: true, ...result, products: listProducts(user.email) });
+  // Tự vá: sản phẩm đã ở kho chính (approval_state='main') trong app nhưng
+  // item_id chưa có trên Sheet — vd sản phẩm được duyệt trước khi việc duyệt
+  // biết ghi sang Sheet. Đẩy đầy đủ dữ liệu sang (Apps Script tự thêm dòng
+  // mới). Lỗi ở bước này không được làm hỏng kết quả đồng bộ chính.
+  let sheetBackfilled = 0;
+  try {
+    const onSheet = new Set(result.sheetItemIds);
+    const missing = listProducts(user.email).filter((p) => p.approval_state === "main" && !onSheet.has(p.item_id));
+    if (missing.length) {
+      sheetBackfilled = await pushProductUpdatesToSheet(missing.map((p) => fullSheetUpdateForProduct(p)));
+    }
+  } catch (error) {
+    console.warn("Sync backfill to Sheet failed:", error instanceof Error ? error.message : error);
+    sheetBackfilled = 0;
+  }
+  const { sheetItemIds: _sheetItemIds, ...syncResult } = result;
+  sendJson(res, 200, { ok: true, ...syncResult, sheetBackfilled, products: listProducts(user.email) });
   void triggerVercelShopRebuild();
 }
 
