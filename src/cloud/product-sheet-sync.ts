@@ -193,6 +193,31 @@ export async function fetchPendingContentQueue(): Promise<ContentQueueItem[]> {
   return data.items ?? [];
 }
 
+export interface FullContentQueueItem {
+  row: number;
+  ma?: string;
+  deTai: string;
+  doDai?: string;
+  phongCach?: string;
+  /** Cột F — trạng thái hàng đợi ("Chờ viết", "Đã viết - Chờ duyệt",
+   * "Đã duyệt", "Đã xong"…); blank means not started. */
+  trangThai?: string;
+  /** Cột G có kịch bản hay chưa. */
+  hasScript: boolean;
+  /** Cột H — id dự án app đã tạo từ đề tài này (nếu có). */
+  projectId?: string;
+  /** Cột I — link video đã đăng (nếu có). */
+  videoLink?: string;
+}
+
+/** EVERY row of the "KichBanYTB" tab (all statuses, not just pending) —
+ * powers the ops-statistics Story section. Needs the Apps Script build with
+ * the `listContentQueueAll` action deployed on the Sheet. */
+export async function fetchAllContentQueue(): Promise<FullContentQueueItem[]> {
+  const data = await postAction<{ items?: FullContentQueueItem[] }>("listContentQueueAll");
+  return data.items ?? [];
+}
+
 export interface SheetRowMissingItemId {
   row: number;
   product_name: string;
