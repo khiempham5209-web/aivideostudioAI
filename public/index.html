@@ -1328,6 +1328,27 @@
         display: grid;
       }
 
+      /* Full-screen "server is starting" wait state — sits above both the
+         boot splash (z 200) and the login screen (z 100) so a booting
+         backend is never mistaken for a logged-out / empty-account state. */
+      .server-wait-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 300;
+        display: none;
+        place-items: center;
+        padding: 22px;
+        background:
+          radial-gradient(circle at 24% 18%, rgba(124, 58, 237, 0.28), transparent 34%),
+          radial-gradient(circle at 78% 22%, rgba(34, 211, 238, 0.16), transparent 30%),
+          rgba(7, 10, 16, 0.96);
+        backdrop-filter: blur(20px);
+      }
+
+      .server-wait-screen.show {
+        display: grid;
+      }
+
       .login-card {
         width: min(520px, 100%);
         border: 1px solid var(--line);
@@ -1985,6 +2006,15 @@
       <div style="text-align:center;">
         <div style="font-size:32px;">▶</div>
         <p class="muted" style="margin-top:12px;">Đang kiểm tra đăng nhập...</p>
+      </div>
+    </div>
+    <div id="serverWaitScreen" class="server-wait-screen">
+      <div class="login-card" style="text-align:center;">
+        <div style="font-size:34px;">⏳</div>
+        <h2 style="margin-top:10px;">Máy chủ đang khởi động</h2>
+        <p class="muted" style="margin-top:10px;">Render miễn phí cần 1–3 phút để khởi động sau mỗi lần cập nhật hoặc sau khi ngủ. Đang tự kết nối lại — bạn không cần tải lại trang, app sẽ tự vào khi máy chủ sẵn sàng.</p>
+        <p class="tiny muted" id="serverWaitStatus" style="margin-top:14px;">Đang thử kết nối…</p>
+        <button class="btn primary" id="serverWaitRetryButton" type="button" style="display:none;">Thử lại</button>
       </div>
     </div>
     <section class="login-screen" id="loginScreen">
@@ -4121,7 +4151,13 @@
         } else {
           data = { error: (text || resp.statusText || "").slice(0, 300) };
         }
-        if (!resp.ok) throw data;
+        if (!resp.ok) {
+          // Keep the HTTP status on the thrown object so callers can tell a
+          // gateway/boot failure (502/503/504 — server still starting) apart
+          // from a real application error (401, 400, ...).
+          data.status = resp.status;
+          throw data;
+        }
         return data;
       }
 
@@ -4656,6 +4692,125 @@
         state.editingProductId = "";
       }
 
+      // ---- Server-starting wait state ----
+      // The backend runs on Render's free tier: after every deploy (or an
+      // idle sleep) it needs 1-3 minutes to boot, Postgres cold start
+      // included. During that window the boot-time fetches below fail with a
+      // network error, a timeout, or a 502/503/504 from the platform edge.
+      // Those failures used to fall through to the account picker, which
+      // rendered its "Chưa có tài khoản nào" empty state — looking exactly
+      // like the owner's account had vanished when the server was fine and
+      // merely still starting. The helpers here tell the two situations
+      // apart: a server-starting failure shows an honest waiting overlay
+      // and retries on its own; a reachable server's real answer (e.g.
+      // /api/me 200 with authenticated:false, or a genuine 401) goes
+      // straight to the normal flow and never enters the retry loop.
+      const SERVER_WAIT_RETRY_MS = 5000;
+      const SERVER_WAIT_MAX_MS = 3 * 60 * 1000;
+      const serverWaitUi = { visible: false, startedAt: 0, attempts: 0, tickTimer: 0, manualWaiters: [], exhausted: false };
+
+      function isServerStartingError(error) {
+        if (!error) return false;
+        if (error instanceof TypeError) return true; // fetch() itself rejected — server unreachable
+        if (error.name === "AbortError") return true; // per-attempt timeout below
+        return [502, 503, 504].includes(error.status); // platform edge answering for a booting backend
+      }
+
+      function sleepMs(ms) {
+        return new Promise((resolve) => window.setTimeout(resolve, ms));
+      }
+
+      // api() with a hard per-attempt timeout, so a connection that hangs
+      // (instead of failing fast) still counts as one failed attempt.
+      function apiWithTimeout(url, timeoutMs = 12000) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+        return api(url, { signal: controller.signal }).finally(() => window.clearTimeout(timer));
+      }
+
+      function updateServerWaitStatus() {
+        const el = $("#serverWaitStatus");
+        if (!el || !serverWaitUi.visible || serverWaitUi.exhausted) return;
+        const elapsedSec = Math.max(0, Math.round((Date.now() - serverWaitUi.startedAt) / 1000));
+        el.textContent = `Đã thử ${serverWaitUi.attempts} lần · đã chờ ${elapsedSec} giây…`;
+      }
+
+      function showServerWaitScreen() {
+        const screen = $("#serverWaitScreen");
+        if (!screen) return;
+        if (!serverWaitUi.visible) {
+          serverWaitUi.visible = true;
+          serverWaitUi.startedAt = Date.now();
+          screen.classList.add("show");
+          window.clearInterval(serverWaitUi.tickTimer);
+          serverWaitUi.tickTimer = window.setInterval(updateServerWaitStatus, 1000);
+        }
+        serverWaitUi.exhausted = false;
+        const retryButton = $("#serverWaitRetryButton");
+        if (retryButton) retryButton.style.display = "none";
+        updateServerWaitStatus();
+      }
+
+      function hideServerWaitScreen() {
+        const screen = $("#serverWaitScreen");
+        if (screen) screen.classList.remove("show");
+        serverWaitUi.visible = false;
+        serverWaitUi.exhausted = false;
+        serverWaitUi.attempts = 0;
+        window.clearInterval(serverWaitUi.tickTimer);
+        serverWaitUi.tickTimer = 0;
+      }
+
+      function showServerWaitExhausted() {
+        serverWaitUi.exhausted = true;
+        const el = $("#serverWaitStatus");
+        if (el) el.textContent = "Máy chủ vẫn chưa phản hồi sau 3 phút. Kiểm tra kết nối mạng rồi bấm \"Thử lại\".";
+        const retryButton = $("#serverWaitRetryButton");
+        if (retryButton) retryButton.style.display = "";
+      }
+
+      function waitForServerWaitManualRetry() {
+        return new Promise((resolve) => serverWaitUi.manualWaiters.push(resolve));
+      }
+
+      $("#serverWaitRetryButton")?.addEventListener("click", () => {
+        serverWaitUi.startedAt = Date.now();
+        showServerWaitScreen();
+        serverWaitUi.manualWaiters.splice(0).forEach((resolve) => resolve());
+      });
+
+      // Runs a boot/login fetch. While it fails with a server-starting
+      // error, shows the waiting overlay and retries every ~5s for up to
+      // ~3 minutes; after that it parks on the manual "Thử lại" button
+      // (fresh 3-minute budget per click) — the promise simply stays
+      // pending, so callers never render a fake logged-out/empty state.
+      // Success and genuine server answers pass straight through.
+      async function withServerWaitRetry(fn) {
+        let budgetStart = Date.now();
+        for (;;) {
+          try {
+            const result = await fn();
+            hideServerWaitScreen();
+            return result;
+          } catch (error) {
+            if (!isServerStartingError(error)) {
+              hideServerWaitScreen();
+              throw error;
+            }
+            serverWaitUi.attempts += 1;
+            showServerWaitScreen();
+            setServer(false, "Server đang khởi động…");
+            if (Date.now() - budgetStart >= SERVER_WAIT_MAX_MS) {
+              showServerWaitExhausted();
+              await waitForServerWaitManualRetry();
+              budgetStart = Date.now();
+              continue;
+            }
+            await sleepMs(SERVER_WAIT_RETRY_MS);
+          }
+        }
+      }
+
       function showLogin(me) {
         $("#loginScreen").classList.add("show");
         const authBase = location.protocol === "file:" ? "http://127.0.0.1:8787" : "";
@@ -4685,7 +4840,15 @@
 
       async function loadLocalAccounts() {
         try {
-          const data = await api("/api/auth/local/accounts");
+          // While the server is still starting, wait + retry instead of
+          // letting the picker sit empty (or worse, rendering the genuine
+          // "Chưa có tài khoản nào" state for what is really a boot window).
+          // file:// mode has no server at all — keep the old best-effort
+          // behaviour there. A successful response with zero accounts is a
+          // genuine empty list and renders exactly as before.
+          const data = location.protocol === "file:"
+            ? await api("/api/auth/local/accounts")
+            : await withServerWaitRetry(() => apiWithTimeout("/api/auth/local/accounts"));
           const list = $("#localAccountList");
           const accounts = data.accounts || [];
           if (!accounts.length) {
@@ -11788,7 +11951,11 @@
           return;
         }
         try {
-          const me = await api("/api/me");
+          // Retry through the Render boot window (network error / timeout /
+          // 502-503-504) behind the "Máy chủ đang khởi động" overlay. A
+          // reachable server answers 200 here — authenticated or not — and
+          // continues the normal flow below immediately.
+          const me = await withServerWaitRetry(() => apiWithTimeout("/api/me"));
           setServer(true, "Server online");
           state.webRenderDisabled = Boolean(me.webRenderDisabled);
           state.desktopDownloadUrl = me.desktopDownloadUrl || "";
