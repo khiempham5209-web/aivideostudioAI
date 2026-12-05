@@ -30,6 +30,7 @@ import {
   type SweepItem,
 } from "./cloud/storage-classes.js";
 import {
+  addContentQueueRowToSheet,
   fetchAllContentQueue,
   fetchContentQueueRowScript,
   fetchPendingContentQueue,
@@ -112,6 +113,7 @@ import {
   setGoogleRefreshToken,
   listProducts,
   getProduct,
+  getProductByItemId,
   listPublicProducts,
   listPublicProductsLive,
   incrementProductClicks,
@@ -3098,7 +3100,7 @@ async function handleManualFillProduct(req: IncomingMessage, res: ServerResponse
 // must not be hidden from the caller.
 async function syncProductsWithSheet(
   ownerEmail: string,
-): Promise<{ pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[] }> {
+): Promise<{ pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[]; sheetRowsLite: Array<{ item_id: string; product_name: string }> }> {
   let pulled = 0;
   const sheetRows = await fetchProductsFromSheet();
   // Google Sheets cells that look like plain numbers (e.g. a price typed as
@@ -3112,10 +3114,12 @@ async function syncProductsWithSheet(
     return typeof v === "number" ? String(v) : String(v).trim();
   };
   const sheetItemIds = new Set<string>();
+  const sheetRowsLite: Array<{ item_id: string; product_name: string }> = [];
   for (const row of sheetRows) {
     const itemId = asText(row.item_id);
     if (!itemId) continue;
     sheetItemIds.add(itemId);
+    sheetRowsLite.push({ item_id: itemId, product_name: asText(row.product_name) ?? "" });
     upsertProductFromSheet(ownerEmail, {
       item_id: itemId,
       product_name: asText(row.product_name),
@@ -3181,22 +3185,16 @@ async function syncProductsWithSheet(
       // classified into a ngách inside the app should reach the Sheet even
       // while it is still "Chưa tạo" (the write itself is idempotent).
       .filter((p) => p.status !== "Chưa tạo" || p.video_file || p.tiktok_post_url || p.image_url || p.price_reference || p.niche)
-      .map((p) => ({
-        item_id: p.item_id,
-        status: p.status,
-        video_file: p.video_file ?? undefined,
-        tiktok_post_url: p.tiktok_post_url ?? undefined,
-        views_clicks_orders: p.views_clicks_orders ?? undefined,
-        commission: p.commission ?? undefined,
-        image_url: p.image_url ?? undefined,
-        price_reference: p.price_reference ?? undefined,
-        niche: p.niche ?? undefined,
-      }));
+      // Full row, not just the progress fields: rows the Apps Script
+      // appended during the limited-field era (name/shop/links/category
+      // blank) get healed by this same push, since the script now writes
+      // every field it is sent for an existing row too.
+      .map((p) => fullSheetUpdateForProduct(p));
     pushed = await pushProductUpdatesToSheet(pushUpdates);
   } catch (error) {
     pushError = error instanceof Error ? error.message : "Đẩy trạng thái lên Sheet thất bại";
   }
-  return { pulled, pushed, pruned, pushError, sheetItemIds: [...sheetItemIds] };
+  return { pulled, pushed, pruned, pushError, sheetItemIds: [...sheetItemIds], sheetRowsLite };
 }
 
 // ---- Plan Project VIP (05/12/2026): channels, Claude requests, product
@@ -3655,6 +3653,80 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
   sendJson(res, 201, { ok: true, product });
 }
 
+/** Data repair from Claude's side: the first batch of bridge-created
+ *  products lost their source link (the connector doc's field names didn't
+ *  match the handler), so their DB rows — and therefore their Sheet rows —
+ *  sit there with no original_url/shop/category. Muse re-finds the real
+ *  values and patches them here; the patched row is pushed to the Sheet
+ *  immediately so both stores agree. Only fields actually sent are touched. */
+async function handleBridgePatchProduct(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const itemId = String(body.itemId ?? "").trim();
+  if (!itemId) {
+    sendJson(res, 400, { error: "itemId là bắt buộc" });
+    return;
+  }
+  const product = getProductByItemId(itemId);
+  if (!product) {
+    sendJson(res, 404, { error: "Không tìm thấy sản phẩm với itemId này" });
+    return;
+  }
+  const updates: Partial<Omit<NonNullable<ReturnType<typeof getProduct>>, "id" | "owner_email" | "created_at">> = {};
+  if (body.originalUrl) updates.original_url = String(body.originalUrl);
+  if (body.affiliateUrl) updates.affiliate_url = String(body.affiliateUrl);
+  if (body.shopName) updates.shop_name = String(body.shopName);
+  if (body.productName) updates.product_name = String(body.productName);
+  if (body.category) updates.category = String(body.category);
+  if (body.niche) updates.niche = String(body.niche);
+  if (body.imageUrl) updates.image_url = String(body.imageUrl);
+  if (body.priceReference) updates.price_reference = String(body.priceReference);
+  const updated = Object.keys(updates).length ? (updateProduct(product.id, updates) ?? product) : product;
+  let sheetSync: "ok" | "failed" = "ok";
+  let sheetError: string | undefined;
+  try {
+    await pushProductUpdatesToSheet([fullSheetUpdateForProduct(updated)]);
+  } catch (error) {
+    sheetSync = "failed";
+    sheetError = error instanceof Error ? error.message : "Ghi sang Google Sheet thất bại";
+    console.warn(`Bridge patch product ${itemId}: Sheet push failed: ${sheetError}`);
+  }
+  sendJson(res, 200, { ok: true, product: updated, sheetSync, ...(sheetError ? { sheetError } : {}) });
+}
+
+/** Muse delivers a finished Story script: appends a real row to the
+ *  KichBanYTB tab (status "Đã viết") instead of only leaving the script in
+ *  a request note the owner then has to copy by hand. When the story_key
+ *  request id comes along, the request is closed here too. */
+async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const topic = String(body.topic ?? "").trim();
+  const script = String(body.script ?? "").trim();
+  if (!topic || !script) {
+    sendJson(res, 400, { error: "topic và script là bắt buộc" });
+    return;
+  }
+  let row: number;
+  try {
+    row = await addContentQueueRowToSheet({
+      topic,
+      script,
+      style: body.style ? String(body.style) : "",
+      length: body.length ? String(body.length) : "",
+    });
+  } catch (error) {
+    sendJson(res, 502, { error: error instanceof Error ? error.message : "Ghi kịch bản sang Google Sheet thất bại" });
+    return;
+  }
+  const requestId = typeof body.requestId === "string" ? body.requestId : "";
+  const request = requestId ? getClaudeRequest(requestId) : undefined;
+  if (request && request.kind === "story_key") {
+    updateClaudeRequest(request.id, { status: "done", result_note: `Đã ghi vào tab KichBanYTB dòng ${row}` });
+  }
+  sendJson(res, 201, { ok: true, row });
+}
+
 async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -3662,21 +3734,30 @@ async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
     sendJson(res, 400, { error: "Chưa cấu hình PRODUCT_SHEET_SYNC_URL / PRODUCT_SHEET_SECRET trong .env.local" });
     return;
   }
-  let result: { pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[] };
+  let result: { pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[]; sheetRowsLite: Array<{ item_id: string; product_name: string }> };
   try {
     result = await syncProductsWithSheet(user.email);
   } catch (error) {
     sendJson(res, 502, { error: error instanceof Error ? error.message : "Đồng bộ Google Sheet thất bại (lấy dữ liệu)" });
     return;
   }
-  // Tự vá: sản phẩm đã ở kho chính (approval_state='main') trong app nhưng
-  // item_id chưa có trên Sheet — vd sản phẩm được duyệt trước khi việc duyệt
-  // biết ghi sang Sheet. Đẩy đầy đủ dữ liệu sang (Apps Script tự thêm dòng
-  // mới). Lỗi ở bước này không được làm hỏng kết quả đồng bộ chính.
+  // Tự vá: sản phẩm đã ở kho chính (approval_state='main') trong app mà
+  // (a) item_id chưa có trên Sheet — vd sản phẩm được duyệt trước khi việc
+  // duyệt biết ghi sang Sheet — hoặc (b) dòng Sheet đã có nhưng trống
+  // product_name (dòng bị append bởi đợt đẩy giới-hạn-trường trước đây,
+  // chỉ có giá/ảnh/ngách mà không có tên/shop/link/danh mục). Cả hai diện
+  // đều được đẩy lại đầy đủ (Apps Script tự thêm dòng mới cho diện a, ghi
+  // đủ trường cho dòng sẵn có ở diện b). Lỗi ở bước này không được làm hỏng
+  // kết quả đồng bộ chính.
   let sheetBackfilled = 0;
   try {
     const onSheet = new Set(result.sheetItemIds);
-    const missing = listProducts(user.email).filter((p) => p.approval_state === "main" && !onSheet.has(p.item_id));
+    const sheetNameByItemId = new Map(result.sheetRowsLite.map((r) => [r.item_id, r.product_name]));
+    const missing = listProducts(user.email).filter((p) => {
+      if (p.approval_state !== "main") return false;
+      if (!onSheet.has(p.item_id)) return true;
+      return !(sheetNameByItemId.get(p.item_id) ?? "").trim();
+    });
     if (missing.length) {
       sheetBackfilled = await pushProductUpdatesToSheet(missing.map((p) => fullSheetUpdateForProduct(p)));
     }
@@ -3684,7 +3765,7 @@ async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
     console.warn("Sync backfill to Sheet failed:", error instanceof Error ? error.message : error);
     sheetBackfilled = 0;
   }
-  const { sheetItemIds: _sheetItemIds, ...syncResult } = result;
+  const { sheetItemIds: _sheetItemIds, sheetRowsLite: _sheetRowsLite, ...syncResult } = result;
   sendJson(res, 200, { ok: true, ...syncResult, sheetBackfilled, products: listProducts(user.email) });
   void triggerVercelShopRebuild();
 }
@@ -5292,6 +5373,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/bridge/products") {
       await handleBridgeCreatePendingProduct(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/products/patch") {
+      await handleBridgePatchProduct(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/story-rows") {
+      await handleBridgeCreateStoryRow(req, res);
       return;
     }
 
