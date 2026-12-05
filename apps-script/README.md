@@ -28,6 +28,12 @@ trường của app.
 5. Bản 05/12/2026 (đợt Thống kê vận hành) có thêm action `listContentQueueAll` —
    **cần deploy lại bản này trên Sheet** thì trang Thống kê của app mới đọc đủ
    toàn bộ hàng đợi kịch bản YTB (tab KichBanYTB, mọi trạng thái).
+6. Bản 05/12/2026 (đợt vá "Duyệt sản phẩm sang Sheet"): nhánh POST mặc định
+   (đẩy sản phẩm từ app) nay ghi được **mọi trường** theo HEADERS và **tự thêm
+   dòng mới** khi item_id chưa có trên Sheet (trước đây chỉ ghi 8 trường trạng
+   thái và bỏ qua sản phẩm chưa có dòng — sản phẩm duyệt từ app không sang
+   Sheet được). **Cần deploy lại bản này trên Sheet** thì việc duyệt sản phẩm
+   trong app mới ghi sang Sheet được.
 
 ## Cấu trúc Sheet mà script này phục vụ
 
