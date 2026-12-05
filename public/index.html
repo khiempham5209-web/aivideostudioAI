@@ -2765,7 +2765,7 @@
 
         <section class="page" id="aff-projects">
           <div class="page-head">
-            <div><h2>Quản lý AFF</h2><p class="muted">Chỉ dự án sản phẩm (tách riêng với Story cho đỡ loạn). Mỗi dự án = 1 sản phẩm. Màu thẻ: xám chưa làm · xanh dương đang làm · vàng chờ bạn duyệt · xanh lá xong · đỏ lỗi.</p></div>
+            <div><h2>Quản lý AFF</h2><p class="muted">Chỉ dự án sản phẩm (tách riêng với Story cho đỡ loạn). Mỗi dự án = 1 sản phẩm. Màu thẻ: xám chưa làm · xanh dương đang làm · vàng chờ bạn duyệt · xanh lá xong · đỏ lỗi. Lọc nhanh bằng thanh trạng thái phía trên; bấm vào 1 dự án trong danh sách để mở khu xử lý của nó ngay bên dưới.</p></div>
             <button class="btn" id="affProjectsRefresh" type="button">Làm mới</button>
           </div>
           <div id="affProjectList" class="field-stack" style="gap:12px;"><div class="empty">Đang tải…</div></div>
@@ -2773,7 +2773,7 @@
 
         <section class="page" id="story-projects">
           <div class="page-head">
-            <div><h2>Dự án Story / YouTube</h2><p class="muted">Chỉ dự án nội dung Story (tách riêng với AFF). Sản xuất chia phần: Voice · Video · Thumbnail · Tiêu đề · Hashtag + Mô tả — mỗi phần có trạng thái và nút làm lại riêng. Final lưu ở máy của bạn là chính, KHÔNG mặc định đẩy lên R2.</p></div>
+            <div><h2>Dự án Story / YouTube</h2><p class="muted">Chỉ dự án nội dung Story (tách riêng với AFF). Sản xuất chia phần: Voice · Video · Thumbnail · Tiêu đề · Hashtag + Mô tả — mỗi phần có trạng thái và nút làm lại riêng. Final lưu ở máy của bạn là chính, KHÔNG mặc định đẩy lên R2. Lọc nhanh bằng thanh trạng thái phía trên; bấm vào 1 dự án trong danh sách để mở khu xử lý của nó ngay bên dưới.</p></div>
             <button class="btn" id="storyProjectsRefresh" type="button">Làm mới</button>
           </div>
           <div id="storyProjectList" class="field-stack" style="gap:12px;"><div class="empty">Đang tải…</div></div>
@@ -10003,19 +10003,70 @@
           renderProductionList("content", projects.filter((p) => p.mode !== "affiliate"), "#storyProjectList");
         } catch (err) { showError(err); }
       }
-      function renderProductionList(kind, projects, containerSelector) {
-        const box = $(containerSelector);
-        if (!box) return;
-        if (!projects.length) {
-          box.innerHTML = `<div class="empty">${kind === "affiliate" ? "Chưa có dự án AFF nào — tạo ở màn \"Tạo dự án mới\" (chế độ Affiliate)." : "Chưa có dự án Story nào — tạo ở màn \"Tạo dự án mới\"."}</div>`;
-          return;
-        }
-        box.innerHTML = projects.map((project) => {
-          const parts = parseProjectParts(project);
-          const product = kind === "affiliate" && project.product_id ? (state.products || []).find((p) => p.id === project.product_id) : null;
-          const rows = PART_DEFS.map((def) => {
-            const part = parts[def.key] || { status: "todo" };
-            return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
+      // Master–detail cho Quản lý AFF / Quản lý Story: thanh lọc theo trạng
+      // thái tổng (kèm số lượng) + danh sách gọn 1 dòng/dự án + khu xử lý
+      // chi tiết của đúng 1 dự án đang chọn ở ngay dưới. State giữ riêng
+      // theo kind để 2 trang không ảnh hưởng nhau. renderProductionList
+      // vẫn là điểm vào duy nhất (loadProductionProjects gọi): nó nạp dữ
+      // liệu mới vào state rồi paint lại, nên sau mỗi lần đổi trạng thái
+      // phần, cả thanh lọc / danh sách / chi tiết đều render nhất quán.
+      const PRODUCTION_FILTERS = [
+        { key: "all", label: "Tất cả" },
+        { key: "done", label: "✅ Hoàn thành" },
+        { key: "doing", label: "⏳ Đang làm dở" },
+        { key: "todo", label: "⚪ Chưa làm" },
+        { key: "error", label: "⚠️ Lỗi" },
+      ];
+      const productionUi = {
+        affiliate: { filter: "all", selectedId: null, projects: [], containerSelector: "#affProjectList" },
+        content: { filter: "all", selectedId: null, projects: [], containerSelector: "#storyProjectList" },
+      };
+      // Nhóm lọc của 1 dự án, suy từ trạng thái các phần: có phần lỗi →
+      // "error"; xong hết → "done"; chưa đụng phần nào → "todo"; còn lại
+      // (đang làm / chờ duyệt / làm được một phần) → "doing". Bốn nhóm rời
+      // nhau, cộng lại đúng bằng tổng số dự án.
+      function productionBucket(partStatuses) {
+        if (partStatuses.includes("error")) return "error";
+        if (partStatuses.every((s) => s === "done")) return "done";
+        if (partStatuses.every((s) => s === "todo")) return "todo";
+        return "doing";
+      }
+      // Thông tin tổng hợp của 1 dự án, dùng chung cho dòng gọn và thẻ chi
+      // tiết: parts, sản phẩm, trạng thái tổng, màu thẻ, tag cảnh báo, tiến
+      // độ và nhóm lọc.
+      function productionProjectInfo(kind, project) {
+        const parts = parseProjectParts(project);
+        const product = kind === "affiliate" && project.product_id ? (state.products || []).find((p) => p.id === project.product_id) : null;
+        const partStatuses = PART_DEFS.map((def) => (parts[def.key] || {}).status || "todo");
+        const aggStatus = partStatuses.includes("error") ? "error"
+          : partStatuses.every((s) => s === "done") ? "done"
+          : partStatuses.includes("waiting") ? "waiting"
+          : partStatuses.includes("doing") ? "doing" : "todo";
+        const errorPartLabels = PART_DEFS.filter((def, i) => partStatuses[i] === "error").map((def) => def.label);
+        const undonePartLabels = PART_DEFS.filter((def, i) => partStatuses[i] !== "done").map((def) => def.label);
+        const aggTag = errorPartLabels.length
+          ? `<span class="pill" style="background:#dc2626;color:#fff;">⚠️ Có phần lỗi: ${escapeHtml(errorPartLabels.join(", "))}</span>`
+          : undonePartLabels.length
+            ? `<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang làm dở — còn ${undonePartLabels.length} phần chưa xong: ${escapeHtml(undonePartLabels.join(", "))}</span>`
+            : `<span class="pill" style="background:#16a34a;color:#fff;">✅ Hoàn thành</span>`;
+        return {
+          project, parts, product, partStatuses, aggStatus, aggTag,
+          aggColor: PART_STATUS[aggStatus].bg,
+          doneCount: partStatuses.filter((s) => s === "done").length,
+          bucket: productionBucket(partStatuses),
+          scriptWaiting: !!(parts.script && parts.script.status === "waiting"),
+        };
+      }
+      // Thẻ chi tiết ĐẦY ĐỦ của 1 dự án — đúng nguyên văn thẻ cũ (header +
+      // từng phần + gói Final + link đã đăng), chỉ khác là giờ chỉ render
+      // cho dự án đang chọn thay vì trải mọi dự án cùng lúc.
+      function productionCardHtml(kind, info) {
+        const project = info.project;
+        const parts = info.parts;
+        const product = info.product;
+        const rows = PART_DEFS.map((def) => {
+          const part = parts[def.key] || { status: "todo" };
+          return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
               <span style="min-width:150px;font-weight:600;">${def.label}</span>${partStatusPill(part.status)}
               ${part.note ? `<span class="tiny" style="color:#dc2626;">${escapeHtml(part.note)}</span>` : ""}
               <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
@@ -10025,31 +10076,10 @@
                 <button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}">↩ Làm lại phần này</button>
               </span>
             </div>`;
-          }).join("");
-          const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
-          // Màu thẻ theo trạng thái TỔNG hợp của các phần (đúng lời hứa ở
-          // đầu trang Quản lý AFF): có lỗi → đỏ; tất cả xong → xanh lá;
-          // có phần chờ duyệt → vàng; có phần đang làm → xanh dương; còn
-          // lại → xám. Viền trái dày + nền nhuốm nhẹ cùng màu.
-          const partStatuses = PART_DEFS.map((def) => (parts[def.key] || {}).status || "todo");
-          const aggStatus = partStatuses.includes("error") ? "error"
-            : partStatuses.every((s) => s === "done") ? "done"
-            : partStatuses.includes("waiting") ? "waiting"
-            : partStatuses.includes("doing") ? "doing" : "todo";
-          const aggColor = PART_STATUS[aggStatus].bg;
-          const scriptWaiting = parts.script && parts.script.status === "waiting";
-          // Tag cảnh báo TỔNG ngay trên đầu thẻ để nhìn lướt là biết dự án
-          // nào đang dở: có phần lỗi → đỏ (kèm tên các phần lỗi); chưa xong
-          // hết → vàng (kèm số + tên các phần chưa xong); xong hết → xanh lá.
-          const errorPartLabels = PART_DEFS.filter((def, i) => partStatuses[i] === "error").map((def) => def.label);
-          const undonePartLabels = PART_DEFS.filter((def, i) => partStatuses[i] !== "done").map((def) => def.label);
-          const aggTag = errorPartLabels.length
-            ? `<span class="pill" style="background:#dc2626;color:#fff;">⚠️ Có phần lỗi: ${escapeHtml(errorPartLabels.join(", "))}</span>`
-            : undonePartLabels.length
-              ? `<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang làm dở — còn ${undonePartLabels.length} phần chưa xong: ${escapeHtml(undonePartLabels.join(", "))}</span>`
-              : `<span class="pill" style="background:#16a34a;color:#fff;">✅ Hoàn thành</span>`;
-          return `<div class="panel" style="border-left:6px solid ${aggColor};background-image:linear-gradient(${aggColor}17, ${aggColor}17);">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · ${aggTag}${scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+        }).join("");
+        const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
+        return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
@@ -10074,10 +10104,63 @@
               </div>
             </div>
           </div>`;
-        }).join("");
+      }
+      function renderProductionList(kind, projects, containerSelector) {
+        const ui = productionUi[kind];
+        if (!ui) return;
+        ui.projects = projects;
+        ui.containerSelector = containerSelector;
+        paintProductionList(kind);
+      }
+      function paintProductionList(kind) {
+        const ui = productionUi[kind];
+        const box = $(ui.containerSelector);
+        if (!box) return;
+        if (!ui.projects.length) {
+          box.innerHTML = `<div class="empty">${kind === "affiliate" ? "Chưa có dự án AFF nào — tạo ở màn \"Tạo dự án mới\" (chế độ Affiliate)." : "Chưa có dự án Story nào — tạo ở màn \"Tạo dự án mới\"."}</div>`;
+          return;
+        }
+        const infos = ui.projects.map((p) => productionProjectInfo(kind, p));
+        const counts = { all: infos.length, done: 0, doing: 0, todo: 0, error: 0 };
+        infos.forEach((info) => { counts[info.bucket] += 1; });
+        const filtered = ui.filter === "all" ? infos : infos.filter((info) => info.bucket === ui.filter);
+        // Dự án đang chọn phải nằm trong nhóm đang lọc: ưu tiên lựa chọn
+        // hiện tại, rồi tới dự án đang áp dụng, cuối cùng là dự án đầu tiên
+        // của nhóm — để khu xử lý luôn có đúng 1 dự án để thao tác.
+        if (!filtered.some((info) => info.project.id === ui.selectedId)) {
+          const active = filtered.find((info) => info.project.id === state.activeProjectId);
+          ui.selectedId = active ? active.project.id : (filtered[0] ? filtered[0].project.id : null);
+        }
+        const selected = filtered.find((info) => info.project.id === ui.selectedId) || null;
+        const filterBar = `<div class="segmented" style="display:flex;flex-wrap:wrap;">${PRODUCTION_FILTERS.map((f) => `<button type="button" data-prod-filter="${f.key}" class="${ui.filter === f.key ? "active" : ""}" style="flex:1 1 auto;">${f.label} (${counts[f.key]})</button>`).join("")}</div>`;
+        const rowsHtml = filtered.length
+          ? `<div class="field-stack" style="gap:8px;">${filtered.map((info) => {
+            const p = info.project;
+            const isSel = !!selected && p.id === selected.project.id;
+            return `<div data-prod-select="${p.id}" title="Bấm để mở khu xử lý của dự án này" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid ${isSel ? "rgba(168,85,247,.75)" : "var(--line)"};border-left:5px solid ${info.aggColor};border-radius:9px;background:${isSel ? "linear-gradient(135deg, rgba(91,33,182,.30), rgba(124,58,237,.10))" : "rgba(7,10,16,.38)"};cursor:pointer;">
+              <span style="flex:1 1 200px;min-width:0;">
+                <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.title || p.topic || "Dự án")}</strong>
+                ${info.product ? `<span class="tiny" style="opacity:.85;">Sản phẩm: ${escapeHtml(info.product.product_name)}</span>` : ""}
+              </span>
+              ${info.aggTag}
+              <span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span>
+              <button class="btn primary" type="button" data-prod-open="${p.id}">Xử lý →</button>
+            </div>`;
+          }).join("")}</div>`
+          : `<div class="empty">Không có dự án nào trong nhóm này.</div>`;
+        box.innerHTML = filterBar + rowsHtml + (selected ? productionCardHtml(kind, selected) : "");
+        box.querySelectorAll("[data-prod-filter]").forEach((btn) => btn.addEventListener("click", () => {
+          ui.filter = btn.dataset.prodFilter;
+          paintProductionList(kind);
+        }));
+        box.querySelectorAll("[data-prod-select]").forEach((row) => row.addEventListener("click", () => {
+          ui.selectedId = row.dataset.prodSelect;
+          paintProductionList(kind);
+        }));
         box.querySelectorAll("[data-apply-project]").forEach((btn) => btn.addEventListener("click", async () => {
           const found = (state.projects || []).find((p) => p.id === btn.dataset.applyProject);
           if (!found) { toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang."); return; }
+          ui.selectedId = found.id;
           selectProject(found, { skipPageSwitch: true });
           toast(`Đã áp dụng dự án "${found.title || ""}" — tạo voice / edit / xuất video sẽ dùng dự án này.`);
           await loadProductionProjects();
