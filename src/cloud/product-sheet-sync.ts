@@ -268,6 +268,30 @@ export async function writeContentQueueResult(row: number, kichBan: string, proj
   await postAction("writeContentResult", { row, kichBan, projectId });
 }
 
+export interface NewContentQueueRow {
+  ma?: string;
+  topic: string;
+  script: string;
+  style?: string;
+  length?: string;
+}
+
+/** Appends a BRAND-NEW row to the "KichBanYTB" tab (status "Đã viết") —
+ *  the Muse → Sheet half of the two-way Story flow: Muse picks a topic
+ *  and writes the script, the row lands in the same queue the owner feeds
+ *  by hand. Returns the 1-based sheet row number of the appended row.
+ *  Needs the Apps Script build with the `addContentQueueRow` action. */
+export async function addContentQueueRowToSheet(input: NewContentQueueRow): Promise<number> {
+  const data = await postAction<{ row?: number }>("addContentQueueRow", {
+    ma: input.ma ?? "",
+    topic: input.topic,
+    script: input.script,
+    style: input.style ?? "",
+    length: input.length ?? "",
+  });
+  return data.row ?? 0;
+}
+
 /** Rows the user has marked "Đã duyệt" — ready to have voice generated. */
 export async function fetchApprovedContentQueue(): Promise<ApprovedContentItem[]> {
   const data = await postAction<{ items?: ApprovedContentItem[] }>("listApprovedContent");
