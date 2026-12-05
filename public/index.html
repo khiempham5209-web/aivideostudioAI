@@ -2136,7 +2136,7 @@
           <button data-page="export">Xuất video</button>
           <button data-page="stats">Thống kê</button>
           <button data-page="channels">Quản lý kênh</button>
-          <button data-page="aff-projects">Dự án AFF</button>
+          <button data-page="aff-projects">Quản lý AFF</button>
           <button data-page="story-projects">Dự án Story</button>
         </nav>
         <div class="storage" id="sideStorageBox">
@@ -2279,9 +2279,12 @@
                   <label for="createProductSelect">Sản phẩm Affiliate</label>
                   <select id="createProductSelect"><option value="">— Chọn sản phẩm từ Kho sản phẩm —</option></select>
                   <p class="tiny" style="margin-top:6px;">Chưa có sản phẩm? Mở "Kho sản phẩm" ở icon 👤 để thêm trước. Script sẽ tự canh 35-120 giây, product-first, không bịa trải nghiệm cá nhân.</p>
-                  <label style="margin-top:8px;display:block;">Độ dài video</label>
-                  <div class="segmented" id="affiliateDurationPicker"><button type="button" data-sec="60">60 giây</button><button class="active" type="button" data-sec="90">90 giây</button><button type="button" data-sec="120">120 giây</button></div>
-                  <p class="tiny" style="margin-top:4px;">60s ≈ 8-12 cảnh · 90s ≈ 12-16 cảnh · 120s ≈ 16-20 cảnh.</p>
+                  <label style="margin-top:8px;display:block;" for="affiliateDurationSec">Độ dài video (giây)</label>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <input id="affiliateDurationSec" type="number" min="10" max="600" step="1" value="30" style="width:110px;" />
+                    <div class="segmented" id="affiliateDurationChips"><button type="button" data-sec="24">24s</button><button type="button" data-sec="30" class="active">30s</button><button type="button" data-sec="45">45s</button><button type="button" data-sec="60">60s</button></div>
+                  </div>
+                  <p class="tiny" id="affiliateDurationHint" style="margin-top:4px;">30s ≈ 4-6 cảnh.</p>
                   <label style="margin-top:8px;display:block;">Đăng ở đâu?</label>
                   <div class="segmented" id="platformPicker"><button class="active" type="button" data-platform="generic">Chung</button><button type="button" data-platform="tiktok_shop">TikTok Shop</button><button type="button" data-platform="shopee_aff">Shopee</button></div>
                   <p class="tiny" style="margin-top:4px;">CTA cuối video sẽ đổi theo nền tảng: TikTok Shop mời xem "sản phẩm gắn dưới video", Shopee mời "xem giá trên Shopee".</p>
@@ -2757,35 +2760,9 @@
 
         <section class="page" id="aff-projects">
           <div class="page-head">
-            <div><h2>Dự án video AFF</h2><p class="muted">Chỉ dự án sản phẩm (tách riêng với Story cho đỡ loạn). Mỗi dự án = 1 sản phẩm. Màu thẻ: xám chưa làm · xanh dương đang làm · vàng chờ bạn duyệt · xanh lá xong · đỏ lỗi.</p></div>
+            <div><h2>Quản lý AFF</h2><p class="muted">Chỉ dự án sản phẩm (tách riêng với Story cho đỡ loạn). Mỗi dự án = 1 sản phẩm. Màu thẻ: xám chưa làm · xanh dương đang làm · vàng chờ bạn duyệt · xanh lá xong · đỏ lỗi.</p></div>
             <button class="btn" id="affProjectsRefresh" type="button">Làm mới</button>
           </div>
-          <form class="panel" id="affProjectForm" style="margin-bottom:16px;">
-            <div class="panel-head"><h3>Tạo dự án AFF</h3><span class="pill ok">Sản phẩm</span></div>
-            <div class="panel-body field-stack">
-              <div>
-                <label for="affProductSelect">Sản phẩm Affiliate</label>
-                <select id="affProductSelect"><option value="">— Chọn sản phẩm từ Kho sản phẩm —</option></select>
-                <p class="tiny" style="margin-top:6px;">Chưa có sản phẩm? Mở "Kho sản phẩm" ở icon 👤 để thêm trước. Script product-first, không bịa trải nghiệm cá nhân, áp đúng Bộ quy tắc video sản phẩm trong Cài đặt.</p>
-              </div>
-              <div>
-                <label for="affDurationSec">Độ dài video (giây)</label>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  <input id="affDurationSec" type="number" min="10" max="600" step="1" value="30" style="width:110px;" />
-                  <div class="segmented" id="affDurationChips"><button type="button" data-sec="24">24s</button><button type="button" data-sec="30" class="active">30s</button><button type="button" data-sec="45">45s</button><button type="button" data-sec="60">60s</button></div>
-                </div>
-                <p class="tiny" id="affDurationHint" style="margin-top:4px;">30s ≈ 4-6 cảnh.</p>
-              </div>
-              <div>
-                <label>Đăng ở đâu?</label>
-                <div class="segmented" id="affPlatformPicker"><button class="active" type="button" data-platform="generic">Chung</button><button type="button" data-platform="tiktok_shop">TikTok Shop</button><button type="button" data-platform="shopee_aff">Shopee</button></div>
-                <p class="tiny" style="margin-top:4px;">CTA cuối video sẽ đổi theo nền tảng: TikTok Shop mời xem "sản phẩm gắn dưới video", Shopee mời "xem giá trên Shopee".</p>
-              </div>
-              <div><label for="affProjectName">Tên dự án</label><input id="affProjectName" placeholder="Tự điền theo tên sản phẩm — sửa nếu muốn khác" /></div>
-              <div><label for="affPrompt">Đề tài</label><textarea id="affPrompt" placeholder="Tự soạn theo sản phẩm khi chọn ở trên — sửa nếu muốn khác"></textarea></div>
-              <button class="btn primary" id="affCreateButton" type="submit">AI Tạo Dự Án + Kịch Bản</button>
-            </div>
-          </form>
           <div id="affProjectList" class="field-stack" style="gap:12px;"><div class="empty">Đang tải…</div></div>
         </section>
 
@@ -4446,7 +4423,6 @@
 
       function renderProducts() {
         renderCreateProductSelect();
-        renderAffProductSelect();
         const list = $("#productList");
         if (!list) return;
         // Pinned products float to the top here too (not just the public
@@ -5160,43 +5136,6 @@
         if (products.some((p) => p.id === current)) select.value = current;
       }
 
-      // AFF-page create form (#affProjectForm) — same warehouse source as
-      // #createProductSelect above, just rendered into the Dự án AFF page's
-      // own picker so creating there never needs a page jump.
-      function renderAffProductSelect() {
-        const select = $("#affProductSelect");
-        if (!select) return;
-        const current = select.value;
-        const products = state.products || [];
-        select.innerHTML = ['<option value="">— Chọn sản phẩm từ Kho sản phẩm —</option>']
-          .concat(products.map((p) => `<option value="${p.id}">${p.product_name} (${p.item_id})</option>`))
-          .join("");
-        if (products.some((p) => p.id === current)) select.value = current;
-      }
-
-      function activeAffPlatform() {
-        const active = $("#affPlatformPicker .active");
-        return active ? active.dataset.platform : "generic";
-      }
-
-      // Scene-count estimate for the AFF form's free-form duration, using the
-      // same ratio as the main form's affiliate mapping (60s ≈ 8-12 cảnh →
-      // roughly sec/7 .. sec/5 scenes).
-      function affDurationSecValue() {
-        const raw = Number($("#affDurationSec")?.value || 0);
-        return Number.isFinite(raw) && raw > 0 ? Math.min(600, Math.max(10, Math.round(raw))) : 30;
-      }
-
-      function updateAffDurationHint() {
-        const hint = $("#affDurationHint");
-        if (!hint) return;
-        const sec = affDurationSecValue();
-        const low = Math.max(1, Math.round(sec / 7));
-        const high = Math.max(low, Math.round(sec / 5));
-        hint.textContent = `${sec}s ≈ ${low}-${high} cảnh.`;
-        $$("#affDurationChips button").forEach((b) => b.classList.toggle("active", Number(b.dataset.sec) === sec));
-      }
-
       function setCreateMode(mode, productId) {
         $$("#modePicker button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
@@ -5207,6 +5146,7 @@
           renderCreateProductSelect();
           if (productId && $("#createProductSelect")) $("#createProductSelect").value = productId;
           $("#generateConceptsButton").disabled = !$("#createProductSelect")?.value;
+          updateAffiliateDurationHint();
         }
       }
 
@@ -5221,10 +5161,30 @@
         return active && active.dataset.sec === "auto" ? "auto" : "fixed";
       }
 
+      // Affiliate mode dùng ô nhập giây tự do (#affiliateDurationSec, mặc
+      // định 30) thay cho segmented 60/90/120 cố định trước đây — video sản
+      // phẩm thường ngắn ~24-60s. Kẹp trong đúng khoảng 10-600 mà ô nhập
+      // khai báo; trống/không hợp lệ thì về 30. Ô nhập này và #durationPicker
+      // của Content là 2 điều khiển riêng cùng tồn tại trong DOM (chỉ ẩn/hiện
+      // theo mode), nên chuyển mode qua lại không làm mất giá trị của mode kia.
+      function affiliateDurationSecValue() {
+        const raw = Number($("#affiliateDurationSec")?.value || 0);
+        return Number.isFinite(raw) && raw > 0 ? Math.min(600, Math.max(10, Math.round(raw))) : 30;
+      }
+
+      function updateAffiliateDurationHint() {
+        const hint = $("#affiliateDurationHint");
+        if (!hint) return;
+        const sec = affiliateDurationSecValue();
+        const low = Math.max(1, Math.round(sec / 7));
+        const high = Math.max(low, Math.round(sec / 5));
+        hint.textContent = `${sec}s ≈ ${low}-${high} cảnh.`;
+        $$("#affiliateDurationChips button").forEach((b) => b.classList.toggle("active", Number(b.dataset.sec) === sec));
+      }
+
       function activeDurationSec() {
         if (activeMode() === "affiliate") {
-          const activeAff = $("#affiliateDurationPicker .active");
-          return activeAff ? Number(activeAff.dataset.sec) || 90 : 90;
+          return affiliateDurationSecValue();
         }
         const active = $("#durationPicker .active");
         if (!active) return 120;
@@ -5241,8 +5201,7 @@
 
       function activeDuration() {
         if (activeMode() === "affiliate") {
-          const activeAff = $("#affiliateDurationPicker .active");
-          return activeAff ? activeAff.textContent.trim() : "90 giây";
+          return `${affiliateDurationSecValue()} giây`;
         }
         const active = $("#durationPicker .active");
         if (active && active.dataset.sec === "auto") return "Tự động (theo nội dung)";
@@ -8396,6 +8355,17 @@
         if (group.id === "outputsFilter") renderOutputs();
         updateCreatePreview();
       }));
+      $("#affiliateDurationChips")?.addEventListener("click", (e) => {
+        if (e.target.tagName !== "BUTTON") return;
+        const input = $("#affiliateDurationSec");
+        if (input) input.value = e.target.dataset.sec;
+        updateAffiliateDurationHint();
+      });
+      $("#affiliateDurationSec")?.addEventListener("input", () => {
+        updateAffiliateDurationHint();
+        updateCreatePreview();
+      });
+      updateAffiliateDurationHint();
       $("#createProductSelect")?.addEventListener("change", () => {
         $("#conceptWizardList").style.display = "none";
         $("#conceptWizardList").innerHTML = "";
@@ -8517,7 +8487,7 @@
         { page: "ai-prompt", label: "AI Prompt", group: "main" },
         { page: "products", label: "Kho sản phẩm", group: "main" },
         { page: "channels", label: "Quản lý kênh", group: "main" },
-        { page: "aff-projects", label: "Dự án AFF", group: "main" },
+        { page: "aff-projects", label: "Quản lý AFF", group: "main" },
         { page: "story-projects", label: "Dự án Story", group: "main" },
         { page: "timeline", label: "Edit video V3", group: "main" },
         { page: "music", label: "Nhạc nền", group: "main" },
@@ -8539,6 +8509,12 @@
           const byPage = new Map(saved.map((item) => [item.page, item]));
           const merged = saved.filter((item) => DEFAULT_NAV_ITEMS.some((d) => d.page === item.page));
           DEFAULT_NAV_ITEMS.forEach((item) => { if (!byPage.has(item.page)) merged.push({ ...item }); });
+          // Di trú nhãn mặc định cũ: tab aff-projects từng tên "Dự án AFF",
+          // nay đổi thành "Quản lý AFF". Chỉ thay khi nhãn đã lưu còn đúng
+          // bằng nhãn mặc định cũ — nhãn người dùng tự đặt khác thì giữ nguyên.
+          merged.forEach((item) => {
+            if (item.page === "aff-projects" && item.label === "Dự án AFF") item.label = "Quản lý AFF";
+          });
           return merged;
         } catch {
           return DEFAULT_NAV_ITEMS.map((item) => ({ ...item }));
@@ -8791,22 +8767,37 @@
         });
         await loadProjects();
         await loadStats();
-        // options.stayOnPage (used by the AFF-page create form): create +
-        // generate exactly as usual, but don't jump to the script page —
-        // the caller refreshes its own list and stays where the user is.
-        selectProject(data.project, options.stayOnPage ? { skipPageSwitch: true } : undefined);
+        // options.affLanding (tạo từ #projectForm ở mode affiliate): tạo +
+        // sinh kịch bản như thường, nhưng đích đến sau khi xong là trang
+        // Quản lý AFF (aff-projects) thay vì trang kịch bản — dự án mới
+        // hiện ngay trong danh sách quản lý. Content giữ nguyên: sang
+        // trang kịch bản.
+        selectProject(data.project, options.affLanding ? { skipPageSwitch: true } : undefined);
         if (options.skipAi) {
-          if (!options.stayOnPage) switchPage("script");
-          toast('Đã tạo dự án trống — bấm "📋 Dán văn bản" để dán kịch bản có sẵn, không cần AI.');
+          if (options.affLanding) {
+            switchPage("aff-projects");
+            loadProductionProjects().catch(() => {});
+            toast("Đã tạo dự án AFF trống — đã hiện trong danh sách Quản lý AFF.");
+          } else {
+            switchPage("script");
+            toast('Đã tạo dự án trống — bấm "📋 Dán văn bản" để dán kịch bản có sẵn, không cần AI.');
+          }
           return data;
         }
         toast(`Đang sinh kịch bản AI (${activeAiProvider() === "openai" ? "ChatGPT" : "Gemini"})...`);
         const scriptData = await api(`/api/projects/${state.activeProjectId}/generate-script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aiProvider: activeAiProvider() }) });
         await loadProjects();
         await loadScenes(state.activeProjectId);
-        if (!options.stayOnPage) switchPage("script");
+        if (options.affLanding) {
+          switchPage("aff-projects");
+          loadProductionProjects().catch(() => {});
+        } else {
+          switchPage("script");
+        }
         if (!reportScriptFallbackIfNeeded(scriptData)) {
-          toast(`Đã tạo kịch bản AI thật (${activeAiProvider() === "openai" ? "ChatGPT" : "Gemini"}).`);
+          toast(options.affLanding
+            ? `Đã tạo kịch bản AI thật (${activeAiProvider() === "openai" ? "ChatGPT" : "Gemini"}) — dự án đã hiện trong Quản lý AFF.`
+            : `Đã tạo kịch bản AI thật (${activeAiProvider() === "openai" ? "ChatGPT" : "Gemini"}).`);
         }
         return data;
       }
@@ -8843,7 +8834,7 @@
             productId: mode === "affiliate" ? ($("#createProductSelect")?.value || undefined) : undefined,
             platform: mode === "affiliate" ? activePlatform() : undefined,
             contentQueueRow,
-          }, { skipAi });
+          }, { skipAi, affLanding: mode === "affiliate" });
           // One-shot: only the project this row was filled in for should
           // carry the link back to the Sheet, not whatever the user creates next.
           state.pendingContentQueueRow = undefined;
@@ -9871,7 +9862,7 @@
         const box = $(containerSelector);
         if (!box) return;
         if (!projects.length) {
-          box.innerHTML = `<div class="empty">${kind === "affiliate" ? "Chưa có dự án AFF nào — tạo ngay ở form phía trên." : "Chưa có dự án Story nào — tạo ở màn \"Tạo dự án mới\"."}</div>`;
+          box.innerHTML = `<div class="empty">${kind === "affiliate" ? "Chưa có dự án AFF nào — tạo ở màn \"Tạo dự án mới\" (chế độ Affiliate)." : "Chưa có dự án Story nào — tạo ở màn \"Tạo dự án mới\"."}</div>`;
           return;
         }
         box.innerHTML = projects.map((project) => {
@@ -10239,54 +10230,6 @@
         } catch (err) { showError(err); }
       });
       $("#affProjectsRefresh")?.addEventListener("click", () => { loadProducts().catch(() => {}); loadProductionProjects().catch(showError); });
-      // AFF-page create form: same shared creation path as #projectForm
-      // (createProjectAndGenerateScript) with mode locked to "affiliate" —
-      // product rules / platform CTA / script generation all behave exactly
-      // like creating from "Tạo dự án mới"; stayOnPage keeps the user on
-      // this page and the new project lands in the list below.
-      $("#affProductSelect")?.addEventListener("change", () => {
-        const product = (state.products || []).find((p) => p.id === $("#affProductSelect").value);
-        if (!product) return;
-        if ($("#affProjectName")) $("#affProjectName").value = product.product_name;
-        if ($("#affPrompt")) $("#affPrompt").value = buildAffiliatePromptForProduct(product);
-      });
-      $("#affDurationChips")?.addEventListener("click", (e) => {
-        if (e.target.tagName !== "BUTTON") return;
-        const input = $("#affDurationSec");
-        if (input) input.value = e.target.dataset.sec;
-        updateAffDurationHint();
-      });
-      $("#affDurationSec")?.addEventListener("input", updateAffDurationHint);
-      updateAffDurationHint();
-      $("#affProjectForm")?.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const product = (state.products || []).find((p) => p.id === ($("#affProductSelect")?.value || ""));
-        if (!product) return toast("Hãy chọn sản phẩm từ Kho sản phẩm trước.");
-        const button = $("#affCreateButton");
-        if (button) button.disabled = true;
-        try {
-          toast("Đang tạo dự án AFF...");
-          await createProjectAndGenerateScript({
-            projectName: $("#affProjectName")?.value.trim() || product.product_name,
-            prompt: $("#affPrompt")?.value.trim() || buildAffiliatePromptForProduct(product),
-            voiceId: state.selectedVoiceId,
-            voice2Id: activeVoice2Id(),
-            voiceSpeed: Number($("#speed")?.value) || 1,
-            ratio: activeRatio(),
-            durationSec: affDurationSecValue(),
-            durationMode: "fixed",
-            mode: "affiliate",
-            productId: product.id,
-            platform: activeAffPlatform(),
-          }, { stayOnPage: true });
-          await loadProductionProjects();
-          toast(`Đã tạo dự án AFF "${product.product_name}" — đã hiện trong danh sách quản lý bên dưới.`);
-        } catch (error) {
-          showError(error);
-        } finally {
-          if (button) button.disabled = false;
-        }
-      });
       $("#storyProjectsRefresh")?.addEventListener("click", () => loadProductionProjects().catch(showError));
       $("#opsRangePicker")?.querySelectorAll("[data-range]").forEach((btn) => btn.addEventListener("click", () => {
         opsRange = btn.dataset.range;
