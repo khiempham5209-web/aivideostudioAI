@@ -9255,7 +9255,7 @@
           }
           if (status) {
             status.style.display = "block";
-            status.textContent = `Đã lấy ${data.pulled} sản phẩm từ Sheet, đã ghi ngược ${data.pushed} trạng thái.` + (data.pruned ? ` Đã dọn ${data.pruned} SKU trùng/rác.` : "");
+            status.textContent = `Đã lấy ${data.pulled} sản phẩm từ Sheet, đã ghi ngược ${data.pushed} trạng thái.` + (data.pruned ? ` Đã dọn ${data.pruned} SKU trùng/rác.` : "") + (data.sheetBackfilled ? ` Đã bổ sung ${data.sheetBackfilled} sản phẩm từ app sang Sheet.` : "");
           }
           toast(data.pushError ? `Đồng bộ xong (lấy dữ liệu OK) nhưng ghi ngược lên Sheet lỗi: ${data.pushError}` : "Đồng bộ Google Sheet xong.");
         } catch (error) {
@@ -9586,8 +9586,14 @@
           btn.addEventListener("click", async () => {
             btn.disabled = true;
             try {
-              await api(`/api/products/${btn.dataset.approveProduct}/approve`, { method: "POST" });
-              toast("Đã duyệt — sản phẩm vào kho chính và sẽ hiện trên hukiai258.com sau 1-2 phút.");
+              const res = await api(`/api/products/${btn.dataset.approveProduct}/approve`, { method: "POST" });
+              if (res && res.sheetSync === "failed") {
+                toast(`Đã vào kho chính nhưng CHƯA ghi được sang Sheet: ${res.sheetError || "lỗi không rõ"}`);
+              } else if (res && res.webWarning) {
+                toast(`Đã duyệt vào kho chính. ${res.webWarning}`);
+              } else {
+                toast("Đã duyệt — sản phẩm vào kho chính và sẽ hiện trên hukiai258.com sau 1-2 phút.");
+              }
               await loadProducts();
             } catch (err) { showError(err); btn.disabled = false; }
           });
