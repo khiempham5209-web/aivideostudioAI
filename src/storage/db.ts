@@ -1435,7 +1435,7 @@ export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products"] as const;
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests"] as const;
   const rows = Object.fromEntries(
     await Promise.all(
       tables.map(async (table) => {
@@ -1451,7 +1451,7 @@ export async function loadPostgresIntoSqlite() {
       }),
     ),
   ) as Record<(typeof tables)[number], DbRow[]>;
-  for (const table of ["sessions", "user_settings", "timeline_clips", "timeline_tracks", "scenes", "assets", "render_jobs", "products", "projects", "local_auth", "device_tokens", "users"]) {
+  for (const table of ["channel_snapshots", "claude_requests", "sessions", "user_settings", "timeline_clips", "timeline_tracks", "scenes", "assets", "render_jobs", "products", "projects", "local_auth", "device_tokens", "users"]) {
     try {
       db.exec(`DELETE FROM ${table};`);
     } catch (error) {
@@ -1478,6 +1478,12 @@ export async function loadPostgresIntoSqlite() {
   insertRows("timeline_clips", rows.timeline_clips);
   insertRows("sessions", rows.sessions);
   insertRows("products", rows.products);
+  // VIP tables last: no foreign keys to/from other tables, but they ARE
+  // mirrored up to Postgres on every write (mirrorUpsert) — without these
+  // two lines every redeploy wiped pending Muse requests + channel
+  // snapshots from the local SQLite even though Postgres still had them.
+  insertRows("channel_snapshots", rows.channel_snapshots);
+  insertRows("claude_requests", rows.claude_requests);
   console.log(`Postgres metadata mirror enabled (${rows.projects.length} projects loaded).`);
 }
 
