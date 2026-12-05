@@ -54,6 +54,12 @@ export interface GenerateScriptOptions {
    *  product-first, no-personal-experience, CTA-closing script rules;
    *  "content" (default) keeps the entertainment/review framing. */
   mode?: "affiliate" | "content";
+  /** The owner's Bộ quy tắc video sản phẩm (user_settings.product_rules or
+   *  DEFAULT_PRODUCT_RULES) — appended verbatim to the prompt in affiliate
+   *  mode so the in-app generator follows the same locked rules Muse
+   *  applies in chat (Plan Project VIP mục 4, Việc 2). Ignored in content
+   *  mode. */
+  productRules?: string;
   /** Where the affiliate video will be posted — only changes the CTA line's
    *  exact wording (plan section 7's rule engine). Ignored in "content" mode. */
   platform?: "tiktok_shop" | "shopee_aff" | "generic";
@@ -200,6 +206,7 @@ function buildPrompt(
   platform: "tiktok_shop" | "shopee_aff" | "generic" = "generic",
   durationMode: "fixed" | "auto" = "fixed",
   secondVoice?: { provider: "edge" | "omnivoice" | "piper" | "supertonic" | "vieneu"; name: string },
+  productRules?: string,
 ): { text: string; minWords: number; maxWords: number } {
   // "Auto" only makes sense for content mode — affiliate always targets a
   // real, fixed ad length (60/90/120s), never "however long the topic needs".
@@ -266,7 +273,11 @@ function buildPrompt(
 - Make the chapter progression audible in the script itself: each chapter's first scene should clearly signal the topic has moved to a new phase (e.g. "Sau khi có nền xong, bước tiếp theo là...", "Tiếp đến là phần mái nhà..."), so a listener can follow the structure without seeing any on-screen chapter labels.` : ""}`;
   const promptText = `
 You create Vietnamese short ${mode === "affiliate" ? "product ad" : "review"} videos as JSON for an existing renderer.
-
+${mode === "affiliate" && productRules?.trim() ? `
+OWNER'S LOCKED PRODUCT-VIDEO RULES — these come from the channel owner and
+OVERRIDE any conflicting default above; follow every line:
+${productRules.trim()}
+` : ""}
 User request:
 ${userRequest}
 ${productFacts ? `
@@ -435,7 +446,7 @@ export async function generateScriptFromPrompt(
     ? { provider: options.secondVoiceProvider, name: options.secondVoiceName }
     : undefined;
 
-  const built = buildPrompt(prompt, channel, voiceProvider, voiceName, voiceSpeed, targetDurationSec, options.productFacts, mode, platform, durationMode, secondVoice);
+  const built = buildPrompt(prompt, channel, voiceProvider, voiceName, voiceSpeed, targetDurationSec, options.productFacts, mode, platform, durationMode, secondVoice, options.productRules);
 
   // Gemini 2.5 Flash occasionally drops a required field (seen: templateId
   // missing on every scene) on an otherwise-fine response — confirmed by
