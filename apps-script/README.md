@@ -25,6 +25,9 @@ trường của app.
    thêm từ bản 05/12/2026; các cột A–Q giữ nguyên, dữ liệu cũ không bị ảnh hưởng).
 4. Deploy → Manage deployments → bút chì (Edit) → Version: **New version** → Deploy.
    (Link Web App giữ nguyên, không cần copy lại, không cần đổi cấu hình phía app.)
+5. Bản 05/12/2026 (đợt Thống kê vận hành) có thêm action `listContentQueueAll` —
+   **cần deploy lại bản này trên Sheet** thì trang Thống kê của app mới đọc đủ
+   toàn bộ hàng đợi kịch bản YTB (tab KichBanYTB, mọi trạng thái).
 
 ## Cấu trúc Sheet mà script này phục vụ
 
