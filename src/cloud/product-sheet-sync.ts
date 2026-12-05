@@ -1,5 +1,7 @@
 // Talks to the user's own Google Apps Script Web App (bound to their product
-// Google Sheet) — see the .gs code handed to the user separately. This is a
+// Google Sheet) — the .gs source now lives in this repo under apps-script/
+// (Affiliate_api_3pl.gs; its SECRET_KEY there is a placeholder, the real one
+// only ever lives in the deployed script + this app's env). This is a
 // lightweight alternative to the official Sheets API: no service account,
 // no Google Cloud project, just a URL + shared secret the user controls.
 
@@ -22,6 +24,10 @@ export interface SheetProductRow {
   /** Cột "script_text" (Q) — kịch bản người dùng tự chat/viết rồi dán trực
    *  tiếp vào Sheet cho sản phẩm này, dùng thay AI khi muốn. */
   script_text?: string;
+  /** Cột "niche" (R) — ngách của sản phẩm (vd "Nhà sạch – Bếp gọn"), thêm
+   *  05/12/2026 theo Plan Project VIP mục 2. Blank on every pre-existing row
+   *  until someone classifies it — blank is correct, not an error. */
+  niche?: string;
 }
 
 export interface SheetPushUpdate {
@@ -36,6 +42,7 @@ export interface SheetPushUpdate {
   product_name?: string;
   shop_name?: string;
   category?: string;
+  niche?: string;
 }
 
 function config() {
@@ -124,8 +131,8 @@ export async function pushProductUpdatesToSheet(updates: SheetPushUpdate[]): Pro
 }
 
 // ---- "KichBanYTB" content-queue tab (AI Content backlog) — same Sheet,
-// same Apps Script deployment, different tab. See the .gs code handed to
-// the user separately for the actions this calls.
+// same Apps Script deployment, different tab. See apps-script/
+// Affiliate_api_3pl.gs in this repo for the actions this calls.
 
 export interface ContentQueueItem {
   row: number;
@@ -211,6 +218,7 @@ export interface SheetRowFill {
   price_reference?: string;
   shop_name?: string;
   category?: string;
+  niche?: string;
 }
 
 /** Writes directly to a row by its sheet row number rather than matching by
