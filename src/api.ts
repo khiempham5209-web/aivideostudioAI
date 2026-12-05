@@ -124,6 +124,15 @@ import {
   upsertProductFromSheet,
   deleteProductsByIds,
   transferProductProgress,
+  createChannelSnapshot,
+  listChannelSnapshots,
+  createClaudeRequest,
+  listClaudeRequests,
+  listPendingClaudeRequests,
+  getClaudeRequest,
+  updateClaudeRequest,
+  updateProjectParts,
+  DEFAULT_PRODUCT_RULES,
   type TimelineTrackType,
 } from "./storage/db.js";
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
@@ -2056,6 +2065,9 @@ async function generateProjectScript(project: NonNullable<ReturnType<typeof getP
       mode,
       platform: project.platform,
       productFacts: product ? buildProductFacts(product) : undefined,
+      productRules: mode === "affiliate"
+        ? (getUserSettings(project.owner_email).product_rules?.trim() || DEFAULT_PRODUCT_RULES)
+        : undefined,
       secondVoiceProvider: secondVoice?.provider,
       secondVoiceName: secondVoice?.runtimeVoiceName,
     });
@@ -2807,6 +2819,7 @@ async function handleCreateProduct(req: IncomingMessage, res: ServerResponse) {
     mediaUrls: body.mediaUrls ? String(body.mediaUrls) : null,
     tiktokProductId: body.tiktokProductId ? String(body.tiktokProductId) : null,
     category: body.category ? String(body.category) : null,
+    niche: body.niche ? String(body.niche) : null,
   });
   sendJson(res, 201, { ok: true, product });
 }
@@ -2822,13 +2835,13 @@ async function handleUpdateProduct(req: IncomingMessage, res: ServerResponse, pr
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const allowed = [
     "productName", "shopName", "originalUrl", "affiliateUrl", "variation", "priceReference",
-    "commissionType", "keyPoints", "imageUrl", "category", "status", "videoFile", "tiktokPostUrl", "tiktokProductId", "viewsClicksOrders", "commission",
+    "commissionType", "keyPoints", "imageUrl", "category", "niche", "status", "videoFile", "tiktokPostUrl", "tiktokProductId", "viewsClicksOrders", "commission",
     "mediaUrls",
   ] as const;
   const fieldMap: Record<string, string> = {
     productName: "product_name", shopName: "shop_name", originalUrl: "original_url", affiliateUrl: "affiliate_url",
     variation: "variation", priceReference: "price_reference", commissionType: "commission_type", keyPoints: "key_points",
-    imageUrl: "image_url", category: "category", status: "status", videoFile: "video_file", tiktokPostUrl: "tiktok_post_url", tiktokProductId: "tiktok_product_id", viewsClicksOrders: "views_clicks_orders", commission: "commission",
+    imageUrl: "image_url", category: "category", niche: "niche", status: "status", videoFile: "video_file", tiktokPostUrl: "tiktok_post_url", tiktokProductId: "tiktok_product_id", viewsClicksOrders: "views_clicks_orders", commission: "commission",
     mediaUrls: "media_urls",
   };
   const updates: Record<string, string | number | null> = {};
@@ -3113,6 +3126,7 @@ async function syncProductsWithSheet(
       key_points: asText(row.key_points),
       image_url: asText(row.image_url),
       category: asText(row.category),
+      niche: asText(row.niche),
     });
     pulled++;
   }
@@ -3161,7 +3175,10 @@ async function syncProductsWithSheet(
     // have a freshly-fetched image worth pushing back, so it needs its own
     // half of the filter rather than piggybacking on the progress check.
     const pushUpdates = local
-      .filter((p) => p.status !== "Chưa tạo" || p.video_file || p.tiktok_post_url || p.image_url || p.price_reference)
+      // niche joins the filter for the same reason as image_url: a product
+      // classified into a ngách inside the app should reach the Sheet even
+      // while it is still "Chưa tạo" (the write itself is idempotent).
+      .filter((p) => p.status !== "Chưa tạo" || p.video_file || p.tiktok_post_url || p.image_url || p.price_reference || p.niche)
       .map((p) => ({
         item_id: p.item_id,
         status: p.status,
@@ -3171,12 +3188,373 @@ async function syncProductsWithSheet(
         commission: p.commission ?? undefined,
         image_url: p.image_url ?? undefined,
         price_reference: p.price_reference ?? undefined,
+        niche: p.niche ?? undefined,
       }));
     pushed = await pushProductUpdatesToSheet(pushUpdates);
   } catch (error) {
     pushError = error instanceof Error ? error.message : "Đẩy trạng thái lên Sheet thất bại";
   }
   return { pulled, pushed, pruned, pushError };
+}
+
+// ---- Plan Project VIP (05/12/2026): channels, Claude requests, product
+// approval gate, per-part production state, ops dashboard ----
+
+const CHANNEL_PLATFORMS = ["tiktok", "shopee", "facebook", "youtube"] as const;
+const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key"] as const;
+
+async function handleListChannelSnapshots(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const platform = url.searchParams.get("platform") ?? undefined;
+  sendJson(res, 200, { ok: true, snapshots: listChannelSnapshots(user.email, platform) });
+}
+
+async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const platform = String(body.platform ?? "tiktok");
+  if (!CHANNEL_PLATFORMS.includes(platform as never)) {
+    sendJson(res, 400, { error: "platform không hợp lệ" });
+    return;
+  }
+  const num = (v: unknown): number | null => {
+    if (v === undefined || v === null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+  };
+  const source = body.source === "Chrome" || body.source === "API" ? body.source : "Nhập tay";
+  const snapshot = createChannelSnapshot({
+    ownerEmail: user.email,
+    platform,
+    channelName: body.channelName ? String(body.channelName) : null,
+    followers: num(body.followers),
+    videoCount: num(body.videoCount),
+    totalLikes: num(body.totalLikes),
+    totalViews: num(body.totalViews),
+    source,
+  });
+  sendJson(res, 201, { ok: true, snapshot });
+}
+
+async function handleListClaudeRequests(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const kindParam = url.searchParams.get("kind") ?? undefined;
+  const kind = CLAUDE_REQUEST_KINDS.includes(kindParam as never) ? (kindParam as typeof CLAUDE_REQUEST_KINDS[number]) : undefined;
+  sendJson(res, 200, { ok: true, requests: listClaudeRequests(user.email, kind) });
+}
+
+async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const kind = String(body.kind ?? "");
+  if (!CLAUDE_REQUEST_KINDS.includes(kind as never)) {
+    sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key)" });
+    return;
+  }
+  const request = createClaudeRequest({
+    ownerEmail: user.email,
+    kind: kind as typeof CLAUDE_REQUEST_KINDS[number],
+    payload: (body.payload as unknown) ?? {},
+  });
+  sendJson(res, 201, { ok: true, request });
+}
+
+/** The mục 2 approval gate: a pending product may only enter the main
+ *  warehouse (which feeds the public hukiai258.com storefront) with a
+ *  complete name + price + image. The check runs server-side so no client
+ *  can bypass it. */
+function productCompleteness(p: NonNullable<ReturnType<typeof getProduct>>): string[] {
+  const missing: string[] = [];
+  if (!p.product_name?.trim()) missing.push("tên sản phẩm");
+  if (!p.price_reference?.trim()) missing.push("giá");
+  if (!p.image_url?.trim()) missing.push("ảnh sản phẩm");
+  return missing;
+}
+
+async function handleApproveProduct(req: IncomingMessage, res: ServerResponse, productId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const product = getProduct(user.email, productId);
+  if (!product) {
+    sendJson(res, 404, { error: "Product not found" });
+    return;
+  }
+  if (product.approval_state !== "pending") {
+    sendJson(res, 400, { error: "Sản phẩm không ở khu chờ duyệt" });
+    return;
+  }
+  const missing = productCompleteness(product);
+  if (missing.length) {
+    sendJson(res, 400, { error: `Chưa đủ điều kiện vào kho chính — còn thiếu: ${missing.join(", ")}`, missing });
+    return;
+  }
+  const updated = updateProduct(product.id, { approval_state: "main" });
+  sendJson(res, 200, { ok: true, product: productToJson(updated) });
+  void triggerVercelShopRebuild();
+}
+
+const PROJECT_PART_KEYS = ["voice", "video", "thumbnail", "title", "tags"] as const;
+const PROJECT_PART_STATUSES = ["todo", "doing", "waiting", "done", "error"] as const;
+
+async function handleUpdateProjectParts(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const project = getUserProject(user.email, projectId);
+  if (!project) {
+    sendJson(res, 404, { error: "Project not found" });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  let current: Record<string, unknown> = {};
+  try { current = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { current = {}; }
+  const partsIn = (body.parts ?? {}) as Record<string, unknown>;
+  for (const key of PROJECT_PART_KEYS) {
+    const part = partsIn[key] as { status?: unknown; note?: unknown } | undefined;
+    if (!part) continue;
+    if (!PROJECT_PART_STATUSES.includes(part.status as never)) {
+      sendJson(res, 400, { error: `Trạng thái phần ${key} không hợp lệ` });
+      return;
+    }
+    current[key] = {
+      status: part.status,
+      note: typeof part.note === "string" ? part.note : "",
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  for (const metaKey of ["finalTitle", "hashtags", "description", "postedUrl"] as const) {
+    if (typeof body[metaKey] === "string") current[metaKey] = body[metaKey];
+  }
+  const updated = updateProjectParts(projectId, JSON.stringify(current));
+  sendJson(res, 200, { ok: true, project: updated });
+}
+
+/** "Đã đăng" for both production lines (mục 3 + 4): story projects write
+ *  the link back to their KichBanYTB Sheet row via the existing Apps Script
+ *  action; affiliate projects push the TikTok link to their product's Sheet
+ *  row via the existing push path. Posting itself stays manual. */
+async function handleMarkProjectPosted(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const project = getUserProject(user.email, projectId);
+  if (!project) {
+    sendJson(res, 404, { error: "Project not found" });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const link = typeof body.link === "string" ? body.link.trim() : "";
+  if (!link) {
+    sendJson(res, 400, { error: "Thiếu link bài đăng" });
+    return;
+  }
+  let current: Record<string, unknown> = {};
+  try { current = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { current = {}; }
+  current.postedUrl = link;
+  updateProjectParts(projectId, JSON.stringify(current));
+  updateProject(projectId, { status: "completed" });
+  let sheetSynced = false;
+  try {
+    if (project.content_queue_row) {
+      await markContentQueueDone(project.content_queue_row, link);
+      sheetSynced = true;
+    } else if (project.product_id) {
+      const product = getProduct(user.email, project.product_id);
+      if (product) {
+        updateProduct(product.id, { tiktok_post_url: link, status: "Đã tạo" });
+        if (isProductSheetConfigured()) {
+          await pushProductUpdatesToSheet([{ item_id: product.item_id, status: "Đã tạo", tiktok_post_url: link, video_file: product.video_file ?? undefined }]);
+          sheetSynced = true;
+        }
+      }
+    }
+  } catch (error) {
+    // The posted state is saved locally either way; only the Sheet
+    // write-back failed — report it honestly instead of failing the action.
+    sendJson(res, 200, { ok: true, sheetSynced: false, sheetError: error instanceof Error ? error.message : "Ghi về Sheet thất bại" });
+    return;
+  }
+  sendJson(res, 200, { ok: true, sheetSynced });
+}
+
+function opsRangeStart(range: string): number {
+  const now = Date.now();
+  switch (range) {
+    case "day": return now - 24 * 3600 * 1000;
+    case "month": return now - 30 * 24 * 3600 * 1000;
+    case "year": return now - 365 * 24 * 3600 * 1000;
+    default: return now - 7 * 24 * 3600 * 1000; // week
+  }
+}
+
+async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const range = ["day", "week", "month", "year"].includes(url.searchParams.get("range") ?? "") ? (url.searchParams.get("range") as string) : "week";
+  const start = opsRangeStart(range);
+  const inRange = (iso: string) => new Date(iso).getTime() >= start;
+
+  const products = listProducts(user.email);
+  const mainProducts = products.filter((p) => p.approval_state !== "pending");
+  const pendingProducts = products.filter((p) => p.approval_state === "pending");
+  const projects = listProjects(user.email);
+  const affProjects = projects.filter((p) => p.mode === "affiliate" || p.product_id);
+  const storyProjects = projects.filter((p) => !(p.mode === "affiliate" || p.product_id));
+  const countBy = (items: Array<{ status: string }>) => {
+    const out: Record<string, number> = {};
+    for (const item of items) out[item.status] = (out[item.status] ?? 0) + 1;
+    return out;
+  };
+
+  const snapshots = listChannelSnapshots(user.email);
+  const latestByPlatform: Record<string, unknown> = {};
+  const growthByPlatform: Record<string, number | null> = {};
+  for (const platform of CHANNEL_PLATFORMS) {
+    const rows = snapshots.filter((s) => s.platform === platform);
+    if (!rows.length) continue;
+    const latest = rows[0];
+    latestByPlatform[platform] = latest;
+    const inRangeRows = rows.filter((s) => inRange(s.created_at));
+    if (inRangeRows.length && latest.followers !== null) {
+      const base = inRangeRows[inRangeRows.length - 1].followers;
+      growthByPlatform[platform] = base !== null ? latest.followers - base : null;
+    } else {
+      growthByPlatform[platform] = null;
+    }
+  }
+
+  const nicheMap = new Map<string, { total: number; newInRange: number }>();
+  for (const p of mainProducts) {
+    const key = p.niche?.trim() || "Chưa phân ngách";
+    const entry = nicheMap.get(key) ?? { total: 0, newInRange: 0 };
+    entry.total++;
+    // products.created_at is the day the app first saw the product (its row
+    // is created on first sync) — the app-side "ngày lần đầu thấy" the
+    // Dashboard plan calls for, without touching the Sheet's structure.
+    if (inRange(p.created_at)) entry.newInRange++;
+    nicheMap.set(key, entry);
+  }
+
+  const totalVisits = await getPageViewCount().catch(() => 0);
+  const totalClicks = mainProducts.reduce((sum, p) => sum + (p.landing_clicks || 0), 0);
+
+  sendJson(res, 200, {
+    ok: true,
+    range,
+    channel: { latest: latestByPlatform, followerGrowth: growthByPlatform, hasData: snapshots.length > 0 },
+    aff: {
+      projectsInRange: affProjects.filter((p) => inRange(p.created_at)).length,
+      projectsByStatus: countBy(affProjects),
+      failedProjects: affProjects.filter((p) => p.status === "failed" || p.error_message).map((p) => ({ id: p.id, title: p.title, error: p.error_message })),
+      productsCompleted: mainProducts.filter((p) => p.status === "Đã tạo").length,
+      productsPosted: mainProducts.filter((p) => p.tiktok_post_url).length,
+    },
+    story: {
+      projectsInRange: storyProjects.filter((p) => inRange(p.created_at)).length,
+      projectsByStatus: countBy(storyProjects),
+      fromSheetQueue: storyProjects.filter((p) => p.content_queue_row).length,
+    },
+    shop: { totalVisits, totalClicks },
+    niche: {
+      totalNiches: [...nicheMap.keys()].filter((k) => k !== "Chưa phân ngách").length,
+      byNiche: [...nicheMap.entries()].map(([niche, v]) => ({ niche, total: v.total, newInRange: v.newInRange })),
+    },
+    warehouse: {
+      total: mainProducts.length,
+      pending: pendingProducts.length,
+      newInRange: mainProducts.filter((p) => inRange(p.created_at)).length,
+      byStatus: countBy(mainProducts),
+    },
+  });
+}
+
+// Bridge-side (token-guarded, same pattern as /api/bridge/* chat): Muse
+// picks up pending app requests and completes them here.
+async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  sendJson(res, 200, { ok: true, requests: listPendingClaudeRequests() });
+}
+
+async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResponse, requestId: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const status = body.status === "failed" ? "failed" : "done";
+  const updated = updateClaudeRequest(requestId, {
+    status,
+    result_note: typeof body.resultNote === "string" ? body.resultNote : undefined,
+  });
+  if (!updated) {
+    sendJson(res, 404, { error: "Request not found" });
+    return;
+  }
+  sendJson(res, 200, { ok: true, request: updated });
+}
+
+async function handleBridgeChannelSnapshot(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const requestId = typeof body.requestId === "string" ? body.requestId : "";
+  const request = requestId ? getClaudeRequest(requestId) : undefined;
+  const ownerEmail = request?.owner_email ?? (typeof body.ownerEmail === "string" ? body.ownerEmail : "");
+  if (!ownerEmail) {
+    sendJson(res, 400, { error: "Cần requestId của một channel_reload request (hoặc ownerEmail)" });
+    return;
+  }
+  const num = (v: unknown): number | null => {
+    if (v === undefined || v === null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+  };
+  const snapshot = createChannelSnapshot({
+    ownerEmail,
+    platform: String(body.platform ?? "tiktok"),
+    channelName: body.channelName ? String(body.channelName) : null,
+    followers: num(body.followers),
+    videoCount: num(body.videoCount),
+    totalLikes: num(body.totalLikes),
+    totalViews: num(body.totalViews),
+    source: body.source === "API" ? "API" : "Chrome",
+  });
+  if (request && request.kind === "channel_reload") {
+    updateClaudeRequest(request.id, { status: "done", result_note: `Đã ghi snapshot ${snapshot.platform}: ${snapshot.followers ?? "?"} follow` });
+  }
+  sendJson(res, 201, { ok: true, snapshot });
+}
+
+async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const requestId = typeof body.requestId === "string" ? body.requestId : "";
+  const request = requestId ? getClaudeRequest(requestId) : undefined;
+  if (!request || request.kind !== "product_search") {
+    sendJson(res, 400, { error: "Cần requestId của một product_search request đang pending" });
+    return;
+  }
+  const itemId = String(body.itemId ?? "").trim();
+  const productName = String(body.productName ?? "").trim();
+  if (!itemId || !productName) {
+    sendJson(res, 400, { error: "itemId và productName là bắt buộc" });
+    return;
+  }
+  const product = createProduct({
+    ownerEmail: request.owner_email,
+    itemId,
+    productName,
+    shopName: body.shopName ? String(body.shopName) : null,
+    originalUrl: body.originalUrl ? String(body.originalUrl) : null,
+    affiliateUrl: body.affiliateUrl ? String(body.affiliateUrl) : null,
+    variation: body.variation ? String(body.variation) : null,
+    priceReference: body.priceReference ? String(body.priceReference) : null,
+    commissionType: body.commissionType ? String(body.commissionType) : null,
+    keyPoints: body.keyPoints ? String(body.keyPoints) : null,
+    imageUrl: body.imageUrl ? String(body.imageUrl) : null,
+    category: body.category ? String(body.category) : null,
+    niche: body.niche ? String(body.niche) : null,
+    approvalState: "pending",
+  });
+  sendJson(res, 201, { ok: true, product });
 }
 
 async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
@@ -4675,7 +5053,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && url.pathname === "/api/settings") {
       const user = requireUser(req, res);
       if (!user) return;
-      sendJson(res, 200, { settings: getUserSettings(user.email) });
+      const settings = getUserSettings(user.email);
+      // Surface the effective Bộ quy tắc even before the owner saves an
+      // edit, so the settings UI never shows an empty box for a rule set
+      // that script generation is in fact already applying.
+      sendJson(res, 200, {
+        settings: settings.product_rules?.trim()
+          ? settings
+          : { ...settings, product_rules: DEFAULT_PRODUCT_RULES, product_rules_is_default: true },
+      });
       return;
     }
 
@@ -4774,6 +5160,27 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/bridge/requests") {
+      await handleBridgeRequests(req, res);
+      return;
+    }
+
+    const bridgeCompleteMatch = url.pathname.match(/^\/api\/bridge\/requests\/([^/]+)\/complete$/);
+    if (req.method === "POST" && bridgeCompleteMatch) {
+      await handleBridgeCompleteRequest(req, res, bridgeCompleteMatch[1]);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/channel-snapshots") {
+      await handleBridgeChannelSnapshot(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/products") {
+      await handleBridgeCreatePendingProduct(req, res);
+      return;
+    }
+
     if (req.method === "PUT" && url.pathname === "/api/settings") {
       const user = requireUser(req, res);
       if (!user) return;
@@ -4799,6 +5206,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           : undefined,
         speech_normalize: typeof (body as { speechNormalize?: unknown }).speechNormalize === "boolean"
           ? ((body as { speechNormalize: boolean }).speechNormalize ? 1 : 0)
+          : undefined,
+        product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
+          ? ((body as { productRules: string }).productRules.trim() || null)
           : undefined,
       });
       sendJson(res, 200, { ok: true, settings });
@@ -4964,6 +5374,41 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const approveContentMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/approve-content$/);
     if (req.method === "POST" && approveContentMatch) {
       await handleApproveContentProject(req, res, approveContentMatch[1]);
+      return;
+    }
+    const projectPartsMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts$/);
+    if (req.method === "PUT" && projectPartsMatch) {
+      await handleUpdateProjectParts(req, res, projectPartsMatch[1]);
+      return;
+    }
+    const markPostedMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/mark-posted$/);
+    if (req.method === "POST" && markPostedMatch) {
+      await handleMarkProjectPosted(req, res, markPostedMatch[1]);
+      return;
+    }
+    const approveProductMatch = url.pathname.match(/^\/api\/products\/([^/]+)\/approve$/);
+    if (req.method === "POST" && approveProductMatch) {
+      await handleApproveProduct(req, res, approveProductMatch[1]);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/channels/snapshots") {
+      await handleListChannelSnapshots(req, res, url);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/channels/snapshots") {
+      await handleCreateChannelSnapshot(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/claude-requests") {
+      await handleListClaudeRequests(req, res, url);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/claude-requests") {
+      await handleCreateClaudeRequest(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/ops-stats") {
+      await handleOpsStats(req, res, url);
       return;
     }
     const contentQueueScriptMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/content-queue-script$/);
