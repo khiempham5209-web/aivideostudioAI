@@ -3551,8 +3551,12 @@
           try {
             if (!chatAiState.threadId) await chatAiCreateThread();
             const data = await api("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: chatAiState.threadId, content: outgoing }) });
-            if (data.userMessage) chatAiState.messages.push(data.userMessage);
-            if (data.statusMessage) chatAiState.messages.push(data.statusMessage);
+            // Dedupe by id (Khieme's "double message" report): on a slow
+            // server the 3s poll can surface the just-sent rows BEFORE this
+            // POST response returns; pushing them again showed the message
+            // twice until the next poll healed the list.
+            if (data.userMessage && !chatAiState.messages.some((m) => m.id === data.userMessage.id)) chatAiState.messages.push(data.userMessage);
+            if (data.statusMessage && !chatAiState.messages.some((m) => m.id === data.statusMessage.id)) chatAiState.messages.push(data.statusMessage);
             chatAiRenderMessages();
             // Refresh titles so a first-message auto-title shows right away.
             try {
