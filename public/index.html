@@ -10038,8 +10038,18 @@
             : partStatuses.includes("doing") ? "doing" : "todo";
           const aggColor = PART_STATUS[aggStatus].bg;
           const scriptWaiting = parts.script && parts.script.status === "waiting";
+          // Tag cảnh báo TỔNG ngay trên đầu thẻ để nhìn lướt là biết dự án
+          // nào đang dở: có phần lỗi → đỏ (kèm tên các phần lỗi); chưa xong
+          // hết → vàng (kèm số + tên các phần chưa xong); xong hết → xanh lá.
+          const errorPartLabels = PART_DEFS.filter((def, i) => partStatuses[i] === "error").map((def) => def.label);
+          const undonePartLabels = PART_DEFS.filter((def, i) => partStatuses[i] !== "done").map((def) => def.label);
+          const aggTag = errorPartLabels.length
+            ? `<span class="pill" style="background:#dc2626;color:#fff;">⚠️ Có phần lỗi: ${escapeHtml(errorPartLabels.join(", "))}</span>`
+            : undonePartLabels.length
+              ? `<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang làm dở — còn ${undonePartLabels.length} phần chưa xong: ${escapeHtml(undonePartLabels.join(", "))}</span>`
+              : `<span class="pill" style="background:#16a34a;color:#fff;">✅ Hoàn thành</span>`;
           return `<div class="panel" style="border-left:6px solid ${aggColor};background-image:linear-gradient(${aggColor}17, ${aggColor}17);">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)}${scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · ${aggTag}${scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
