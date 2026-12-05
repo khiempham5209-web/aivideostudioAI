@@ -2566,6 +2566,7 @@
                   <div><label>Phong cách</label><select id="storyStyle"><option value="">Mặc định</option><option>Review phim hài hước</option><option>Tin tức nhanh</option><option>Kể chuyện cuốn hút</option><option>Trò chuyện thân mật</option><option>Drama</option></select></div>
                   <div><label>Độ dài</label><select id="storyLength"><option value="">Mặc định</option><option>Dưới 60 giây</option><option>Story 3–5 phút</option><option>Dài 10–15 phút</option><option>Dài 15–20 phút</option></select></div>
                 </div>
+                <div><label>Chủ đề có sẵn</label><select id="storyTopicPreset"><option value="">— Tự nhập bên dưới —</option><option>Tình thân gia đình</option><option>Mẹ và con</option><option>Cha và con gái</option><option>Tình bạn tuổi học trò</option><option>Người lạ tử tế</option><option>Chuyến xe đêm</option><option>Quê hương và người đi xa</option><option>Tuổi 25 bế tắc</option><option>Lần đầu đi làm xa nhà</option><option>Hàng xóm cũ</option><option>Người thầy năm xưa</option><option>Chiếc xe đạp cũ của bố</option><option>Bữa cơm cuối năm</option><option>Thư gửi chính mình 10 năm sau</option><option>Con mèo hoang trước cửa nhà</option></select></div>
                 <div><label>Chủ đề / yêu cầu riêng (không bắt buộc)</label><input id="storyTopicNote" placeholder="Ví dụ: chủ đề tuổi 30, tránh trùng các tập đã làm…" /></div>
                 <button class="btn primary" id="sendStoryKeyButton" type="button">🤖 Giao Muse tìm key + viết kịch bản</button>
                 <div id="storyKeyRequests" class="field-stack" style="gap:6px;"></div>
@@ -9544,8 +9545,18 @@
               : r.kind === "story_key"
                 ? `Key story: ${escapeHtml(r.payload?.genre || "mặc định")}${r.payload?.style ? " · " + escapeHtml(r.payload.style) : ""}${r.payload?.length ? " · " + escapeHtml(r.payload.length) : ""}`
                 : "Yêu cầu";
+            // Ghi chú kết quả dài (vd toàn bộ kịch bản Muse trả): rút gọn
+            // thành "bấm để xem kết quả", mở rộng tại chỗ khi bấm vào dòng.
+            const expandable = r.status === "done" && r.result_note && r.result_note.length > 120;
+            if (expandable) {
+              return `<div><div data-note-toggle="${r.id}" title="Bấm để xem toàn bộ kết quả" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;cursor:pointer;"><span class="tiny">${fmtWhen(r.created_at)}</span>${st}<span class="tiny">${summary}</span><span class="tiny">— 📄 bấm để xem kết quả ▾</span></div><div data-note-body="${r.id}" class="tiny" style="display:none;white-space:pre-wrap;margin-top:6px;padding:10px;border:1px solid rgba(127,127,127,.3);border-radius:10px;">${escapeHtml(r.result_note)}</div></div>`;
+            }
             return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span class="tiny">${fmtWhen(r.created_at)}</span>${st}<span class="tiny">${summary}</span>${r.result_note ? `<span class="tiny">— ${escapeHtml(r.result_note)}</span>` : ""}</div>`;
           }).join("");
+          box.querySelectorAll("[data-note-toggle]").forEach((el) => el.addEventListener("click", () => {
+            const body = box.querySelector(`[data-note-body="${el.dataset.noteToggle}"]`);
+            if (body) body.style.display = body.style.display === "none" ? "block" : "none";
+          }));
         } catch { /* danh sách yêu cầu là phụ, lỗi thì bỏ qua */ }
       }
 
@@ -9974,11 +9985,13 @@
       });
       $("#sendStoryKeyButton")?.addEventListener("click", async () => {
         try {
+          const presetTopic = $("#storyTopicPreset")?.value || "";
+          const freeNote = $("#storyTopicNote")?.value.trim() || "";
           await createClaudeRequest("story_key", {
             genre: $("#storyGenre")?.value || "",
             style: $("#storyStyle")?.value || "",
             length: $("#storyLength")?.value || "",
-            note: $("#storyTopicNote")?.value.trim() || "",
+            note: presetTopic ? (freeNote ? `${presetTopic}: ${freeNote}` : presetTopic) : freeNote,
           });
           toast("Đã giao Muse tìm key + viết kịch bản — đề tài mới sẽ xuất hiện ở danh sách Nội dung sau khi đồng bộ Sheet.");
           await renderClaudeRequests("story_key", "#storyKeyRequests");
