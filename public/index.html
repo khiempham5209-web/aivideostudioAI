@@ -2080,6 +2080,25 @@
           </div>
           <button class="btn" id="closeNavCustomizeButton" type="button">Đóng</button>
         </div>
+        <div class="panel-body" style="padding-bottom:0;">
+          <label style="display:flex;gap:10px;align-items:center;justify-content:space-between;">
+            <span>Số tab hiện ở thanh bên</span>
+            <select id="navVisibleCountSelect">
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8">8</option>
+              <option value="9">9</option>
+              <option value="10">10</option>
+              <option value="11">11</option>
+              <option value="12">12</option>
+              <option value="13">13</option>
+              <option value="14">14</option>
+              <option value="15">15</option>
+            </select>
+          </label>
+          <p class="tiny" style="margin-top:6px;">Các tab còn lại nằm trong menu icon cá nhân (Công cụ nâng cao).</p>
+        </div>
         <div class="panel-body field-stack" id="navCustomizeList"></div>
         <footer>
           <button class="btn" id="resetNavCustomizeButton" type="button">Về mặc định</button>
@@ -2120,13 +2139,13 @@
           <button data-page="aff-projects">Dự án AFF</button>
           <button data-page="story-projects">Dự án Story</button>
         </nav>
-        <div class="storage">
+        <div class="storage" id="sideStorageBox">
           <div style="display:flex;justify-content:space-between;gap:10px;">
-            <strong>Dung lượng trên server</strong>
+            <strong>Dung lượng đám mây (R2)</strong>
             <span class="tiny" id="storageText">Đang đo...</span>
           </div>
           <div class="bar" style="margin-top:10px;"><span id="storageBar" style="width:0%;"></span></div>
-          <p class="tiny" id="storageWarning" style="display:none;margin-top:8px;color:#facc15;">Sắp đầy dung lượng server — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
+          <p class="tiny" id="storageWarning" style="display:none;margin-top:8px;color:#facc15;">Sắp đầy dung lượng đám mây (R2) — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
           <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:12px;">Cài đặt lưu trữ</button>
         </div>
       </aside>
@@ -5199,13 +5218,14 @@
         $("#readyVoices").textContent = state.voices.filter((v) => v.status === "ready").length;
         if (state.stats?.storage) {
           const storage = state.stats.storage;
-          $("#storageText").textContent = `${storage.usedHuman} / ${storage.quotaHuman} (trên server)`;
+          // NOTE: #storageText/#storageBar/#storageWarning (ô ở thanh bên) không
+          // còn lấy số server ở đây nữa — ô đó nay hiển thị dung lượng R2 thật,
+          // do loadSideR2Storage() nạp riêng. Chỉ các thẻ Trang chủ/Thống kê
+          // (storageUsed, statStorage...) mới dùng số server này.
           $("#storageUsed").textContent = storage.usedHuman;
           $("#statStorage").textContent = storage.usedHuman;
           $("#storageQuota").textContent = `${storage.percent}% quota server`;
           $("#statStorageTrend").textContent = `${storage.usedBytes.toLocaleString("vi-VN")} bytes trên server (không phải máy bạn)`;
-          $("#storageBar").style.width = `${Math.min(100, storage.percent)}%`;
-          if ($("#storageWarning")) $("#storageWarning").style.display = storage.percent >= 80 ? "block" : "none";
         }
         if (state.stats?.localDisk && $("#localDiskCard")) {
           const disk = state.stats.localDisk;
@@ -7651,6 +7671,16 @@
             // Ignore corrupt server value — keep whatever's in localStorage/defaults.
           }
         }
+        // Số tab hiện ở thanh bên cũng theo tài khoản (nếu server đã lưu) —
+        // chưa có thì giữ localStorage/mặc định 9.
+        const serverVisibleCount = data.settings.nav_visible_count ?? data.settings.navVisibleCount;
+        if (serverVisibleCount !== undefined && serverVisibleCount !== null && serverVisibleCount !== "") {
+          const parsedCount = parseInt(serverVisibleCount, 10);
+          if (Number.isFinite(parsedCount)) {
+            setNavVisibleCount(parsedCount);
+            applyNavConfig();
+          }
+        }
       }
 
       async function loadVoices() {
@@ -8361,10 +8391,30 @@
       });
       $("#refreshProjectsButton").addEventListener("click", () => loadProjects().catch(showError));
       const NAV_STORAGE_KEY = "avs_nav_config_v1";
-      // "advanced" pages are technical/support screens, not part of the golden
-      // path (nhập -> script -> voice -> media -> render -> duyệt -> xuất).
-      // They're hidden from the main sidebar and surfaced under the profile
-      // icon's "Công cụ nâng cao" menu instead.
+      const NAV_VISIBLE_COUNT_KEY = "avs_nav_visible_count";
+      const NAV_VISIBLE_COUNT_DEFAULT = 9;
+      const NAV_VISIBLE_COUNT_MIN = 5;
+      const NAV_VISIBLE_COUNT_MAX = 15;
+      // Số tab hiện ở thanh bên do chính người dùng đặt trong màn Tùy chỉnh
+      // menu (5–15, mặc định 9) — KHÔNG khóa cứng trong code. N mục đầu theo
+      // thứ tự config -> thanh bên; các mục còn lại -> menu icon cá nhân
+      // (Công cụ nâng cao). Trường "group" trong DEFAULT_NAV_ITEMS chỉ còn
+      // giữ cho tương thích dữ liệu cũ, không dùng để chia menu nữa.
+      function clampNavVisibleCount(n) {
+        if (!Number.isFinite(n)) return NAV_VISIBLE_COUNT_DEFAULT;
+        return Math.min(NAV_VISIBLE_COUNT_MAX, Math.max(NAV_VISIBLE_COUNT_MIN, Math.round(n)));
+      }
+      function getNavVisibleCount() {
+        return clampNavVisibleCount(parseInt(localStorage.getItem(NAV_VISIBLE_COUNT_KEY) || "", 10));
+      }
+      function setNavVisibleCount(n) {
+        const value = clampNavVisibleCount(Number(n));
+        localStorage.setItem(NAV_VISIBLE_COUNT_KEY, String(value));
+        return value;
+      }
+      // Giá trị đang chọn trong modal Tùy chỉnh menu nhưng chưa bấm Lưu —
+      // dùng để hàng phân cách trong danh sách chạy theo ngay khi đổi số.
+      let navCustomizePendingCount = null;
       const DEFAULT_NAV_ITEMS = [
         { page: "dashboard", label: "Trang chủ", group: "main" },
         { page: "create", label: "Tạo dự án mới", group: "main" },
@@ -8390,8 +8440,6 @@
         { page: "stats", label: "Thống kê", group: "advanced" },
         { page: "storage-manager", label: "Quản lý dung lượng", group: "advanced" },
       ];
-      const NAV_GROUP_BY_PAGE = new Map(DEFAULT_NAV_ITEMS.map((item) => [item.page, item.group]));
-
       function getNavConfig() {
         try {
           const saved = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || "null");
@@ -8414,11 +8462,48 @@
         });
       }
 
+      // Ô dung lượng ở góc dưới thanh bên: hiển thị dung lượng ĐÁM MÂY R2
+      // thật (cùng endpoint /api/storage/usage mà trang Quản lý dung lượng
+      // dùng), nạp 1 lần — không poll. R2 chưa cấu hình hoặc gọi lỗi thì ẩn
+      // hẳn ô này thay vì hiện con số server khó hiểu như trước.
+      let sideR2UsageLoaded = false;
+      async function loadSideR2Storage() {
+        if (sideR2UsageLoaded) return;
+        const box = $("#sideStorageBox");
+        if (!box) return;
+        try {
+          const d = await api("/api/storage/usage");
+          if (!d || !d.configured) {
+            box.style.display = "none";
+            sideR2UsageLoaded = true;
+            return;
+          }
+          sideR2UsageLoaded = true;
+          const fmtBytes = (n) => {
+            const units = ["B", "KB", "MB", "GB", "TB"];
+            let i = 0;
+            let v = Number(n || 0);
+            while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+            return (i === 0 ? String(v) : v.toFixed(2)) + " " + units[i];
+          };
+          if ($("#storageText")) $("#storageText").textContent = `${fmtBytes(d.totalBytes)} / ${fmtBytes(d.freeTierBytes)}`;
+          if ($("#storageBar")) $("#storageBar").style.width = `${Math.min(100, d.percentUsed || 0)}%`;
+          if ($("#storageWarning")) $("#storageWarning").style.display = (d.percentUsed || 0) >= 80 ? "block" : "none";
+        } catch {
+          // Lỗi tạm thời (vd chưa đăng nhập ở lần apply đầu) — ẩn ô lúc này
+          // nhưng không chốt cờ, lần applyNavConfig sau sẽ thử nạp lại.
+          box.style.display = "none";
+        }
+      }
+
       function applyNavConfig() {
         const config = getNavConfig();
         const activePage = document.querySelector(".page.active")?.id || "dashboard";
-        const mainItems = config.filter((item) => (NAV_GROUP_BY_PAGE.get(item.page) || "main") !== "advanced");
-        const advancedItems = config.filter((item) => (NAV_GROUP_BY_PAGE.get(item.page) || "main") === "advanced");
+        // Chia menu theo VỊ TRÍ, không theo nhóm cứng: N mục đầu (N do người
+        // dùng tự đặt) -> thanh bên; mọi mục còn lại -> menu icon cá nhân.
+        const visibleCount = getNavVisibleCount();
+        const mainItems = config.slice(0, visibleCount);
+        const advancedItems = config.slice(visibleCount);
         const sideNav = $("#sideNav");
         if (sideNav) {
           sideNav.innerHTML = mainItems.map((item) => `<button data-page="${item.page}" class="${item.page === activePage ? "active" : ""}">${item.label}</button>`).join("");
@@ -8435,13 +8520,13 @@
             { page: "create", icon: "+", short: "Tạo mới" },
             { page: "voice", icon: "🎙", short: "Giọng đọc" },
           ];
-          const mainByPage = new Map(mainItems.map((item) => [item.page, item]));
-          const primaryItems = MOBILE_PRIMARY.filter((slot) => mainByPage.has(slot.page));
+          const configByPage = new Map(config.map((item) => [item.page, item]));
+          const primaryItems = MOBILE_PRIMARY.filter((slot) => configByPage.has(slot.page));
           const primaryPages = new Set(primaryItems.map((slot) => slot.page));
-          const moreItems = [
-            ...mainItems.filter((item) => !primaryPages.has(item.page)),
-            ...advancedItems,
-          ];
+          // Sheet "Thêm" = MỌI mục không nằm trong 4 tab chính, theo đúng
+          // thứ tự config (gồm cả mục trong top N lẫn ngoài top N), không
+          // trùng lặp — bất kể mục đó đang ở thanh bên hay menu cá nhân.
+          const moreItems = config.filter((item) => !primaryPages.has(item.page));
           mobileNav.innerHTML =
             primaryItems.map((slot) => `<button data-page="${slot.page}" class="${slot.page === activePage ? "active" : ""}"><span class="mobile-tab-icon">${slot.icon}</span><span>${slot.short}</span></button>`).join("") +
             `<button type="button" class="mobile-more-btn ${moreItems.some((item) => item.page === activePage) ? "active" : ""}"><span class="mobile-tab-icon">☰</span><span>Thêm</span></button>`;
@@ -8478,18 +8563,29 @@
           advancedNav.innerHTML = advancedItems.map((item) => `<button class="btn" data-page="${item.page}" style="width:100%;text-align:left;">${item.label}</button>`).join("");
           bindNavClickHandlers(advancedNav);
         }
+        loadSideR2Storage();
       }
 
       function renderNavCustomizeModal() {
         const list = $("#navCustomizeList");
         if (!list) return;
         const config = getNavConfig();
-        list.innerHTML = config.map((item, index) => `
+        // Divider chạy theo số tab đang đặt (hoặc số đang chọn dở trong
+        // modal, chưa lưu) — nằm ngay sau mục thứ N.
+        const visibleCount = navCustomizePendingCount ?? getNavVisibleCount();
+        const countSelect = $("#navVisibleCountSelect");
+        if (countSelect) countSelect.value = String(visibleCount);
+        const rows = config.map((item, index) => `
           <div style="display:flex;gap:8px;align-items:center;" data-nav-row="${item.page}">
             <input type="text" value="${item.label}" data-nav-label="${item.page}" style="flex:1;">
             <button class="btn" type="button" data-nav-up="${item.page}" ${index === 0 ? "disabled" : ""}>↑</button>
             <button class="btn" type="button" data-nav-down="${item.page}" ${index === config.length - 1 ? "disabled" : ""}>↓</button>
-          </div>`).join("");
+          </div>`);
+        if (visibleCount < rows.length) {
+          rows.splice(visibleCount, 0, `
+          <div class="tiny" data-nav-divider style="text-align:center;color:var(--muted,#94a3b8);padding:2px 0;">— ${visibleCount} tab phía trên hiện ở thanh bên · các tab phía dưới nằm trong menu icon cá nhân —</div>`);
+        }
+        list.innerHTML = rows.join("");
       }
 
       async function syncNavConfigToServer(config) {
@@ -8497,7 +8593,7 @@
           await api("/api/settings", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ navConfig: JSON.stringify(config) }),
+            body: JSON.stringify({ navConfig: JSON.stringify(config), navVisibleCount: getNavVisibleCount() }),
           });
         } catch (error) {
           // Best-effort — the local change already applied via localStorage;
@@ -8507,9 +8603,17 @@
       }
 
       $("#openNavCustomizeButton")?.addEventListener("click", () => {
+        navCustomizePendingCount = null;
         renderNavCustomizeModal();
         $("#navCustomizeModal").classList.add("show");
         if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
+      });
+      $("#navVisibleCountSelect")?.addEventListener("change", (event) => {
+        // Chỉ xem trước trong modal (divider chạy theo ngay) — giá trị chỉ
+        // được lưu thật khi bấm "Lưu".
+        const parsed = parseInt(event.target.value, 10);
+        navCustomizePendingCount = Number.isFinite(parsed) ? clampNavVisibleCount(parsed) : null;
+        renderNavCustomizeModal();
       });
       $("#closeNavCustomizeButton")?.addEventListener("click", () => $("#navCustomizeModal").classList.remove("show"));
       $("#navCustomizeList")?.addEventListener("click", (event) => {
@@ -8531,6 +8635,9 @@
           const item = config.find((c) => c.page === input.dataset.navLabel);
           if (item && input.value.trim()) item.label = input.value.trim();
         });
+        const countSelect = $("#navVisibleCountSelect");
+        if (countSelect) setNavVisibleCount(parseInt(countSelect.value, 10));
+        navCustomizePendingCount = null;
         localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(config));
         applyNavConfig();
         $("#navCustomizeModal").classList.remove("show");
@@ -8539,6 +8646,8 @@
       });
       $("#resetNavCustomizeButton")?.addEventListener("click", () => {
         localStorage.removeItem(NAV_STORAGE_KEY);
+        localStorage.removeItem(NAV_VISIBLE_COUNT_KEY);
+        navCustomizePendingCount = null;
         renderNavCustomizeModal();
         applyNavConfig();
         toast("Đã đặt lại thanh công cụ về mặc định.");
