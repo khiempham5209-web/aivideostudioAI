@@ -2715,6 +2715,125 @@ async function handleListContentQueue(req: IncomingMessage, res: ServerResponse)
   sendJson(res, 200, { ok: true, items });
 }
 
+/** EVERY row of the KichBanYTB tab (all statuses) — powers the "📚 Quản lý
+ *  nội dung" block on the Nội dung page. The /pending list above only
+ *  returns "Chờ viết" rows, which made already-written topics (vd kịch bản
+ *  Muse đã ghi vào Sheet, trạng thái "Đã viết") invisible in the app:
+ *  đồng bộ trông như lỗi và không tạo được dự án từ các dòng đó. */
+async function handleListContentQueueAll(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isProductSheetConfigured()) {
+    sendJson(res, 400, { error: "Chưa cấu hình PRODUCT_SHEET_SYNC_URL / PRODUCT_SHEET_SECRET trong .env.local" });
+    return;
+  }
+  try {
+    const items = await fetchAllContentQueue();
+    sendJson(res, 200, { ok: true, items });
+  } catch (error) {
+    sendJson(res, 502, { error: error instanceof Error ? error.message : "Đồng bộ Google Sheet thất bại" });
+  }
+}
+
+/** One-click "🎬 Tạo dự án từ kịch bản này": the script already exists in
+ *  the Sheet (written by Muse through the bridge, or by hand) — import it
+ *  VERBATIM as the new project's scenes instead of regenerating with the
+ *  in-app AI, then stamp the project id back into the row (Sheet column H)
+ *  so the queue card and Quản lý Story stay linked. Scene conventions match
+ *  the bridge script endpoint: first scene "hook", last "outro", middle
+ *  "body"; templateId defaults frame-liquid-bg-hero / frame-build-minimal /
+ *  frame-logo-outro. */
+async function handleCreateProjectFromContentQueue(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isProductSheetConfigured()) {
+    sendJson(res, 400, { error: "Chưa cấu hình PRODUCT_SHEET_SYNC_URL / PRODUCT_SHEET_SECRET trong .env.local" });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const row = Number(body.row);
+  if (!Number.isFinite(row) || row <= 0) {
+    sendJson(res, 400, { error: "Thiếu số dòng (row) của nội dung trên Sheet" });
+    return;
+  }
+  let item;
+  try {
+    item = (await fetchAllContentQueue()).find((i) => i.row === row);
+  } catch (error) {
+    sendJson(res, 502, { error: error instanceof Error ? error.message : "Không đọc được tab KichBanYTB" });
+    return;
+  }
+  if (!item) {
+    sendJson(res, 404, { error: "Không tìm thấy dòng nội dung này trên Sheet" });
+    return;
+  }
+  let scriptText = "";
+  try {
+    scriptText = (await fetchContentQueueRowScript(row)).kichBan?.trim() ?? "";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("Chưa có kịch bản")) {
+      sendJson(res, 400, { error: "Dòng này chưa có kịch bản" });
+      return;
+    }
+    sendJson(res, 502, { error: message });
+    return;
+  }
+  const paragraphs = scriptText.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter(Boolean);
+  if (!paragraphs.length) {
+    sendJson(res, 400, { error: "Dòng này chưa có kịch bản" });
+    return;
+  }
+  const TEMPLATE_BY_TYPE: Record<string, string> = {
+    hook: "frame-liquid-bg-hero",
+    body: "frame-build-minimal",
+    outro: "frame-logo-outro",
+  };
+  const scenes = paragraphs.map((text, index) => {
+    const type = index === 0 ? "hook" : index === paragraphs.length - 1 && paragraphs.length > 1 ? "outro" : "body";
+    return {
+      id: type === "body" ? `body-${index}` : type,
+      type,
+      voiceText: text,
+      templateId: TEMPLATE_BY_TYPE[type],
+      speaker: "A",
+    };
+  });
+  // Same createProject shape as handleCreateProject's content path, with
+  // the default voice (the owner can switch voice on the Voice page before
+  // generating — project creation itself synthesizes nothing).
+  const selectedVoice = findVoiceOption(undefined);
+  const project = createProject({
+    ownerEmail: user.email,
+    topic: item.deTai,
+    voiceId: selectedVoice.id,
+    voiceName: selectedVoice.runtimeVoiceName,
+    voiceSpeed: 1,
+    voice2Id: null,
+    voice2Name: null,
+    contentQueueRow: row,
+    mode: "content",
+  });
+  updateProject(project.id, { title: item.deTai });
+  project.title = item.deTai;
+  replaceProjectScenes(project.id, scenes);
+  // Best-effort: stamp the project id into the Sheet row so the queue
+  // shows "Đã tạo dự án" — a Sheet hiccup must not lose the project.
+  let sheetWarning: string | undefined;
+  try {
+    await writeContentQueueResult(row, scriptText, project.id);
+  } catch (error) {
+    sheetWarning = error instanceof Error ? error.message : String(error);
+  }
+  invalidateStatsCache(user.email);
+  sendJson(res, 201, {
+    ok: true,
+    project: getProject(project.id) ?? project,
+    scenes: scenes.length,
+    ...(sheetWarning ? { sheetWarning } : {}),
+  });
+}
+
 /** Starts real voice generation for a project that came from the content
  *  queue and marks its Sheet row "Đã xong" — the "Duyệt kịch bản" action on
  *  the Voice page. Scoped to one project (not a bulk sweep) since approval
@@ -5824,6 +5943,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "GET" && url.pathname === "/api/content-queue/pending") {
       await handleListContentQueue(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/content-queue/all") {
+      await handleListContentQueueAll(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/content-queue/create-project") {
+      await handleCreateProjectFromContentQueue(req, res);
       return;
     }
     const approveContentMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/approve-content$/);
