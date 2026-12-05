@@ -5778,6 +5778,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         nav_config: typeof (body as { navConfig?: unknown }).navConfig === "string"
           ? ((body as { navConfig: string }).navConfig.trim() || null)
           : undefined,
+        nav_visible_count: typeof (body as { navVisibleCount?: unknown }).navVisibleCount === "number"
+          ? Math.round((body as { navVisibleCount: number }).navVisibleCount)
+          : undefined,
+        client_saved_at: typeof (body as { clientSavedAt?: unknown }).clientSavedAt === "number"
+          ? Math.round((body as { clientSavedAt: number }).clientSavedAt)
+          : undefined,
         speech_normalize: typeof (body as { speechNormalize?: unknown }).speechNormalize === "boolean"
           ? ((body as { speechNormalize: boolean }).speechNormalize ? 1 : 0)
           : undefined,
