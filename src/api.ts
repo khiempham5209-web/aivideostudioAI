@@ -30,6 +30,7 @@ import {
   type SweepItem,
 } from "./cloud/storage-classes.js";
 import {
+  fetchAllContentQueue,
   fetchContentQueueRowScript,
   fetchPendingContentQueue,
   fetchProductsFromSheet,
@@ -3440,6 +3441,42 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
   const totalVisits = await getPageViewCount().catch(() => 0);
   const totalClicks = mainProducts.reduce((sum, p) => sum + (p.landing_clicks || 0), 0);
 
+  // Story queue straight from the Sheet's KichBanYTB tab — needs the Apps
+  // Script build with `listContentQueueAll` deployed. Any failure → null so
+  // the UI can say "chưa đọc được hàng đợi" instead of showing fake zeros.
+  let storyQueue: { total: number; withScript: number; byStatus: Record<string, number>; byStyle: Record<string, number> } | null = null;
+  try {
+    const rows = (await fetchAllContentQueue()).filter((r) => r.deTai || r.trangThai || r.hasScript || r.projectId);
+    const byStatus: Record<string, number> = {};
+    const byStyle: Record<string, number> = {};
+    for (const r of rows) {
+      const status = (r.trangThai || "").trim() || "Chờ viết";
+      byStatus[status] = (byStatus[status] ?? 0) + 1;
+      const style = (r.phongCach || "").trim() || "Chưa rõ phong cách";
+      byStyle[style] = (byStyle[style] ?? 0) + 1;
+    }
+    storyQueue = { total: rows.length, withScript: rows.filter((r) => r.hasScript).length, byStatus, byStyle };
+  } catch { storyQueue = null; }
+
+  // Warehouse operations coverage: script coverage is counted from the Sheet
+  // itself (script_text column Q); failure → nulls so the UI can ask for a
+  // Sheet sync instead of printing zeros. Project coverage is app-side:
+  // main-warehouse products that do / don't have a project pointing at them.
+  let opsWithScript: number | null = null;
+  let opsWithoutScript: number | null = null;
+  try {
+    const sheetProducts = await fetchProductsFromSheet();
+    opsWithScript = sheetProducts.filter((p) => (p.script_text || "").trim()).length;
+    opsWithoutScript = sheetProducts.length - opsWithScript;
+  } catch { opsWithScript = null; opsWithoutScript = null; }
+  const projectProductIds = new Set(projects.filter((p) => p.product_id).map((p) => p.product_id as string));
+  const warehouseOperations = {
+    withScript: opsWithScript,
+    withoutScript: opsWithoutScript,
+    withProject: mainProducts.filter((p) => projectProductIds.has(p.id)).length,
+    withoutProject: mainProducts.filter((p) => !projectProductIds.has(p.id)).length,
+  };
+
   sendJson(res, 200, {
     ok: true,
     range,
@@ -3455,6 +3492,7 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
       projectsInRange: storyProjects.filter((p) => inRange(p.created_at)).length,
       projectsByStatus: countBy(storyProjects),
       fromSheetQueue: storyProjects.filter((p) => p.content_queue_row).length,
+      queue: storyQueue,
     },
     shop: { totalVisits, totalClicks },
     niche: {
@@ -3466,6 +3504,7 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
       pending: pendingProducts.length,
       newInRange: mainProducts.filter((p) => inRange(p.created_at)).length,
       byStatus: countBy(mainProducts),
+      operations: warehouseOperations,
     },
   });
 }
