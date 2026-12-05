@@ -130,6 +130,9 @@ import {
   transferProductProgress,
   createChannelSnapshot,
   listChannelSnapshots,
+  getStatsCache,
+  setStatsCache,
+  invalidateStatsCache,
   createClaudeRequest,
   listClaudeRequests,
   listPendingClaudeRequests,
@@ -795,6 +798,48 @@ function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[]): SweepItem
     });
   }
   return items;
+}
+
+const SUPABASE_FREE_QUOTA_BYTES = 500 * 1024 * 1024;
+// Per-row overhead estimates beyond the measured text payloads (uuid PK/FK,
+// short text columns, timestamps, Postgres tuple + index overhead).
+// PostgREST exposes no real per-table size, so the stats card shows measured
+// content bytes + these estimates — an approximation, not pg_database_size.
+const SUPABASE_MESSAGE_ROW_OVERHEAD_BYTES = 200;
+const SUPABASE_THREAD_ROW_OVERHEAD_BYTES = 220;
+
+async function handleSupabaseStorageUsage(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 200, { configured: false, bytes: 0, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: 0, messageCount: 0 });
+    return;
+  }
+  try {
+    const threadRows = (await supabaseFetch("chat_threads?select=id,title")) as Array<{ title?: unknown }> | null;
+    const threads = Array.isArray(threadRows) ? threadRows : [];
+    let bytes = 0;
+    for (const t of threads) {
+      bytes += SUPABASE_THREAD_ROW_OVERHEAD_BYTES + Buffer.byteLength(typeof t.title === "string" ? t.title : "", "utf8");
+    }
+    let messageCount = 0;
+    const PAGE = 1000;
+    for (let offset = 0; offset < 100_000; offset += PAGE) {
+      const rows = (await supabaseFetch(`chat_messages?select=content&order=created_at.asc&limit=${PAGE}&offset=${offset}`)) as Array<{ content?: unknown }> | null;
+      const page = Array.isArray(rows) ? rows : [];
+      for (const m of page) {
+        bytes += SUPABASE_MESSAGE_ROW_OVERHEAD_BYTES + Buffer.byteLength(typeof m.content === "string" ? m.content : "", "utf8");
+      }
+      messageCount += page.length;
+      if (page.length < PAGE) break;
+    }
+    sendJson(res, 200, { configured: true, bytes, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: threads.length, messageCount });
+  } catch (error) {
+    // A Supabase hiccup must never break the stats page — report as
+    // "not connected" and let the card render its placeholder.
+    console.warn("Supabase storage usage failed:", error instanceof Error ? error.message : error);
+    sendJson(res, 200, { configured: false, bytes: 0, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: 0, messageCount: 0 });
+  }
 }
 
 async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
@@ -2702,6 +2747,7 @@ async function handleApproveContentProject(req: IncomingMessage, res: ServerResp
     sendJson(res, 202, { ok: true, job, sheetWarning: error instanceof Error ? error.message : String(error) });
     return;
   }
+  invalidateStatsCache(user.email);
   sendJson(res, 202, { ok: true, job });
 }
 
@@ -2825,6 +2871,7 @@ async function handleCreateProduct(req: IncomingMessage, res: ServerResponse) {
     category: body.category ? String(body.category) : null,
     niche: body.niche ? String(body.niche) : null,
   });
+  invalidateStatsCache(user.email);
   sendJson(res, 201, { ok: true, product });
 }
 
@@ -2864,6 +2911,7 @@ async function handleUpdateProduct(req: IncomingMessage, res: ServerResponse, pr
     updates.pinned_at = body.pinned ? new Date().toISOString() : null;
   }
   const product = updateProduct(productId, updates as never);
+  invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true, product: productToJson(product) });
   // Pin/unpin should reflect on the public storefront right away rather than
   // waiting for the next Google Sheet sync (the only other thing that
@@ -3002,6 +3050,7 @@ async function handleDeleteProduct(req: IncomingMessage, res: ServerResponse, pr
     sendJson(res, 404, { error: "Product not found" });
     return;
   }
+  invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true });
 }
 
@@ -3235,6 +3284,7 @@ async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResp
     totalViews: num(body.totalViews),
     source,
   });
+  invalidateStatsCache(user.email);
   sendJson(res, 201, { ok: true, snapshot });
 }
 
@@ -3321,6 +3371,7 @@ async function handleApproveProduct(req: IncomingMessage, res: ServerResponse, p
     return;
   }
   const updated = updateProduct(product.id, { approval_state: "main" });
+  invalidateStatsCache(user.email);
   const finalProduct = updated ?? product;
   // The Sheet is the warehouse of record — an approved product must exist
   // there too, not only in the app DB (previously this handler never wrote
@@ -3442,10 +3493,8 @@ function opsRangeStart(range: string): number {
   }
 }
 
-async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const user = requireUser(req, res);
-  if (!user) return;
-  const range = ["day", "week", "month", "year"].includes(url.searchParams.get("range") ?? "") ? (url.searchParams.get("range") as string) : "week";
+async function computeOpsStatsPayload(ownerEmail: string, range: string) {
+  const user = { email: ownerEmail };
   const start = opsRangeStart(range);
   const inRange = (iso: string) => new Date(iso).getTime() >= start;
 
@@ -3529,7 +3578,7 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
     withoutProject: mainProducts.filter((p) => !projectProductIds.has(p.id)).length,
   };
 
-  sendJson(res, 200, {
+  return {
     ok: true,
     range,
     channel: { latest: latestByPlatform, followerGrowth: growthByPlatform, hasData: snapshots.length > 0 },
@@ -3558,7 +3607,71 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
       byStatus: countBy(mainProducts),
       operations: warehouseOperations,
     },
-  });
+  };
+}
+
+const OPS_RANGES = ["day", "week", "month", "year"] as const;
+const OPS_CACHE_TTL_MS = 120_000;
+const opsComputeInFlight = new Set<string>();
+
+/** Recompute one range and store it in stats_cache. Deduped per
+ *  (owner, range) so a burst of page opens never stampedes the Sheet reads
+ *  inside computeOpsStatsPayload. */
+async function refreshOpsStatsCache(ownerEmail: string, range: string): Promise<void> {
+  const key = `${ownerEmail}:${range}`;
+  if (opsComputeInFlight.has(key)) return;
+  opsComputeInFlight.add(key);
+  try {
+    const payload = await computeOpsStatsPayload(ownerEmail, range);
+    setStatsCache(ownerEmail, range, JSON.stringify(payload));
+  } catch (error) {
+    console.warn(`ops-stats recompute failed (${key}):`, error instanceof Error ? error.message : error);
+  } finally {
+    opsComputeInFlight.delete(key);
+  }
+}
+
+/** Warm the other three ranges in the background so switching
+ *  Ngày/Tuần/Tháng/Năm is instant too — the whole point of the cache. */
+function precomputeOtherOpsRanges(ownerEmail: string, exceptRange: string) {
+  for (const range of OPS_RANGES) {
+    if (range === exceptRange) continue;
+    const cached = getStatsCache(ownerEmail, range);
+    const fresh = cached != null && Date.now() - new Date(cached.computed_at).getTime() < OPS_CACHE_TTL_MS;
+    if (!fresh) void refreshOpsStatsCache(ownerEmail, range);
+  }
+}
+
+async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const rangeParam = url.searchParams.get("range") ?? "";
+  const range = (OPS_RANGES as readonly string[]).includes(rangeParam) ? rangeParam : "week";
+  const fresh = url.searchParams.get("fresh") === "1";
+  if (!fresh) {
+    const cached = getStatsCache(user.email, range);
+    if (cached) {
+      let payload: Record<string, unknown> | null = null;
+      try {
+        const parsed: unknown = JSON.parse(cached.payload);
+        if (parsed && typeof parsed === "object") payload = parsed as Record<string, unknown>;
+      } catch { payload = null; }
+      if (payload) {
+        // Serve the stored numbers immediately; if they are older than the
+        // TTL, recompute in the background (stale-while-revalidate) so the
+        // NEXT open is current — the user never waits on a recompute.
+        sendJson(res, 200, { ...payload, cached: true, computedAt: cached.computed_at });
+        if (Date.now() - new Date(cached.computed_at).getTime() > OPS_CACHE_TTL_MS) {
+          void refreshOpsStatsCache(user.email, range).then(() => precomputeOtherOpsRanges(user.email, range));
+        }
+        return;
+      }
+    }
+  }
+  const payload = await computeOpsStatsPayload(user.email, range);
+  const record = setStatsCache(user.email, range, JSON.stringify(payload));
+  sendJson(res, 200, { ...payload, cached: false, computedAt: record.computed_at });
+  precomputeOtherOpsRanges(user.email, range);
 }
 
 // Bridge-side (token-guarded, same pattern as /api/bridge/* chat): Muse
@@ -3608,6 +3721,7 @@ async function handleBridgeChannelSnapshot(req: IncomingMessage, res: ServerResp
     totalViews: num(body.totalViews),
     source: body.source === "API" ? "API" : "Chrome",
   });
+  invalidateStatsCache(ownerEmail);
   if (request && request.kind === "channel_reload") {
     updateClaudeRequest(request.id, { status: "done", result_note: `Đã ghi snapshot ${snapshot.platform}: ${snapshot.followers ?? "?"} follow` });
   }
@@ -3650,6 +3764,7 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
     niche: body.niche ? String(body.niche) : null,
     approvalState: "pending",
   });
+  invalidateStatsCache(request.owner_email);
   sendJson(res, 201, { ok: true, product });
 }
 
@@ -3682,6 +3797,7 @@ async function handleBridgePatchProduct(req: IncomingMessage, res: ServerRespons
   if (body.imageUrl) updates.image_url = String(body.imageUrl);
   if (body.priceReference) updates.price_reference = String(body.priceReference);
   const updated = Object.keys(updates).length ? (updateProduct(product.id, updates) ?? product) : product;
+  if (Object.keys(updates).length) invalidateStatsCache(product.owner_email);
   let sheetSync: "ok" | "failed" = "ok";
   let sheetError: string | undefined;
   try {
@@ -3724,6 +3840,10 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
   if (request && request.kind === "story_key") {
     updateClaudeRequest(request.id, { status: "done", result_note: `Đã ghi vào tab KichBanYTB dòng ${row}` });
   }
+  // The story queue in ops-stats is read from this Sheet tab — a new row
+  // changes it. Without a linked request there is no single owner to
+  // invalidate; other owners' caches age out via the 120s revalidate.
+  if (request?.owner_email) invalidateStatsCache(request.owner_email);
   sendJson(res, 201, { ok: true, row });
 }
 
@@ -3766,6 +3886,7 @@ async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
     sheetBackfilled = 0;
   }
   const { sheetItemIds: _sheetItemIds, sheetRowsLite: _sheetRowsLite, ...syncResult } = result;
+  invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true, ...syncResult, sheetBackfilled, products: listProducts(user.email) });
   void triggerVercelShopRebuild();
 }
@@ -4187,6 +4308,7 @@ async function handlePurgeGhostProducts(req: IncomingMessage, res: ServerRespons
     return;
   }
   const deleted = await deletePostgresProductsById(ids);
+  invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true, deleted });
 }
 
@@ -5262,6 +5384,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/storage/usage") {
       await handleStorageUsage(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/storage/supabase") {
+      await handleSupabaseStorageUsage(req, res);
       return;
     }
 
