@@ -2299,7 +2299,7 @@
                 <div id="contentDurationField"><label>Độ dài video</label><div class="segmented" id="durationPicker"><button type="button" data-sec="auto">Tự động</button><button type="button" data-sec="30">30s</button><button type="button" data-sec="60">1 phút</button><button class="active" type="button" data-sec="120">2 phút</button><button type="button" data-sec="180">3 phút</button><button type="button" data-sec="300">5 phút</button><button type="button" data-sec="600">10 phút</button><button type="button" data-sec="900">15 phút</button><button type="button" data-sec="1200">20 phút</button><button type="button" data-sec="1800">30 phút</button><button type="button" data-sec="custom">Tùy chỉnh</button></div><input id="durationCustomSec" type="number" min="10" max="1800" step="5" placeholder="Nhập số giây, từ 10 đến 1800 (tối đa 30 phút)" style="display:none;margin-top:8px;" /><p class="tiny" id="durationAutoHint" style="display:none;margin-top:4px;">AI sẽ tự quyết định độ dài phù hợp với nội dung — chủ đề đơn giản ra video ngắn, chủ đề nhiều ý sẽ ra video dài, không gò ép theo số phút cố định.</p></div>
                 <div><label>Tỷ lệ video</label><div class="segmented" id="ratioPicker"><button type="button">16:9</button><button class="active" type="button">9:16</button><button type="button">1:1</button></div></div>
                 <div><label for="style">Phong cách</label><select id="style"><option>Review phim hài hước</option><option>Tin tức nhanh</option><option>Bán hàng</option><option>Giải thích giáo dục</option><option>Drama cuốn hút</option></select></div>
-                <div><label>AI viết kịch bản</label><div class="segmented" id="aiProviderPicker"><button type="button" class="active" data-provider="gemini">Gemini</button><button type="button" data-provider="openai">ChatGPT</button></div></div>
+                <div><label>AI viết kịch bản</label><div class="segmented" id="aiProviderPicker"><button type="button" class="active" data-provider="gemini">Gemini</button><button type="button" data-provider="openai">ChatGPT</button><button type="button" data-provider="Muse">Muse</button></div></div>
                 <div><label style="display:flex;align-items:center;gap:8px;font-weight:400;"><input type="checkbox" id="skipAiCheckbox" style="width:auto;" /> Bỏ qua AI, tôi tự dán/viết kịch bản (có sẵn văn bản)</label></div>
                 <button class="btn primary" id="createProjectButton" type="submit">AI Tạo Kịch Bản</button>
               </div>
@@ -4465,6 +4465,7 @@
               <strong style="overflow-wrap:anywhere;">${p.product_name}</strong>
               ${p.niche ? `<p class="tiny">Ngách: ${escapeHtml(p.niche)}</p>` : ""}
               ${p.price_reference ? `<p class="tiny">Giá tham khảo: ${formatPrice(p.price_reference)}</p>` : ""}
+              ${productEvidenceHtml(p)}
               <div class="product-actions">
                 <button class="btn" data-edit-product="${p.id}" type="button" title="Sửa">Sửa</button>
                 <button class="btn" data-toggle-pin="${p.id}" type="button" title="${p.pinned ? "Bỏ ghim" : "Ghim SP"}">${p.pinned ? "📌 Bỏ" : "📌 Ghim"}</button>
@@ -8791,6 +8792,36 @@
           }
           return data;
         }
+        // Nguồn "Muse" (Mục 4): app KHÔNG gọi AI viết kịch bản — dự án
+        // được tạo như thường, rồi giao việc cho Muse qua một
+        // claude_requests kind "aff_script" (server tự đánh dấu dự án
+        // đang chờ ở parts_json.script). Muse nhận qua bridge, viết
+        // theo Bộ quy tắc và trả kịch bản về bằng
+        // POST /api/bridge/projects/:id/script.
+        if (activeAiProvider() === "Muse") {
+          const product = payload.productId ? (state.products || []).find((p) => p.id === payload.productId) : null;
+          await createClaudeRequest("aff_script", {
+            projectId: data.project.id,
+            mode: payload.mode || "content",
+            productId: payload.productId || null,
+            productName: product?.product_name || payload.projectName || "",
+            keyPoints: product?.key_points || "",
+            originalUrl: product?.original_url || "",
+            platform: payload.platform || "generic",
+            durationSec: payload.durationSec,
+            prompt: payload.prompt || "",
+          });
+          await loadProjects();
+          if (options.affLanding) {
+            switchPage("aff-projects");
+            loadProductionProjects().catch(() => {});
+            toast("Đã tạo dự án AFF và gửi Muse viết kịch bản — thẻ dự án đang ở trạng thái chờ Muse xử lý.");
+          } else {
+            switchPage("script");
+            toast("Đã tạo dự án và gửi Muse viết kịch bản — kịch bản sẽ hiện ở đây khi Muse trả về.");
+          }
+          return data;
+        }
         toast(`Đang sinh kịch bản AI (${activeAiProvider() === "openai" ? "ChatGPT" : "Gemini"})...`);
         const scriptData = await api(`/api/projects/${state.activeProjectId}/generate-script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aiProvider: activeAiProvider() }) });
         await loadProjects();
@@ -9679,11 +9710,30 @@
          (POST /api/claude-requests) và Muse nhận qua cầu nối /api/bridge/*
          — dùng lại cơ chế Chat AI/bridge hiện có, không có hệ thống agent mới.
          ================================================================ */
+      // Nhãn hiển thị của ngách mới kèm đối tượng khách (bản chốt Mục 2),
+      // nhưng value gửi đi chỉ là tên ngách — đối tượng khách chỉ để
+      // Khieme đọc lúc chọn, không dính vào tên ngách lưu xuống sản phẩm.
       const NICHE_PRESETS = {
         running: ["Nhà sạch – Bếp gọn"],
-        fresh: ["Nhà cửa thông minh giá rẻ", "Chăm sóc nhà cho người bận rộn", "Sống tối giản – dọn nhà nhẹ nhàng", "Mẹo vặt gia đình cho mẹ bỉm", "Đồ tiện ích cho phòng trọ / nhà thuê nhỏ"],
-        seasonal: ["Tết – dọn nhà đón Tết", "Mùa nồm ẩm – chống ẩm mốc", "Mùa nóng – chống nóng, làm mát", "Mùa mưa – chống thấm, chống ẩm", "Back-to-school – góc học tập gọn gàng"],
+        fresh: [
+          { name: "Chăm sóc cá nhân & Làm đẹp", audience: "phụ nữ 18–35, quan tâm da và tóc" },
+          { name: "Thời trang nữ", audience: "nữ 18–35, hay mua sắm online" },
+          { name: "Thời trang nam", audience: "nam 18–35" },
+          { name: "Mẹ & Bé", audience: "mẹ bỉm, gia đình có con nhỏ" },
+          { name: "Thú cưng", audience: "người nuôi chó, mèo" },
+          { name: "Nhà cửa & Đời sống thông minh", audience: "gia đình trẻ, dân công nghệ, ở chung cư" },
+          { name: "Điện thoại & Phụ kiện", audience: "người dùng smartphone, giới trẻ" },
+          { name: "Xe & Phụ kiện", audience: "người đi xe máy, ô tô" },
+          { name: "Văn phòng phẩm & Học tập", audience: "học sinh, sinh viên, dân văn phòng" },
+          { name: "Thể thao & Ngoài trời", audience: "người tập gym, chạy bộ, hay dã ngoại" },
+          { name: "Sức khoẻ gia đình", audience: "gia đình, người chăm sóc cha mẹ" },
+        ],
+        seasonal: ["Tết", "Chống nóng mùa hè", "Chống ẩm mùa nồm/mưa", "Mùa tựu trường", "Cuối năm/lễ hội"],
       };
+      // Danh mục chốt cứng theo bản chốt Mục 2 (khớp danh mục kho thật) —
+      // không tự gom từ sản phẩm nữa, để danh sách luôn đủ và ổn định kể
+      // cả khi kho chưa có sản phẩm thuộc danh mục đó.
+      const NICHE_CATEGORY_PRESETS = ["Văn Phòng Phẩm", "Đồ Gia Dụng", "Sức Khỏe & Sắc Đẹp", "Giày Dép Nữ", "Thời Trang Nữ", "Điện Thoại & Phụ Kiện", "Bách Hóa Online", "Nhà Cửa & Đời Sống", "Sách"];
       const PART_DEFS = [
         { key: "voice", label: "🎙️ Voice" },
         { key: "video", label: "🎬 Video" },
@@ -9711,10 +9761,12 @@
       function fillNichePresets() {
         const sel = $("#nicheSelect");
         if (sel && !sel.options.length) {
+          const presetName = (n) => (typeof n === "string" ? n : n.name);
+          const presetLabel = (n) => (typeof n === "string" ? n : `${n.name} — ${n.audience}`);
           const group = (label, items) => {
             const og = document.createElement("optgroup");
             og.label = label;
-            items.forEach((n) => { const o = document.createElement("option"); o.value = n; o.textContent = n; og.appendChild(o); });
+            items.forEach((n) => { const o = document.createElement("option"); o.value = presetName(n); o.textContent = presetLabel(n); og.appendChild(o); });
             sel.appendChild(og);
           };
           group("Ngách đang triển khai", NICHE_PRESETS.running);
@@ -9729,17 +9781,16 @@
         if (dl && !dl.children.length) {
           [...NICHE_PRESETS.running, ...NICHE_PRESETS.fresh, ...NICHE_PRESETS.seasonal].forEach((n) => {
             const o = document.createElement("option");
-            o.value = n;
+            o.value = typeof n === "string" ? n : n.name;
             dl.appendChild(o);
           });
         }
       }
-      function fillNicheCategoryOptions(products) {
+      function fillNicheCategoryOptions() {
         const sel = $("#nicheCategorySelect");
         if (!sel) return;
-        const cats = [...new Set((products || []).map((p) => (p.category || "").trim()).filter(Boolean))].sort();
         const current = sel.value;
-        sel.innerHTML = '<option value="">— Không lọc theo danh mục —</option>' + cats.map((c) => `<option>${escapeHtml(c)}</option>`).join("");
+        sel.innerHTML = '<option value="">— Không lọc theo danh mục —</option>' + NICHE_CATEGORY_PRESETS.map((c) => `<option>${escapeHtml(c)}</option>`).join("");
         sel.value = current;
       }
 
@@ -9783,6 +9834,17 @@
         if (!p.image_url) missing.push("ảnh");
         return missing;
       }
+      // Bằng chứng bán (Mục 2): chỉ hiện khi Muse thật sự tìm được số —
+      // thiếu trường nào bỏ đoạn đó, cả 4 trường trống thì không hiện dòng
+      // nào cả (không hiện số bịa). sold_count là text như sàn hiển thị.
+      function productEvidenceHtml(p) {
+        const bits = [];
+        if (p.sold_count) bits.push(`Đã bán: <b>${escapeHtml(String(p.sold_count))}</b>`);
+        if (p.sold_source) bits.push(`Nguồn: ${escapeHtml(p.sold_source)}`);
+        if (p.creator_count != null && p.creator_count !== "") bits.push(`Creator đang làm: <b>${fmtNum(p.creator_count)}</b>`);
+        if (!bits.length && !p.evidence_label) return "";
+        return `<p class="tiny">📊 ${bits.join(" · ")}${p.evidence_label ? ` <span class="pill warn">${escapeHtml(p.evidence_label)}</span>` : ""}</p>`;
+      }
       function renderPendingProducts(allProducts) {
         const panel = $("#pendingProductsPanel");
         const list = $("#pendingProductList");
@@ -9798,6 +9860,7 @@
             <div class="panel-body field-stack">
               <strong style="overflow-wrap:anywhere;">${escapeHtml(p.product_name || "(chưa có tên)")}</strong>
               ${p.price_reference ? `<p class="tiny">Giá: ${formatPrice(p.price_reference)}</p>` : ""}
+              ${productEvidenceHtml(p)}
               <p class="tiny">${p.sales_note ? "📈 " + escapeHtml(p.sales_note) + "<br>" : ""}${missing.length ? `❌ Còn thiếu: <b>${missing.join(", ")}</b> — bổ sung đủ mới duyệt vào kho chính được.` : "✅ Đủ tên + giá + ảnh — duyệt được vào kho chính."}</p>
               <div class="product-actions">
                 <button class="btn" data-edit-product="${p.id}" type="button">Sửa</button>
@@ -9903,8 +9966,19 @@
             </div>`;
           }).join("");
           const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
-          return `<div class="panel">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+          // Màu thẻ theo trạng thái TỔNG hợp của các phần (đúng lời hứa ở
+          // đầu trang Quản lý AFF): có lỗi → đỏ; tất cả xong → xanh lá;
+          // có phần chờ duyệt → vàng; có phần đang làm → xanh dương; còn
+          // lại → xám. Viền trái dày + nền nhuốm nhẹ cùng màu.
+          const partStatuses = PART_DEFS.map((def) => (parts[def.key] || {}).status || "todo");
+          const aggStatus = partStatuses.includes("error") ? "error"
+            : partStatuses.every((s) => s === "done") ? "done"
+            : partStatuses.includes("waiting") ? "waiting"
+            : partStatuses.includes("doing") ? "doing" : "todo";
+          const aggColor = PART_STATUS[aggStatus].bg;
+          const scriptWaiting = parts.script && parts.script.status === "waiting";
+          return `<div class="panel" style="border-left:6px solid ${aggColor};background-image:linear-gradient(${aggColor}17, ${aggColor}17);">
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)}${scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
