@@ -50,6 +50,7 @@ function doPost(e) {
 
   if (body.action === "logClick") return logClick_(body);
   if (body.action === "listContentQueue") return listContentQueue_();
+  if (body.action === "listContentQueueAll") return listContentQueueAll_();
   if (body.action === "writeContentResult") return writeContentResult_(body);
   if (body.action === "listApprovedContent") return listApprovedContent_();
   if (body.action === "markContentDone") return markContentDone_(body);
@@ -138,6 +139,31 @@ function listContentQueue_() {
     if (!deTai) continue;
     if (trangThai && trangThai !== "Chờ viết") continue;
     items.push({ row: i + 1, ma: maSp, deTai: deTai, doDai: doDai, phongCach: phongCach });
+  }
+  return jsonResponse({ ok: true, items: items });
+}
+
+// Toàn bộ hàng đợi KichBanYTB (mọi trạng thái) — phục vụ Thống kê vận hành
+// của app (mục Story / kịch bản YTB). Chỉ đọc, không lọc như listContentQueue_.
+function listContentQueueAll_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONTENT_QUEUE_SHEET);
+  if (!sheet) return jsonResponse({ ok: false, error: "Không tìm thấy tab " + CONTENT_QUEUE_SHEET });
+  const data = sheet.getDataRange().getValues();
+  const items = [];
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    // A=Mã, B=Đề tài, C=Độ dài, D=Phong cách, F=Trạng thái, G=Kịch bản, H=Dự án ID, I=Link video
+    items.push({
+      row: i + 1,
+      ma: row[0] ?? "",
+      deTai: row[1] ?? "",
+      doDai: row[2] ?? "",
+      phongCach: row[3] ?? "",
+      trangThai: row[5] ?? "",
+      hasScript: !!(row[6] && String(row[6]).trim()),
+      projectId: row[7] ?? "",
+      videoLink: row[8] ?? "",
+    });
   }
   return jsonResponse({ ok: true, items: items });
 }
