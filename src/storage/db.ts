@@ -101,6 +101,18 @@ export interface ProductRecord {
   price_reference: string | null;
   commission_type: string | null;
   key_points: string | null;
+  /** Sales evidence (Plan Project VIP mục 2): how much the marketplace
+   *  shows as sold — free text as displayed ("10,2k", "324"), with the
+   *  source + retrieval date kept separately in sold_source so a number
+   *  is never shown without provenance. creator_count is how many
+   *  creators already promote the same product (win criterion: under
+   *  ~6,000); evidence_label flags weak evidence, e.g. "chưa đủ bằng
+   *  chứng". All null until Muse actually found the data — the UI
+   *  hides the evidence line entirely when these are empty. */
+  sold_count: string | null;
+  sold_source: string | null;
+  creator_count: number | null;
+  evidence_label: string | null;
   image_url: string | null;
   category: string | null;
   /** Ngách of the product (Sheet column R, Plan Project VIP mục 2) — free
@@ -589,6 +601,9 @@ db.exec(`
     niche TEXT,
     rating TEXT,
     sold_count TEXT,
+    sold_source TEXT,
+    creator_count INTEGER,
+    evidence_label TEXT,
     status TEXT NOT NULL DEFAULT 'Chưa tạo',
     video_file TEXT,
     tiktok_post_url TEXT,
@@ -623,8 +638,8 @@ db.exec(`
 
   -- Plan Project VIP: work handed to Muse through the app (same idea as
   -- the KichBanYTB content queue, generalized). kind:
-  -- channel_reload | product_search | story_key. Muse picks pending rows
-  -- up through the bridge endpoints and completes them there.
+  -- channel_reload | product_search | story_key | aff_script. Muse picks
+  -- pending rows up through the bridge endpoints and completes them there.
   CREATE TABLE IF NOT EXISTS claude_requests (
     id TEXT PRIMARY KEY,
     owner_email TEXT NOT NULL,
@@ -778,6 +793,9 @@ for (const statement of [
   "ALTER TABLE products ADD COLUMN category TEXT",
   "ALTER TABLE products ADD COLUMN rating TEXT",
   "ALTER TABLE products ADD COLUMN sold_count TEXT",
+  "ALTER TABLE products ADD COLUMN sold_source TEXT",
+  "ALTER TABLE products ADD COLUMN creator_count INTEGER",
+  "ALTER TABLE products ADD COLUMN evidence_label TEXT",
   "ALTER TABLE projects ADD COLUMN product_id TEXT",
   "ALTER TABLE projects ADD COLUMN mode TEXT NOT NULL DEFAULT 'content'",
   "ALTER TABLE projects ADD COLUMN platform TEXT NOT NULL DEFAULT 'generic'",
@@ -1188,6 +1206,9 @@ async function initPostgresMirror() {
         niche TEXT,
         rating TEXT,
         sold_count TEXT,
+        sold_source TEXT,
+        creator_count INTEGER,
+        evidence_label TEXT,
         status TEXT NOT NULL DEFAULT 'Chưa tạo',
         video_file TEXT,
         tiktok_post_url TEXT,
@@ -1263,6 +1284,9 @@ async function initPostgresMirror() {
     { label: "products.category", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT` },
     { label: "products.rating", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS rating TEXT` },
     { label: "products.sold_count", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS sold_count TEXT` },
+    { label: "products.sold_source", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS sold_source TEXT` },
+    { label: "products.creator_count", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS creator_count INTEGER` },
+    { label: "products.evidence_label", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS evidence_label TEXT` },
     { label: "projects.owner_email", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS owner_email TEXT NOT NULL DEFAULT 'local@device'` },
     // This deployment's Neon "projects" table predates most of this schema (it
     // was missing "title" entirely, confirmed via a live write-health error) —
@@ -1771,6 +1795,10 @@ export function createProduct(data: {
   priceReference?: string | null;
   commissionType?: string | null;
   keyPoints?: string | null;
+  soldCount?: string | null;
+  soldSource?: string | null;
+  creatorCount?: number | null;
+  evidenceLabel?: string | null;
   imageUrl?: string | null;
   category?: string | null;
   niche?: string | null;
@@ -1791,6 +1819,10 @@ export function createProduct(data: {
     price_reference: data.priceReference ?? null,
     commission_type: data.commissionType ?? null,
     key_points: data.keyPoints ?? null,
+    sold_count: data.soldCount ?? null,
+    sold_source: data.soldSource ?? null,
+    creator_count: data.creatorCount ?? null,
+    evidence_label: data.evidenceLabel ?? null,
     image_url: data.imageUrl ?? null,
     category: data.category ?? null,
     niche: data.niche ?? null,
@@ -1812,12 +1844,12 @@ export function createProduct(data: {
   };
   db.prepare(`
     INSERT INTO products
-    (id, owner_email, item_id, product_name, shop_name, original_url, affiliate_url, variation, price_reference, commission_type, key_points, image_url, category, niche, status, video_file, tiktok_post_url, tiktok_product_id, views_clicks_orders, commission, landing_clicks, media_urls, fact_sheet_json, fact_sheet_approved, pinned, pinned_at, approval_state, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, owner_email, item_id, product_name, shop_name, original_url, affiliate_url, variation, price_reference, commission_type, key_points, sold_count, sold_source, creator_count, evidence_label, image_url, category, niche, status, video_file, tiktok_post_url, tiktok_product_id, views_clicks_orders, commission, landing_clicks, media_urls, fact_sheet_json, fact_sheet_approved, pinned, pinned_at, approval_state, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     product.id, product.owner_email, product.item_id, product.product_name, product.shop_name,
     product.original_url, product.affiliate_url, product.variation, product.price_reference,
-    product.commission_type, product.key_points, product.image_url, product.category, product.niche,
+    product.commission_type, product.key_points, product.sold_count, product.sold_source, product.creator_count, product.evidence_label, product.image_url, product.category, product.niche,
     product.status, product.video_file,
     product.tiktok_post_url, product.tiktok_product_id, product.views_clicks_orders, product.commission, product.landing_clicks,
     product.media_urls, product.fact_sheet_json, product.fact_sheet_approved, product.pinned, product.pinned_at, product.approval_state,
@@ -1833,12 +1865,12 @@ export function updateProduct(id: string, updates: Partial<Omit<ProductRecord, "
   const merged: ProductRecord = { ...existing, ...updates, updated_at: nowIso() };
   db.prepare(`
     UPDATE products SET product_name=?, shop_name=?, original_url=?, affiliate_url=?, variation=?, price_reference=?,
-    commission_type=?, key_points=?, image_url=?, category=?, niche=?, status=?, video_file=?, tiktok_post_url=?, tiktok_product_id=?, views_clicks_orders=?, commission=?,
+    commission_type=?, key_points=?, sold_count=?, sold_source=?, creator_count=?, evidence_label=?, image_url=?, category=?, niche=?, status=?, video_file=?, tiktok_post_url=?, tiktok_product_id=?, views_clicks_orders=?, commission=?,
     media_urls=?, fact_sheet_json=?, fact_sheet_approved=?, pinned=?, pinned_at=?, approval_state=?, updated_at=?
     WHERE id=?
   `).run(
     merged.product_name, merged.shop_name, merged.original_url, merged.affiliate_url, merged.variation,
-    merged.price_reference, merged.commission_type, merged.key_points, merged.image_url, merged.category, merged.niche,
+    merged.price_reference, merged.commission_type, merged.key_points, merged.sold_count, merged.sold_source, merged.creator_count, merged.evidence_label, merged.image_url, merged.category, merged.niche,
     merged.status, merged.video_file,
     merged.tiktok_post_url, merged.tiktok_product_id, merged.views_clicks_orders, merged.commission,
     merged.media_urls, merged.fact_sheet_json, merged.fact_sheet_approved, merged.pinned, merged.pinned_at, merged.approval_state, merged.updated_at, id,
@@ -2076,7 +2108,7 @@ export function invalidateStatsCache(ownerEmail: string) {
   void pgExec("DELETE FROM stats_cache WHERE owner_email = $1", [ownerEmail]);
 }
 
-export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key";
+export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script";
 export type ClaudeRequestStatus = "pending" | "done" | "failed";
 
 export interface ClaudeRequestRecord {
