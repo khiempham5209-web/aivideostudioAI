@@ -4555,7 +4555,7 @@
             switchPage("create");
             setCreateMode("affiliate", product.id);
             if ($("#projectName")) $("#projectName").value = product.product_name;
-            if ($("#prompt")) $("#prompt").value = buildAffiliatePromptForProduct(product);
+            if ($("#prompt")) $("#prompt").value = buildAffiliatePromptForProduct(product, $("#style")?.value);
             toast("Đã điền sẵn thông tin sản phẩm — kiểm tra lại rồi bấm Tạo dự án.");
           });
         });
@@ -4568,7 +4568,7 @@
               toast("Đang tạo video từ sản phẩm...");
               await createProjectAndGenerateScript({
                 projectName: product.product_name,
-                prompt: buildAffiliatePromptForProduct(product),
+                prompt: buildAffiliatePromptForProduct(product, $("#style")?.value),
                 productId: product.id,
                 mode: "affiliate",
                 voiceId: state.selectedVoiceId,
@@ -5181,8 +5181,27 @@
       // by every affiliate entry point (this form's product picker, and the
       // "Tạo kịch bản" / "Tạo video" quick actions on a product card in Kho
       // sản phẩm) — one place to edit instead of three copies drifting apart.
-      function buildAffiliatePromptForProduct(product) {
-        return `Tạo video quảng cáo ngắn cho sản phẩm ${product.product_name}${product.key_points ? " — " + product.key_points : ""}. Mở đầu bằng vấn đề người xem hay gặp mà sản phẩm này giải quyết được; nêu 2-3 điểm nổi bật; 1 lưu ý thật để không nói quá công dụng; kết bằng lời mời xem thêm thông tin và giá hiện tại tại link trong mô tả, không ghi giá cụ thể.`;
+      function buildAffiliatePromptForProduct(product, style) {
+        const base = `Tạo video quảng cáo ngắn cho sản phẩm ${product.product_name}${product.key_points ? " — " + product.key_points : ""}. Mở đầu bằng vấn đề người xem hay gặp mà sản phẩm này giải quyết được; nêu 2-3 điểm nổi bật; 1 lưu ý thật để không nói quá công dụng; kết bằng lời mời xem thêm thông tin và giá hiện tại tại link trong mô tả, không ghi giá cụ thể.`;
+        // Phong cách người dùng chọn ở #style được nối thẳng vào prompt —
+        // trước đây ô này chỉ để trưng, không tới được AI viết kịch bản.
+        return style ? `${base} Phong cách thể hiện: ${style}.` : base;
+      }
+
+      // #style dùng CHUNG 1 select cho 2 mode nhưng 2 bộ lựa chọn khác
+      // hẳn nhau: Content là phong cách kể chuyện/giải trí, Affiliate là
+      // phong cách video sản phẩm. setCreateMode hoán đổi bộ lựa chọn mỗi
+      // lần chuyển mode (giữ lựa chọn hiện tại nếu còn tồn tại trong bộ
+      // mới, không thì về lựa chọn đầu tiên).
+      const CONTENT_STYLE_OPTIONS = ["Review phim hài hước", "Tin tức nhanh", "Bán hàng", "Giải thích giáo dục", "Drama cuốn hút"];
+      const AFFILIATE_STYLE_OPTIONS = ["Review chân thật", "Unbox mở hộp", "Trước – sau biến hình", "Hướng dẫn sử dụng", "So sánh – chọn giúp", "Kể chuyện gợi vấn đề"];
+      function syncStyleOptionsForMode(mode) {
+        const select = $("#style");
+        if (!select) return;
+        const options = mode === "affiliate" ? AFFILIATE_STYLE_OPTIONS : CONTENT_STYLE_OPTIONS;
+        const current = select.value;
+        select.innerHTML = options.map((option) => `<option>${option}</option>`).join("");
+        select.value = options.includes(current) ? current : options[0];
       }
 
       function renderCreateProductSelect() {
@@ -5198,6 +5217,13 @@
 
       function setCreateMode(mode, productId) {
         $$("#modePicker button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+        // Nguồn viết kịch bản mặc định theo mode: Affiliate giao Muse
+        // (nguồn xử lý mặc định theo chốt Mục 4 — kịch bản AFF cần áp Bộ
+        // quy tắc sản phẩm), Content quay về Gemini như trước. Người dùng
+        // vẫn bấm đổi nguồn tay sau đó nếu muốn.
+        const defaultProvider = mode === "affiliate" ? "Muse" : "gemini";
+        $$("#aiProviderPicker button").forEach((b) => b.classList.toggle("active", b.dataset.provider === defaultProvider));
+        syncStyleOptionsForMode(mode);
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
         if ($("#contentDurationField")) $("#contentDurationField").style.display = mode === "affiliate" ? "none" : "block";
         // Mode affiliate bỏ hẳn 2 ô Tên dự án / Đề tài (tên lấy theo sản
@@ -7776,25 +7802,34 @@
         // Nav customization (đổi tên/sắp xếp menu) is per-account, synced via
         // Postgres — not just localStorage — so it follows the user between
         // the web app and the desktop exe instead of staying stuck on 1 máy.
-        if (typeof data.settings.nav_config === "string" && data.settings.nav_config.trim()) {
-          try {
-            const parsed = JSON.parse(data.settings.nav_config);
-            if (Array.isArray(parsed)) {
-              localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(parsed));
+        // F1c newest-wins: nếu máy này vừa lưu tùy chỉnh MỚI hơn bản phía
+        // server (client_saved_at nhỏ hơn — lần ghi mirror trước đó bị
+        // mất), bản server đã cũ: giữ nguyên local và PUT ngược lên để
+        // chữa server, thay vì để bản cũ ghi đè mất phần vừa sửa.
+        const serverSavedAt = Number(data.settings.client_saved_at ?? data.settings.clientSavedAt ?? 0) || 0;
+        if (getLocalSettingsSavedAt() > serverSavedAt) {
+          syncNavConfigToServer(getNavConfig());
+        } else {
+          if (typeof data.settings.nav_config === "string" && data.settings.nav_config.trim()) {
+            try {
+              const parsed = JSON.parse(data.settings.nav_config);
+              if (Array.isArray(parsed)) {
+                localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(parsed));
+                applyNavConfig();
+              }
+            } catch {
+              // Ignore corrupt server value — keep whatever's in localStorage/defaults.
+            }
+          }
+          // Số tab hiện ở thanh bên cũng theo tài khoản (nếu server đã lưu) —
+          // chưa có thì giữ localStorage/mặc định 9.
+          const serverVisibleCount = data.settings.nav_visible_count ?? data.settings.navVisibleCount;
+          if (serverVisibleCount !== undefined && serverVisibleCount !== null && serverVisibleCount !== "") {
+            const parsedCount = parseInt(serverVisibleCount, 10);
+            if (Number.isFinite(parsedCount)) {
+              setNavVisibleCount(parsedCount);
               applyNavConfig();
             }
-          } catch {
-            // Ignore corrupt server value — keep whatever's in localStorage/defaults.
-          }
-        }
-        // Số tab hiện ở thanh bên cũng theo tài khoản (nếu server đã lưu) —
-        // chưa có thì giữ localStorage/mặc định 9.
-        const serverVisibleCount = data.settings.nav_visible_count ?? data.settings.navVisibleCount;
-        if (serverVisibleCount !== undefined && serverVisibleCount !== null && serverVisibleCount !== "") {
-          const parsedCount = parseInt(serverVisibleCount, 10);
-          if (Number.isFinite(parsedCount)) {
-            setNavVisibleCount(parsedCount);
-            applyNavConfig();
           }
         }
       }
@@ -8439,7 +8474,7 @@
         const product = (state.products || []).find((p) => p.id === productId);
         if (!product) return;
         if ($("#projectName")) $("#projectName").value = product.product_name;
-        if ($("#prompt")) $("#prompt").value = buildAffiliatePromptForProduct(product);
+        if ($("#prompt")) $("#prompt").value = buildAffiliatePromptForProduct(product, $("#style")?.value);
         updateCreatePreview();
       });
       $("#generateConceptsButton")?.addEventListener("click", async () => {
@@ -8538,6 +8573,21 @@
         const value = clampNavVisibleCount(Number(n));
         localStorage.setItem(NAV_VISIBLE_COUNT_KEY, String(value));
         return value;
+      }
+      // F1c newest-wins: mỗi lần người dùng lưu tùy chỉnh (menu/cài đặt),
+      // ghi lại mốc thời gian phía client. loadSettings so mốc này với
+      // client_saved_at phía server: nếu local MỚI hơn (bản ghi server đã
+      // cũ — lần ghi mirror trước bị mất), KHÔNG để bản server ghi đè
+      // local, mà PUT ngược bản local lên để chữa server.
+      const SETTINGS_SAVED_AT_KEY = "avs_settings_saved_at";
+      function markSettingsSaved() {
+        const ts = Date.now();
+        try { localStorage.setItem(SETTINGS_SAVED_AT_KEY, String(ts)); } catch { /* private mode — bỏ qua */ }
+        return ts;
+      }
+      function getLocalSettingsSavedAt() {
+        const parsed = parseInt(localStorage.getItem(SETTINGS_SAVED_AT_KEY) || "", 10);
+        return Number.isFinite(parsed) ? parsed : 0;
       }
       // Giá trị đang chọn trong modal Tùy chỉnh menu nhưng chưa bấm Lưu —
       // dùng để hàng phân cách trong danh sách chạy theo ngay khi đổi số.
@@ -8722,11 +8772,16 @@
       }
 
       async function syncNavConfigToServer(config) {
+        // Mọi đường lưu tùy chỉnh menu (nút Lưu, nút ↑/↓ sắp xếp lại, nút
+        // Đặt lại, và cả đường chữa server trong loadSettings) đều qua đây
+        // — đóng dấu thời gian lưu phía client để các máy khác / lần nạp
+        // sau phân biệt được bản nào mới hơn (F1c).
+        const clientSavedAt = markSettingsSaved();
         try {
           await api("/api/settings", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ navConfig: JSON.stringify(config), navVisibleCount: getNavVisibleCount() }),
+            body: JSON.stringify({ navConfig: JSON.stringify(config), navVisibleCount: getNavVisibleCount(), clientSavedAt }),
           });
         } catch (error) {
           // Best-effort — the local change already applied via localStorage;
@@ -8801,6 +8856,10 @@
         $("#settingsModal").classList.add("show");
       });
       $("#saveSettingsButton").addEventListener("click", async () => {
+        // Lưu cài đặt cũng đóng dấu client_saved_at (F1c) — cổng so sánh
+        // newest-wins trong loadSettings chỉ áp cho phần ghi đè nav, các
+        // mục theme/cỡ chữ vẫn áp như cũ nhưng cùng hưởng độ bền ghi.
+        const clientSavedAt = markSettingsSaved();
         await api("/api/settings", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -8816,6 +8875,7 @@
             saveRoot: $("#settingsSaveRoot").value,
             speechNormalize: $("#settingsSpeechNormalize") ? $("#settingsSpeechNormalize").checked : true,
             productRules: $("#settingsProductRules") ? $("#settingsProductRules").value : "",
+            clientSavedAt,
           }),
         });
         $("#settingsModal").classList.remove("show");
@@ -8913,7 +8973,7 @@
               return;
             }
             $("#projectName").value = affProduct.product_name;
-            $("#prompt").value = buildAffiliatePromptForProduct(affProduct);
+            $("#prompt").value = buildAffiliatePromptForProduct(affProduct, $("#style")?.value);
           }
           // ChatGPT (gpt-4o-mini) hard-caps completions at 16k tokens — a long
           // Content video (or "Tự động") needs far more than that, so the
@@ -8929,7 +8989,16 @@
           // Backend requires a non-empty "prompt" (used as the project's topic
           // label even without AI) — fall back to the project name so skipping
           // AI doesn't just fail on an empty Đề tài.
-          const promptValue = $("#prompt").value.trim() || (skipAi ? $("#projectName").value.trim() || "Dự án tự nhập kịch bản" : "");
+          let promptValue = $("#prompt").value.trim() || (skipAi ? $("#projectName").value.trim() || "Dự án tự nhập kịch bản" : "");
+          // Content: nối Phong cách đã chọn vào prompt — trước đây #style
+          // không tới được AI viết kịch bản ở cả 2 mode. (Affiliate đã nối
+          // qua buildAffiliatePromptForProduct ở nhánh trên; payload.prompt
+          // cũng là thứ createProjectAndGenerateScript chuyển cho yêu cầu
+          // aff_script của Muse nên đường Muse hưởng luôn phong cách.)
+          if (mode === "content") {
+            const styleValue = $("#style")?.value;
+            if (styleValue && promptValue) promptValue += ` Phong cách: ${styleValue}.`;
+          }
           await createProjectAndGenerateScript({
             projectName: $("#projectName").value,
             prompt: promptValue,
@@ -10153,10 +10222,12 @@
         { key: "error", label: "⚠️ Lỗi" },
       ];
       const productionUi = {
-        affiliate: { filter: "all", search: "", page: 1, selectedId: null, projects: [], containerSelector: "#affProjectList" },
-        content: { filter: "all", search: "", page: 1, selectedId: null, projects: [], containerSelector: "#storyProjectList" },
+        affiliate: { filter: "all", search: "", page: 1, pageSize: 10, selectedId: null, projects: [], containerSelector: "#affProjectList" },
+        content: { filter: "all", search: "", page: 1, pageSize: 10, selectedId: null, projects: [], containerSelector: "#storyProjectList" },
       };
-      const PRODUCTION_PAGE_SIZE = 20;
+      // Số dự án mỗi trang do người dùng chọn ngay cạnh thông tin phân
+      // trang (mặc định 10) — state riêng theo từng trang AFF / Story.
+      const PRODUCTION_PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 200];
       // Nhóm lọc của 1 dự án, suy từ trạng thái các phần: có phần lỗi →
       // "error"; xong hết → "done"; chưa đụng phần nào → "todo"; còn lại
       // (đang làm / chờ duyệt / làm được một phần) → "doing". Bốn nhóm rời
@@ -10276,13 +10347,14 @@
             return title.includes(query) || productName.includes(query);
           })
           : filtered;
-        // Phân trang 20 dự án/trang: kẹp trang hiện tại vào khoảng hợp lệ
-        // để danh sách co lại (đổi lọc / tìm kiếm / xong việc) không bao
-        // giờ để trang trống.
-        const totalPages = Math.max(1, Math.ceil(searched.length / PRODUCTION_PAGE_SIZE));
+        // Phân trang theo ui.pageSize (mặc định 10 dự án/trang, người
+        // dùng đổi được ngay tại thanh phân trang): kẹp trang hiện tại
+        // vào khoảng hợp lệ để danh sách co lại (đổi lọc / tìm kiếm /
+        // xong việc) không bao giờ để trang trống.
+        const totalPages = Math.max(1, Math.ceil(searched.length / ui.pageSize));
         if (ui.page > totalPages) ui.page = totalPages;
         if (ui.page < 1) ui.page = 1;
-        const pageItems = searched.slice((ui.page - 1) * PRODUCTION_PAGE_SIZE, ui.page * PRODUCTION_PAGE_SIZE);
+        const pageItems = searched.slice((ui.page - 1) * ui.pageSize, ui.page * ui.pageSize);
         // Dự án đang chọn phải nằm trong tập đang hiển thị (sau lọc +
         // tìm): ưu tiên lựa chọn hiện tại, rồi tới dự án đang áp dụng,
         // cuối cùng là dự án đầu tiên của tập — để khu xử lý luôn có
@@ -10307,13 +10379,14 @@
             </tr>`;
           }).join("")}</tbody></table></div>`
           : `<div class="empty">${query || ui.filter !== "all" ? "Không có dự án nào khớp bộ lọc / từ khóa tìm kiếm." : "Không có dự án nào trong nhóm này."}</div>`;
-        const pagerHtml = totalPages > 1
-          ? `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;">
+        const pagerHtml = `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;">
               <button class="btn" type="button" data-prod-page="prev" ${ui.page <= 1 ? "disabled" : ""}>← Trước</button>
               <span class="tiny" style="font-weight:700;">Trang ${ui.page} / ${totalPages} · ${searched.length} dự án</span>
               <button class="btn" type="button" data-prod-page="next" ${ui.page >= totalPages ? "disabled" : ""}>Sau →</button>
-            </div>`
-          : "";
+              <label class="tiny" style="display:flex;gap:6px;align-items:center;font-weight:700;">Hiển thị:
+                <select data-prod-pagesize style="width:auto;min-width:0;padding:4px 6px;">${PRODUCTION_PAGE_SIZE_OPTIONS.map((n) => `<option value="${n}" ${ui.pageSize === n ? "selected" : ""}>${n}</option>`).join("")}</select>
+                / trang</label>
+            </div>`;
         box.innerHTML = filterBar + searchHtml + tableHtml + pagerHtml + (selected ? productionCardHtml(kind, selected) : "");
         box.querySelectorAll("[data-prod-filter]").forEach((btn) => btn.addEventListener("click", () => {
           ui.filter = btn.dataset.prodFilter;
@@ -10337,6 +10410,13 @@
           ui.page += btn.dataset.prodPage === "next" ? 1 : -1;
           paintProductionList(kind);
         }));
+        const pageSizeSelect = box.querySelector("[data-prod-pagesize]");
+        if (pageSizeSelect) pageSizeSelect.addEventListener("change", () => {
+          const parsed = parseInt(pageSizeSelect.value, 10);
+          ui.pageSize = PRODUCTION_PAGE_SIZE_OPTIONS.includes(parsed) ? parsed : 10;
+          ui.page = 1;
+          paintProductionList(kind);
+        });
         box.querySelectorAll("[data-prod-select]").forEach((row) => row.addEventListener("click", () => {
           ui.selectedId = row.dataset.prodSelect;
           paintProductionList(kind);
