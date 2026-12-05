@@ -2500,6 +2500,7 @@
           <div class="segmented" id="warehouseTabPicker" style="margin-bottom:16px;">
             <button class="active" type="button" data-tab="products">📦 Sản phẩm</button>
             <button type="button" data-tab="content">📝 Nội dung</button>
+            <button type="button" data-tab="search">🔎 Tìm ngách</button>
           </div>
 
           <div id="productsTabPanel">
@@ -2514,8 +2515,25 @@
               <span class="tiny" id="shopViewStatus" style="opacity:0.8;"></span>
             </div>
             <div class="empty" id="productSyncStatus" style="text-align:left;margin-bottom:12px;display:none;"></div>
+            <div id="productFilterBar">
+              <input id="productSearchInput" type="search" placeholder="🔍 Tìm theo tên hoặc mã SP…" />
+              <select id="productStatusFilter">
+                <option value="">Tất cả trạng thái</option>
+                <option value="Chưa tạo">Chưa tạo</option>
+                <option value="Đã tạo">Đã tạo</option>
+                <option value="Chờ đăng">Chờ đăng</option>
+                <option value="Đã đăng">Đã đăng</option>
+                <option value="Cần sửa">Cần sửa</option>
+              </select>
+            </div>
+            <div class="grid" id="productList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
+              <div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ Google Sheet" hoặc "+ Thêm sản phẩm".</div>
+            </div>
+          </div>
+
+          <div id="searchTabPanel" style="display:none;">
             <div class="panel" style="margin-bottom:12px;">
-              <div class="panel-head"><div><h3>🔎 Tìm sản phẩm / ngách AFF — giao Muse tìm</h3><p class="tiny">Chọn sẵn tiêu chí (hầu như không phải gõ), bấm giao việc — Muse tìm rồi đưa kết quả vào khu Chờ duyệt bên dưới. Chỉ khi bạn duyệt, sản phẩm mới vào kho chính (kho chính đang hiển thị công khai trên hukiai258.com).</p></div></div>
+              <div class="panel-head"><div><h3>🔎 Tìm sản phẩm / ngách AFF — giao Muse tìm</h3><p class="tiny">Chọn sẵn tiêu chí (hầu như không phải gõ), bấm giao việc — Muse tìm rồi đưa kết quả vào khu Chờ duyệt ngay bên dưới. Chỉ khi bạn duyệt, sản phẩm mới vào kho chính (kho chính đang hiển thị công khai trên hukiai258.com).</p></div></div>
               <div class="panel-body field-stack">
                 <div><label>Cách tìm</label><select id="nicheSearchMode"><option value="niche_running">Theo ngách đang triển khai</option><option value="niche_new">Mở ngách mới</option><option value="category">Theo danh mục</option><option value="season">Theo mùa / tuần / tháng / quý</option></select></div>
                 <div><label>Ngách</label><select id="nicheSelect"></select></div>
@@ -2533,20 +2551,6 @@
             <div class="panel" id="pendingProductsPanel" style="margin-bottom:12px;display:none;">
               <div class="panel-head"><div><h3>⏳ Khu chờ duyệt vào kho chính</h3><p class="tiny">Sản phẩm Muse tìm được nằm ở đây trước. Vào kho chính bắt buộc đủ: tên + giá + ảnh — thiếu là chưa duyệt được (kho chính hiển thị công khai trên hukiai258.com).</p></div></div>
               <div class="panel-body"><div class="grid" id="pendingProductList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;"></div></div>
-            </div>
-            <div id="productFilterBar">
-              <input id="productSearchInput" type="search" placeholder="🔍 Tìm theo tên hoặc mã SP…" />
-              <select id="productStatusFilter">
-                <option value="">Tất cả trạng thái</option>
-                <option value="Chưa tạo">Chưa tạo</option>
-                <option value="Đã tạo">Đã tạo</option>
-                <option value="Chờ đăng">Chờ đăng</option>
-                <option value="Đã đăng">Đã đăng</option>
-                <option value="Cần sửa">Cần sửa</option>
-              </select>
-            </div>
-            <div class="grid" id="productList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
-              <div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ Google Sheet" hoặc "+ Thêm sản phẩm".</div>
             </div>
           </div>
 
@@ -8312,7 +8316,10 @@
       $("#activeProjectSelect").addEventListener("change", () => {
         if (!$("#activeProjectSelect").value) return clearProjectSelection();
         const project = state.projects.find((p) => p.id === $("#activeProjectSelect").value);
-        if (project) selectProject(project);
+        if (project) {
+          selectProject(project, { skipPageSwitch: true });
+          toast(`Đã áp dụng dự án "${project.title || ""}".`);
+        }
       });
       $("#exportProjectSelect").addEventListener("change", () => {
         if (!$("#exportProjectSelect").value) return clearProjectSelection();
@@ -9351,6 +9358,7 @@
         const tab = e.target.dataset.tab;
         if ($("#productsTabPanel")) $("#productsTabPanel").style.display = tab === "products" ? "block" : "none";
         if ($("#contentQueueTabPanel")) $("#contentQueueTabPanel").style.display = tab === "content" ? "block" : "none";
+        if ($("#searchTabPanel")) $("#searchTabPanel").style.display = tab === "search" ? "block" : "none";
       });
 
       async function fetchSheetContentIntoProject(projectId, existingScenes) {
@@ -9645,7 +9653,10 @@
           const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
           return `<div class="panel">
             <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
-            <button class="btn" type="button" data-open-project="${project.id}">Mở dự án</button></div>
+            <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
+              <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
+            </span></div>
             <div class="panel-body field-stack">
               <div>${rows}</div>
               <div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
@@ -9667,7 +9678,19 @@
             </div>
           </div>`;
         }).join("");
-        box.querySelectorAll("[data-open-project]").forEach((btn) => btn.addEventListener("click", () => { selectProject(btn.dataset.openProject); switchPage("timeline"); }));
+        box.querySelectorAll("[data-apply-project]").forEach((btn) => btn.addEventListener("click", async () => {
+          const found = (state.projects || []).find((p) => p.id === btn.dataset.applyProject);
+          if (!found) { toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang."); return; }
+          selectProject(found, { skipPageSwitch: true });
+          toast(`Đã áp dụng dự án "${found.title || ""}" — tạo voice / edit / xuất video sẽ dùng dự án này.`);
+          await loadProductionProjects();
+        }));
+        box.querySelectorAll("[data-open-project]").forEach((btn) => btn.addEventListener("click", () => {
+          const found = (state.projects || []).find((p) => p.id === btn.dataset.openProject);
+          if (!found) { toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang."); return; }
+          selectProject(found, { skipPageSwitch: true });
+          switchPage("timeline");
+        }));
         box.querySelectorAll("[data-part-set]").forEach((btn) => btn.addEventListener("click", async () => {
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partSet]: { status: btn.dataset.status } } }) }); await loadProductionProjects(); }
           catch (err) { showError(err); }
