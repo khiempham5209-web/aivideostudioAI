@@ -78,6 +78,13 @@ export interface ProjectRecord {
    *  already branches on "completed" across the app for a concept only
    *  affiliate mode needs. */
   review_status: "pending" | "approved" | "needs_fix";
+  /** Per-part production state for the step-divided production screens
+   *  (Plan Project VIP mục 3 + 4): JSON of
+   *  { voice|video|thumbnail|title|tags: { status, note?, updatedAt? },
+   *    finalTitle?, hashtags?, description?, postedUrl? }.
+   *  Statuses: todo | doing | waiting | done | error. Null until the
+   *  production screen first saves a part state. */
+  parts_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -96,6 +103,9 @@ export interface ProductRecord {
   key_points: string | null;
   image_url: string | null;
   category: string | null;
+  /** Ngách of the product (Sheet column R, Plan Project VIP mục 2) — free
+   *  text like category, e.g. "Nhà sạch – Bếp gọn". Null until classified. */
+  niche: string | null;
   status: string;
   video_file: string | null;
   tiktok_post_url: string | null;
@@ -125,6 +135,10 @@ export interface ProductRecord {
    *  drives ordering among multiple pinned products (most recent first). */
   pinned: number;
   pinned_at: string | null;
+  /** Plan Project VIP mục 2: 'main' = in the real warehouse (shown on the
+   *  public hukiai258.com storefront), 'pending' = waiting in the approval
+   *  area — only rows with complete name/price/image may move to 'main'. */
+  approval_state: "main" | "pending";
   created_at: string;
   updated_at: string;
 }
@@ -159,9 +173,27 @@ export interface UserSettingsRecord {
   save_root: string | null;
   nav_config: string | null;
   speech_normalize: number;
+  /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
+   *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
+  product_rules: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** Default Bộ quy tắc video sản phẩm (Plan Project VIP mục 4) — Khieme's
+ *  locked production rules for affiliate product videos. Stored per-user in
+ *  user_settings.product_rules once he edits them; until then this default
+ *  is what script generation uses. Keep in sync with the rules Muse applies
+ *  in chat / the "Video bán hàng sản phẩm" tool. */
+export const DEFAULT_PRODUCT_RULES = [
+  "QUY TẮC SẢN XUẤT VIDEO SẢN PHẨM (bắt buộc, áp dụng cho mọi kịch bản sản phẩm):",
+  "1. NHÂN VẬT: chỉ dùng nhân vật Ômaichi — danh tính cố định từ ảnh tham chiếu (khuôn mặt, tóc dài nâu có mái, vóc dáng). Trang phục THAY ĐỔI theo từng video/brief cho phù hợp sản phẩm và bối cảnh, không mặc định một bộ cho mọi video; brief ghi rõ trang phục nào thì làm đúng brief đó.",
+  "2. SẢN PHẨM: bám sát đúng ngoại hình sản phẩm từ ảnh sản phẩm gốc (màu, hình dáng, bao bì, logo) ở MỌI cảnh — không tự biến thể, không đổi màu/đổi kiểu giữa các cảnh.",
+  "3. HÌNH ẢNH THỰC: phong cách quay bằng điện thoại, ánh sáng tự nhiên, da thật có texture, môi trường đời thường — tuyệt đối không phong cách 3D/render/nhựa/virtual.",
+  "4. GIỌNG ĐỌC MẶC ĐỊNH: giọng clone của chủ kênh (minan, chạy VieNeu trên máy PC) — kịch bản viết để đọc bằng giọng này.",
+  "5. LỜI THOẠI: lời thoại đã được chốt/duyệt thì giữ NGUYÊN VĂN khi đưa vào sản xuất, không paraphrase, không tự thêm bớt câu.",
+  "6. CẤU TRÚC: product-first (sản phẩm và vấn đề của khách xuất hiện ngay từ hook), tổng độ dài canh 35–120 giây, không bịa trải nghiệm cá nhân (không nói kiểu 'mình đã dùng thử') — chỉ nói đúng thông tin sản phẩm thật được cung cấp.",
+].join("\n");
 
 export interface RenderJobRecord {
   id: string;
@@ -376,6 +408,7 @@ db.exec(`
     mode TEXT NOT NULL DEFAULT 'content',
     platform TEXT NOT NULL DEFAULT 'generic',
     review_status TEXT NOT NULL DEFAULT 'pending',
+    parts_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -436,6 +469,7 @@ db.exec(`
     save_root TEXT,
     nav_config TEXT,
     speech_normalize INTEGER NOT NULL DEFAULT 1,
+    product_rules TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(email) REFERENCES users(email)
@@ -552,6 +586,7 @@ db.exec(`
     key_points TEXT,
     image_url TEXT,
     category TEXT,
+    niche TEXT,
     rating TEXT,
     sold_count TEXT,
     status TEXT NOT NULL DEFAULT 'Chưa tạo',
@@ -566,6 +601,37 @@ db.exec(`
     fact_sheet_approved INTEGER NOT NULL DEFAULT 0,
     pinned INTEGER NOT NULL DEFAULT 0,
     pinned_at TEXT,
+    approval_state TEXT NOT NULL DEFAULT 'main',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  -- Plan Project VIP mục 1: channel metric snapshots (totals only, each row
+  -- is one reading with its source flagged: Chrome | API | Nhập tay).
+  CREATE TABLE IF NOT EXISTS channel_snapshots (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    channel_name TEXT,
+    followers INTEGER,
+    video_count INTEGER,
+    total_likes INTEGER,
+    total_views INTEGER,
+    source TEXT NOT NULL DEFAULT 'Nhập tay',
+    created_at TEXT NOT NULL
+  );
+
+  -- Plan Project VIP: work handed to Muse through the app (same idea as
+  -- the KichBanYTB content queue, generalized). kind:
+  -- channel_reload | product_search | story_key. Muse picks pending rows
+  -- up through the bridge endpoints and completes them there.
+  CREATE TABLE IF NOT EXISTS claude_requests (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    result_note TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -706,12 +772,16 @@ for (const statement of [
   "ALTER TABLE projects ADD COLUMN review_status TEXT NOT NULL DEFAULT 'pending'",
   "ALTER TABLE projects ADD COLUMN duration_mode TEXT NOT NULL DEFAULT 'fixed'",
   "ALTER TABLE projects ADD COLUMN content_queue_row INTEGER",
+  "ALTER TABLE projects ADD COLUMN parts_json TEXT",
   "ALTER TABLE products ADD COLUMN tiktok_product_id TEXT",
   "ALTER TABLE products ADD COLUMN media_urls TEXT",
   "ALTER TABLE products ADD COLUMN fact_sheet_json TEXT",
   "ALTER TABLE products ADD COLUMN fact_sheet_approved INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE products ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE products ADD COLUMN pinned_at TEXT",
+  "ALTER TABLE products ADD COLUMN niche TEXT",
+  "ALTER TABLE products ADD COLUMN approval_state TEXT NOT NULL DEFAULT 'main'",
+  "ALTER TABLE user_settings ADD COLUMN product_rules TEXT",
   "ALTER TABLE scenes ADD COLUMN visual_query TEXT",
   "ALTER TABLE projects ADD COLUMN voice_2_id TEXT",
   "ALTER TABLE projects ADD COLUMN voice_2_name TEXT",
@@ -848,6 +918,7 @@ async function initPostgresMirror() {
         mode TEXT NOT NULL DEFAULT 'content',
         platform TEXT NOT NULL DEFAULT 'generic',
         review_status TEXT NOT NULL DEFAULT 'pending',
+        parts_json TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -907,6 +978,7 @@ async function initPostgresMirror() {
         save_root TEXT,
         nav_config TEXT,
         speech_normalize INTEGER NOT NULL DEFAULT 1,
+        product_rules TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1101,6 +1173,7 @@ async function initPostgresMirror() {
         key_points TEXT,
         image_url TEXT,
         category TEXT,
+        niche TEXT,
         rating TEXT,
         sold_count TEXT,
         status TEXT NOT NULL DEFAULT 'Chưa tạo',
@@ -1115,6 +1188,35 @@ async function initPostgresMirror() {
         fact_sheet_approved INTEGER NOT NULL DEFAULT 0,
         pinned INTEGER NOT NULL DEFAULT 0,
         pinned_at TEXT,
+        approval_state TEXT NOT NULL DEFAULT 'main',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    {
+      label: "channel_snapshots",
+      sql: `CREATE TABLE IF NOT EXISTS channel_snapshots (
+        id TEXT PRIMARY KEY,
+        owner_email TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        channel_name TEXT,
+        followers INTEGER,
+        video_count INTEGER,
+        total_likes INTEGER,
+        total_views INTEGER,
+        source TEXT NOT NULL DEFAULT 'Nhập tay',
+        created_at TEXT NOT NULL
+      )`,
+    },
+    {
+      label: "claude_requests",
+      sql: `CREATE TABLE IF NOT EXISTS claude_requests (
+        id TEXT PRIMARY KEY,
+        owner_email TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'pending',
+        result_note TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1164,6 +1266,7 @@ async function initPostgresMirror() {
     { label: "projects.review_status", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'pending'` },
     { label: "projects.duration_mode", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS duration_mode TEXT NOT NULL DEFAULT 'fixed'` },
     { label: "projects.content_queue_row", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS content_queue_row INTEGER` },
+    { label: "projects.parts_json", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS parts_json TEXT` },
     { label: "projects.voice_2_id", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS voice_2_id TEXT` },
     { label: "projects.voice_2_name", sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS voice_2_name TEXT` },
     { label: "scenes.speaker", sql: `ALTER TABLE scenes ADD COLUMN IF NOT EXISTS speaker TEXT` },
@@ -1173,6 +1276,9 @@ async function initPostgresMirror() {
     { label: "products.fact_sheet_approved", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS fact_sheet_approved INTEGER NOT NULL DEFAULT 0` },
     { label: "products.pinned", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS pinned INTEGER NOT NULL DEFAULT 0` },
     { label: "products.pinned_at", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS pinned_at TEXT` },
+    { label: "products.niche", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS niche TEXT` },
+    { label: "products.approval_state", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS approval_state TEXT NOT NULL DEFAULT 'main'` },
+    { label: "user_settings.product_rules", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS product_rules TEXT` },
     { label: "user_settings.theme", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'dark'` },
     { label: "user_settings.ui_scale", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS ui_scale DOUBLE PRECISION NOT NULL DEFAULT 1` },
     { label: "user_settings.storage_mode", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS storage_mode TEXT NOT NULL DEFAULT 'server'` },
@@ -1464,13 +1570,14 @@ export function createProject(data: {
     mode: data.mode ?? (data.productId ? "affiliate" : "content"),
     platform: data.platform ?? "generic",
     review_status: "pending",
+    parts_json: null,
     created_at: created,
     updated_at: created,
   };
   db.prepare(`
     INSERT INTO projects
-    (id, owner_email, title, topic, status, voice_id, voice_name, voice_speed, voice_pitch, voice_volume, voice_2_id, voice_2_name, aspect_ratio, target_duration_sec, duration_mode, output_path, error_message, product_id, content_queue_row, mode, platform, review_status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, owner_email, title, topic, status, voice_id, voice_name, voice_speed, voice_pitch, voice_volume, voice_2_id, voice_2_name, aspect_ratio, target_duration_sec, duration_mode, output_path, error_message, product_id, content_queue_row, mode, platform, review_status, parts_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     project.id,
     project.owner_email,
@@ -1494,6 +1601,7 @@ export function createProject(data: {
     project.mode,
     project.platform,
     project.review_status,
+    project.parts_json,
     project.created_at,
     project.updated_at,
   );
@@ -1523,7 +1631,7 @@ export function getProduct(ownerEmail: string, id: string): ProductRecord | unde
 export function listPublicProducts(): ProductRecord[] {
   // Single-tenant landing page — no auth, so no owner filter. Only products
   // with a real affiliate link are worth showing (no dead "Xem trên Shopee" buttons).
-  return db.prepare("SELECT * FROM products WHERE affiliate_url IS NOT NULL AND affiliate_url != '' ORDER BY pinned DESC, pinned_at DESC, created_at DESC").all() as ProductRecord[];
+  return db.prepare("SELECT * FROM products WHERE affiliate_url IS NOT NULL AND affiliate_url != '' AND approval_state = 'main' ORDER BY pinned DESC, pinned_at DESC, created_at DESC").all() as ProductRecord[];
 }
 
 /** Same query as listPublicProducts(), but straight against Postgres instead
@@ -1539,7 +1647,7 @@ export async function listPublicProductsLive(): Promise<ProductRecord[] | null> 
   if (!pool) return null;
   try {
     const result = await pool.query(
-      "SELECT * FROM products WHERE affiliate_url IS NOT NULL AND affiliate_url != '' ORDER BY pinned DESC, pinned_at DESC, created_at DESC",
+      "SELECT * FROM products WHERE affiliate_url IS NOT NULL AND affiliate_url != '' AND approval_state = 'main' ORDER BY pinned DESC, pinned_at DESC, created_at DESC",
     );
     return result.rows as ProductRecord[];
   } catch (error) {
@@ -1628,8 +1736,10 @@ export function createProduct(data: {
   keyPoints?: string | null;
   imageUrl?: string | null;
   category?: string | null;
+  niche?: string | null;
   mediaUrls?: string | null;
   tiktokProductId?: string | null;
+  approvalState?: "main" | "pending";
 }): ProductRecord {
   const created = nowIso();
   const product: ProductRecord = {
@@ -1646,6 +1756,7 @@ export function createProduct(data: {
     key_points: data.keyPoints ?? null,
     image_url: data.imageUrl ?? null,
     category: data.category ?? null,
+    niche: data.niche ?? null,
     status: "Chưa tạo",
     video_file: null,
     tiktok_post_url: null,
@@ -1658,20 +1769,21 @@ export function createProduct(data: {
     fact_sheet_approved: 0,
     pinned: 0,
     pinned_at: null,
+    approval_state: data.approvalState ?? "main",
     created_at: created,
     updated_at: created,
   };
   db.prepare(`
     INSERT INTO products
-    (id, owner_email, item_id, product_name, shop_name, original_url, affiliate_url, variation, price_reference, commission_type, key_points, image_url, category, status, video_file, tiktok_post_url, tiktok_product_id, views_clicks_orders, commission, landing_clicks, media_urls, fact_sheet_json, fact_sheet_approved, pinned, pinned_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, owner_email, item_id, product_name, shop_name, original_url, affiliate_url, variation, price_reference, commission_type, key_points, image_url, category, niche, status, video_file, tiktok_post_url, tiktok_product_id, views_clicks_orders, commission, landing_clicks, media_urls, fact_sheet_json, fact_sheet_approved, pinned, pinned_at, approval_state, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     product.id, product.owner_email, product.item_id, product.product_name, product.shop_name,
     product.original_url, product.affiliate_url, product.variation, product.price_reference,
-    product.commission_type, product.key_points, product.image_url, product.category,
+    product.commission_type, product.key_points, product.image_url, product.category, product.niche,
     product.status, product.video_file,
     product.tiktok_post_url, product.tiktok_product_id, product.views_clicks_orders, product.commission, product.landing_clicks,
-    product.media_urls, product.fact_sheet_json, product.fact_sheet_approved, product.pinned, product.pinned_at,
+    product.media_urls, product.fact_sheet_json, product.fact_sheet_approved, product.pinned, product.pinned_at, product.approval_state,
     product.created_at, product.updated_at,
   );
   mirrorUpsert("products", product as unknown as DbRow, "id");
@@ -1684,15 +1796,15 @@ export function updateProduct(id: string, updates: Partial<Omit<ProductRecord, "
   const merged: ProductRecord = { ...existing, ...updates, updated_at: nowIso() };
   db.prepare(`
     UPDATE products SET product_name=?, shop_name=?, original_url=?, affiliate_url=?, variation=?, price_reference=?,
-    commission_type=?, key_points=?, image_url=?, category=?, status=?, video_file=?, tiktok_post_url=?, tiktok_product_id=?, views_clicks_orders=?, commission=?,
-    media_urls=?, fact_sheet_json=?, fact_sheet_approved=?, pinned=?, pinned_at=?, updated_at=?
+    commission_type=?, key_points=?, image_url=?, category=?, niche=?, status=?, video_file=?, tiktok_post_url=?, tiktok_product_id=?, views_clicks_orders=?, commission=?,
+    media_urls=?, fact_sheet_json=?, fact_sheet_approved=?, pinned=?, pinned_at=?, approval_state=?, updated_at=?
     WHERE id=?
   `).run(
     merged.product_name, merged.shop_name, merged.original_url, merged.affiliate_url, merged.variation,
-    merged.price_reference, merged.commission_type, merged.key_points, merged.image_url, merged.category,
+    merged.price_reference, merged.commission_type, merged.key_points, merged.image_url, merged.category, merged.niche,
     merged.status, merged.video_file,
     merged.tiktok_post_url, merged.tiktok_product_id, merged.views_clicks_orders, merged.commission,
-    merged.media_urls, merged.fact_sheet_json, merged.fact_sheet_approved, merged.pinned, merged.pinned_at, merged.updated_at, id,
+    merged.media_urls, merged.fact_sheet_json, merged.fact_sheet_approved, merged.pinned, merged.pinned_at, merged.approval_state, merged.updated_at, id,
   );
   mirrorUpsert("products", merged as unknown as DbRow, "id");
   return merged;
@@ -1785,6 +1897,7 @@ export function upsertProductFromSheet(ownerEmail: string, sheet: {
   key_points?: string;
   image_url?: string;
   category?: string;
+  niche?: string;
 }): ProductRecord {
   const existing = db.prepare("SELECT * FROM products WHERE owner_email = ? AND item_id = ?").get(ownerEmail, sheet.item_id) as ProductRecord | undefined;
   if (existing) {
@@ -1809,12 +1922,13 @@ export function upsertProductFromSheet(ownerEmail: string, sheet: {
       key_points: sheet.key_points ?? null,
       image_url: sheet.image_url ?? existing.image_url,
       category: sheet.category ?? existing.category,
+      niche: sheet.niche ?? existing.niche,
       updated_at: updated,
     };
     db.prepare(`
-      UPDATE products SET product_name=?, shop_name=?, original_url=?, affiliate_url=?, variation=?, price_reference=?, commission_type=?, key_points=?, image_url=?, category=?, updated_at=?
+      UPDATE products SET product_name=?, shop_name=?, original_url=?, affiliate_url=?, variation=?, price_reference=?, commission_type=?, key_points=?, image_url=?, category=?, niche=?, updated_at=?
       WHERE id=?
-    `).run(merged.product_name, merged.shop_name, merged.original_url, merged.affiliate_url, merged.variation, merged.price_reference, merged.commission_type, merged.key_points, merged.image_url, merged.category, merged.updated_at, existing.id);
+    `).run(merged.product_name, merged.shop_name, merged.original_url, merged.affiliate_url, merged.variation, merged.price_reference, merged.commission_type, merged.key_points, merged.image_url, merged.category, merged.niche, merged.updated_at, existing.id);
     mirrorUpsert("products", merged as unknown as DbRow, "id");
     return merged;
   }
@@ -1833,7 +1947,132 @@ export function upsertProductFromSheet(ownerEmail: string, sheet: {
     keyPoints: sheet.key_points,
     imageUrl: sheet.image_url,
     category: sheet.category,
+    niche: sheet.niche,
   });
+}
+
+export interface ChannelSnapshotRecord {
+  id: string;
+  owner_email: string;
+  platform: string;
+  channel_name: string | null;
+  followers: number | null;
+  video_count: number | null;
+  total_likes: number | null;
+  total_views: number | null;
+  /** Nguồn số liệu: "Chrome" | "API" | "Nhập tay" — never unlabeled. */
+  source: string;
+  created_at: string;
+}
+
+export function createChannelSnapshot(data: {
+  ownerEmail: string;
+  platform: string;
+  channelName?: string | null;
+  followers?: number | null;
+  videoCount?: number | null;
+  totalLikes?: number | null;
+  totalViews?: number | null;
+  source: string;
+}): ChannelSnapshotRecord {
+  const snapshot: ChannelSnapshotRecord = {
+    id: id("snap"),
+    owner_email: data.ownerEmail,
+    platform: data.platform,
+    channel_name: data.channelName ?? null,
+    followers: data.followers ?? null,
+    video_count: data.videoCount ?? null,
+    total_likes: data.totalLikes ?? null,
+    total_views: data.totalViews ?? null,
+    source: data.source,
+    created_at: nowIso(),
+  };
+  db.prepare(`
+    INSERT INTO channel_snapshots (id, owner_email, platform, channel_name, followers, video_count, total_likes, total_views, source, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(snapshot.id, snapshot.owner_email, snapshot.platform, snapshot.channel_name, snapshot.followers, snapshot.video_count, snapshot.total_likes, snapshot.total_views, snapshot.source, snapshot.created_at);
+  mirrorUpsert("channel_snapshots", snapshot as unknown as DbRow, "id");
+  return snapshot;
+}
+
+export function listChannelSnapshots(ownerEmail: string, platform?: string): ChannelSnapshotRecord[] {
+  if (platform) {
+    return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? AND platform = ? ORDER BY created_at DESC").all(ownerEmail, platform) as ChannelSnapshotRecord[];
+  }
+  return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? ORDER BY created_at DESC").all(ownerEmail) as ChannelSnapshotRecord[];
+}
+
+export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key";
+export type ClaudeRequestStatus = "pending" | "done" | "failed";
+
+export interface ClaudeRequestRecord {
+  id: string;
+  owner_email: string;
+  kind: ClaudeRequestKind;
+  payload_json: string;
+  status: ClaudeRequestStatus;
+  result_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function createClaudeRequest(data: { ownerEmail: string; kind: ClaudeRequestKind; payload: unknown }): ClaudeRequestRecord {
+  const created = nowIso();
+  const request: ClaudeRequestRecord = {
+    id: id("creq"),
+    owner_email: data.ownerEmail,
+    kind: data.kind,
+    payload_json: JSON.stringify(data.payload ?? {}),
+    status: "pending",
+    result_note: null,
+    created_at: created,
+    updated_at: created,
+  };
+  db.prepare(`
+    INSERT INTO claude_requests (id, owner_email, kind, payload_json, status, result_note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(request.id, request.owner_email, request.kind, request.payload_json, request.status, request.result_note, request.created_at, request.updated_at);
+  mirrorUpsert("claude_requests", request as unknown as DbRow, "id");
+  return request;
+}
+
+export function listClaudeRequests(ownerEmail: string, kind?: ClaudeRequestKind): ClaudeRequestRecord[] {
+  if (kind) {
+    return db.prepare("SELECT * FROM claude_requests WHERE owner_email = ? AND kind = ? ORDER BY created_at DESC LIMIT 100").all(ownerEmail, kind) as ClaudeRequestRecord[];
+  }
+  return db.prepare("SELECT * FROM claude_requests WHERE owner_email = ? ORDER BY created_at DESC LIMIT 100").all(ownerEmail) as ClaudeRequestRecord[];
+}
+
+/** Bridge-side pickup: every still-pending request, oldest first (FIFO so
+ *  Muse works the queue in the order Khieme handed it over). */
+export function listPendingClaudeRequests(): ClaudeRequestRecord[] {
+  return db.prepare("SELECT * FROM claude_requests WHERE status = 'pending' ORDER BY created_at ASC LIMIT 100").all() as ClaudeRequestRecord[];
+}
+
+export function getClaudeRequest(requestId: string): ClaudeRequestRecord | undefined {
+  return db.prepare("SELECT * FROM claude_requests WHERE id = ?").get(requestId) as ClaudeRequestRecord | undefined;
+}
+
+export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRequestStatus; result_note?: string | null }): ClaudeRequestRecord | undefined {
+  const current = getClaudeRequest(requestId);
+  if (!current) return undefined;
+  const updated: ClaudeRequestRecord = {
+    ...current,
+    status: data.status ?? current.status,
+    result_note: data.result_note === undefined ? current.result_note : data.result_note,
+    updated_at: nowIso(),
+  };
+  db.prepare("UPDATE claude_requests SET status = ?, result_note = ?, updated_at = ? WHERE id = ?")
+    .run(updated.status, updated.result_note, updated.updated_at, requestId);
+  mirrorUpsert("claude_requests", updated as unknown as DbRow, "id");
+  return updated;
+}
+
+export function updateProjectParts(projectId: string, partsJson: string): ProjectRecord | undefined {
+  db.prepare("UPDATE projects SET parts_json = ?, updated_at = ? WHERE id = ?").run(partsJson, nowIso(), projectId);
+  const updated = getProject(projectId);
+  if (updated) mirrorUpsert("projects", updated as unknown as DbRow, "id");
+  return updated;
 }
 
 export function createRenderJob(projectId: string): RenderJobRecord {
@@ -3065,12 +3304,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "speech_normalize">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "speech_normalize" | "product_rules">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, speech_normalize = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, speech_normalize = ?, product_rules = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -3084,6 +3323,7 @@ export function updateUserSettings(
     data.save_root === undefined ? current.save_root : data.save_root,
     data.nav_config === undefined ? current.nav_config : data.nav_config,
     data.speech_normalize ?? current.speech_normalize ?? 1,
+    data.product_rules === undefined ? current.product_rules : data.product_rules,
     nowIso(),
     email,
   );
