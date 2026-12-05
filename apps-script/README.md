@@ -34,6 +34,12 @@ trường của app.
    thái và bỏ qua sản phẩm chưa có dòng — sản phẩm duyệt từ app không sang
    Sheet được). **Cần deploy lại bản này trên Sheet** thì việc duyệt sản phẩm
    trong app mới ghi sang Sheet được.
+7. Bản 05/12/2026 (đợt khép kín Story Muse → Sheet): thêm action
+   `addContentQueueRow` — Muse ghi thẳng 1 dòng mới (đề tài + kịch bản,
+   trạng thái "Đã viết") vào tab KichBanYTB qua endpoint
+   `POST /api/bridge/story-rows` của app. **Cần deploy lại bản này trên
+   Sheet** thì việc giao key Story cho Muse mới ghi được vào hàng đợi;
+   trước khi deploy, endpoint đó sẽ báo lỗi ghi Sheet.
 
 ## Cấu trúc Sheet mà script này phục vụ
 
