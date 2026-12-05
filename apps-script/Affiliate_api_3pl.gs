@@ -62,13 +62,29 @@ function doPost(e) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
   const data = sheet.getDataRange().getValues();
   const itemIdCol = HEADERS.indexOf("item_id");
-  const writableFields = ["status", "video_file", "tiktok_post_url", "views_clicks_orders", "commission", "image_url", "price_reference", "niche"];
+  // Mọi trường trong HEADERS đều ghi được (item_id là khóa khớp dòng, không ghi
+  // đè lên chính nó). Bản cũ chỉ ghi 8 trường trạng thái và BỎ QUA update nào
+  // chưa có dòng trên Sheet — nên sản phẩm duyệt từ app không bao giờ sang
+  // được Sheet. Nay: có dòng -> ghi mọi trường được gửi; chưa có dòng ->
+  // APPEND dòng mới với mọi trường được gửi.
+  const writableFields = HEADERS.filter((h) => h !== "item_id");
   const updates = body.updates || [];
 
   let updated = 0;
+  let appended = 0;
   updates.forEach((update) => {
+    if (update.item_id === undefined || update.item_id === "") return;
     const rowIndex = data.findIndex((row, i) => i > 0 && String(row[itemIdCol]) === String(update.item_id));
-    if (rowIndex === -1) return;
+    if (rowIndex === -1) {
+      const newRow = HEADERS.map((h) => (update[h] !== undefined ? update[h] : ""));
+      sheet.appendRow(newRow);
+      // Đẩy vào `data` để một update trùng item_id khác trong cùng request
+      // ghi tiếp vào đúng dòng vừa thêm thay vì append thêm dòng nữa.
+      data.push(newRow);
+      appended++;
+      updated++;
+      return;
+    }
     const sheetRow = rowIndex + 1;
     writableFields.forEach((field) => {
       if (update[field] !== undefined) {
@@ -79,7 +95,7 @@ function doPost(e) {
     updated++;
   });
 
-  return jsonResponse({ ok: true, updated });
+  return jsonResponse({ ok: true, updated, appended });
 }
 
 function logClick_(body) {
