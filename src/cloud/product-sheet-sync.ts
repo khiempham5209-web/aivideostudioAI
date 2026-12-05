@@ -41,6 +41,12 @@ export interface SheetPushUpdate {
   price_reference?: string;
   product_name?: string;
   shop_name?: string;
+  original_url?: string;
+  affiliate_url?: string;
+  variation?: string;
+  commission_type?: string;
+  key_points?: string;
+  script_text?: string;
   category?: string;
   niche?: string;
 }
