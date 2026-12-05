@@ -636,6 +636,18 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  -- Plan Project VIP mục 5: precomputed /api/ops-stats results, one row per
+  -- (owner, range). The stats page must open instantly from stored numbers
+  -- and only recompute in the background / on explicit refresh — never make
+  -- the user wait for a full recompute on every page open.
+  CREATE TABLE IF NOT EXISTS stats_cache (
+    owner_email TEXT NOT NULL,
+    range_key TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (owner_email, range_key)
+  );
+
   CREATE TABLE IF NOT EXISTS page_views (
     id TEXT PRIMARY KEY,
     path TEXT NOT NULL,
@@ -1222,6 +1234,16 @@ async function initPostgresMirror() {
       )`,
     },
     {
+      label: "stats_cache",
+      sql: `CREATE TABLE IF NOT EXISTS stats_cache (
+        owner_email TEXT NOT NULL,
+        range_key TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        computed_at TEXT NOT NULL,
+        PRIMARY KEY (owner_email, range_key)
+      )`,
+    },
+    {
       label: "page_views",
       sql: `CREATE TABLE IF NOT EXISTS page_views (
         id TEXT PRIMARY KEY,
@@ -1435,23 +1457,41 @@ export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests"] as const;
-  const rows = Object.fromEntries(
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
+  // Per-table restore results. A table is only replaced locally when its
+  // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
+  // start right after a redeploy) must keep the local rows untouched —
+  // treating the failure as "empty table" and still running DELETE is what
+  // wiped channel_snapshots (visible at 17:14, gone by 17:32 on 2026-12-05)
+  // and could wipe any other mirrored table the same way.
+  const fetched = Object.fromEntries(
     await Promise.all(
       tables.map(async (table) => {
         try {
-          return [table, (await pool.query(`SELECT * FROM ${table}`)).rows];
+          return [table, { ok: true, rows: (await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[] }];
         } catch (error) {
           console.warn(
-            `Postgres table "${table}" unavailable — treating as empty. ` +
+            `Postgres table "${table}" unavailable — KEEPING local rows for this table (not treating it as empty). ` +
               `Cause: ${error instanceof Error ? error.message : String(error)}`,
           );
-          return [table, []];
+          return [table, { ok: false, rows: [] as DbRow[] }];
         }
       }),
     ),
-  ) as Record<(typeof tables)[number], DbRow[]>;
-  for (const table of ["channel_snapshots", "claude_requests", "sessions", "user_settings", "timeline_clips", "timeline_tracks", "scenes", "assets", "render_jobs", "products", "projects", "local_auth", "device_tokens", "users"]) {
+  ) as Record<(typeof tables)[number], { ok: boolean; rows: DbRow[] }>;
+  const insertRows = (table: (typeof tables)[number], items: DbRow[]) => {
+    for (const row of items) {
+      const cols = Object.keys(row);
+      const placeholders = cols.map(() => "?").join(", ");
+      db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).run(...cols.map((col) => row[col]));
+    }
+  };
+  // Delete-then-insert per table, in the original ordering (dependants
+  // first on delete, parents first on insert), but ONLY for tables whose
+  // SELECT succeeded — failed tables keep whatever local SQLite already has.
+  const deleteOrder = ["stats_cache", "channel_snapshots", "claude_requests", "sessions", "user_settings", "timeline_clips", "timeline_tracks", "scenes", "assets", "render_jobs", "products", "projects", "local_auth", "device_tokens", "users"] as const;
+  for (const table of deleteOrder) {
+    if (!fetched[table].ok) continue;
     try {
       db.exec(`DELETE FROM ${table};`);
     } catch (error) {
@@ -1459,32 +1499,16 @@ export async function loadPostgresIntoSqlite() {
       throw error;
     }
   }
-  const insertRows = (table: string, items: DbRow[]) => {
-    for (const row of items) {
-      const cols = Object.keys(row);
-      const placeholders = cols.map(() => "?").join(", ");
-      db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).run(...cols.map((col) => row[col]));
-    }
-  };
-  insertRows("users", rows.users);
-  insertRows("local_auth", rows.local_auth);
-  insertRows("device_tokens", rows.device_tokens);
-  insertRows("user_settings", rows.user_settings);
-  insertRows("projects", rows.projects);
-  insertRows("render_jobs", rows.render_jobs);
-  insertRows("assets", rows.assets);
-  insertRows("scenes", rows.scenes);
-  insertRows("timeline_tracks", rows.timeline_tracks);
-  insertRows("timeline_clips", rows.timeline_clips);
-  insertRows("sessions", rows.sessions);
-  insertRows("products", rows.products);
-  // VIP tables last: no foreign keys to/from other tables, but they ARE
-  // mirrored up to Postgres on every write (mirrorUpsert) — without these
-  // two lines every redeploy wiped pending Muse requests + channel
-  // snapshots from the local SQLite even though Postgres still had them.
-  insertRows("channel_snapshots", rows.channel_snapshots);
-  insertRows("claude_requests", rows.claude_requests);
-  console.log(`Postgres metadata mirror enabled (${rows.projects.length} projects loaded).`);
+  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
+  for (const table of insertOrder) {
+    if (!fetched[table].ok) continue;
+    insertRows(table, fetched[table].rows);
+  }
+  const skipped = tables.filter((table) => !fetched[table].ok);
+  if (skipped.length) {
+    console.warn(`Postgres mirror restore kept local data for ${skipped.length} table(s) whose SELECT failed: ${skipped.join(", ")}`);
+  }
+  console.log(`Postgres metadata mirror enabled (${fetched.projects.ok ? fetched.projects.rows.length : 0} projects loaded).`);
 }
 
 // Neon/Render free-tier databases can "cold start" — the very first connection
@@ -2013,6 +2037,43 @@ export function listChannelSnapshots(ownerEmail: string, platform?: string): Cha
     return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? AND platform = ? ORDER BY created_at DESC").all(ownerEmail, platform) as ChannelSnapshotRecord[];
   }
   return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? ORDER BY created_at DESC").all(ownerEmail) as ChannelSnapshotRecord[];
+}
+
+export interface StatsCacheRecord {
+  owner_email: string;
+  range_key: string;
+  payload: string;
+  computed_at: string;
+}
+
+export function getStatsCache(ownerEmail: string, rangeKey: string): StatsCacheRecord | undefined {
+  return db
+    .prepare("SELECT * FROM stats_cache WHERE owner_email = ? AND range_key = ?")
+    .get(ownerEmail, rangeKey) as StatsCacheRecord | undefined;
+}
+
+export function setStatsCache(ownerEmail: string, rangeKey: string, payload: string): StatsCacheRecord {
+  const record: StatsCacheRecord = {
+    owner_email: ownerEmail,
+    range_key: rangeKey,
+    payload,
+    computed_at: nowIso(),
+  };
+  db.prepare(`
+    INSERT INTO stats_cache (owner_email, range_key, payload, computed_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT (owner_email, range_key) DO UPDATE SET payload = EXCLUDED.payload, computed_at = EXCLUDED.computed_at
+  `).run(record.owner_email, record.range_key, record.payload, record.computed_at);
+  mirrorUpsert("stats_cache", record as unknown as DbRow, "owner_email, range_key");
+  return record;
+}
+
+/** Drop every cached range for an owner (called after any write that feeds
+ *  the stats: products, channel snapshots, content queue). Deletes in both
+ *  SQLite and the Postgres mirror so a redeploy can't resurrect stale stats. */
+export function invalidateStatsCache(ownerEmail: string) {
+  db.prepare("DELETE FROM stats_cache WHERE owner_email = ?").run(ownerEmail);
+  void pgExec("DELETE FROM stats_cache WHERE owner_email = $1", [ownerEmail]);
 }
 
 export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key";
