@@ -3250,7 +3250,7 @@ async function syncProductsWithSheet(
 // approval gate, per-part production state, ops dashboard ----
 
 const CHANNEL_PLATFORMS = ["tiktok", "shopee", "facebook", "youtube"] as const;
-const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key"] as const;
+const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key", "aff_script"] as const;
 
 async function handleListChannelSnapshots(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
@@ -3302,7 +3302,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const kind = String(body.kind ?? "");
   if (!CLAUDE_REQUEST_KINDS.includes(kind as never)) {
-    sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key)" });
+    sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key | aff_script)" });
     return;
   }
   const request = createClaudeRequest({
@@ -3310,6 +3310,25 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     kind: kind as typeof CLAUDE_REQUEST_KINDS[number],
     payload: (body.payload as unknown) ?? {},
   });
+  // aff_script (Mục 4): the owner picked "Muse" as the script source, so
+  // no in-app AI runs — the project waits for Muse instead. The parts
+  // mechanism has no "script" part (PROJECT_PART_KEYS is voice/video/
+  // thumbnail/title/tags), so the waiting state rides in parts_json under
+  // its own "script" key: renderProductionList reads it to badge the card
+  // "Chờ Muse viết kịch bản", and the bridge script endpoint flips it to
+  // done when the script lands. Least invasive option — no schema change,
+  // no fake status on an unrelated production part.
+  if (kind === "aff_script") {
+    const payload = (body.payload ?? {}) as Record<string, unknown>;
+    const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
+    const project = projectId ? getUserProject(user.email, projectId) : undefined;
+    if (project) {
+      let parts: Record<string, unknown> = {};
+      try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+      parts.script = { status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      updateProjectParts(project.id, JSON.stringify(parts));
+    }
+  }
   sendJson(res, 201, { ok: true, request });
 }
 
@@ -3467,9 +3486,9 @@ async function handleMarkProjectPosted(req: IncomingMessage, res: ServerResponse
     } else if (project.product_id) {
       const product = getProduct(user.email, project.product_id);
       if (product) {
-        updateProduct(product.id, { tiktok_post_url: link, status: "Đã tạo" });
+        updateProduct(product.id, { tiktok_post_url: link, status: "Đã đăng" });
         if (isProductSheetConfigured()) {
-          await pushProductUpdatesToSheet([{ item_id: product.item_id, status: "Đã tạo", tiktok_post_url: link, video_file: product.video_file ?? undefined }]);
+          await pushProductUpdatesToSheet([{ item_id: product.item_id, status: "Đã đăng", tiktok_post_url: link, video_file: product.video_file ?? undefined }]);
           sheetSynced = true;
         }
       }
@@ -3759,6 +3778,14 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
     // Same story for sales evidence: the doc's salesNote lands in key_points
     // (Sheet column I) when no explicit keyPoints were sent.
     keyPoints: body.keyPoints ? String(body.keyPoints) : body.salesNote ? String(body.salesNote) : null,
+    // Mục 2 sales evidence (app-side only, never pushed to the Sheet):
+    // sold count as the marketplace displays it + where/when it was read +
+    // how many creators already promote the product + an honesty label
+    // when the evidence is thin. Absent = null, the UI shows nothing.
+    soldCount: body.soldCount !== undefined && body.soldCount !== null && body.soldCount !== "" ? String(body.soldCount) : null,
+    soldSource: body.soldSource ? String(body.soldSource) : null,
+    creatorCount: typeof body.creatorCount === "number" && Number.isFinite(body.creatorCount) && body.creatorCount >= 0 ? Math.round(body.creatorCount) : null,
+    evidenceLabel: body.evidenceLabel ? String(body.evidenceLabel) : null,
     imageUrl: body.imageUrl ? String(body.imageUrl) : null,
     category: body.category ? String(body.category) : null,
     niche: body.niche ? String(body.niche) : null,
@@ -3796,6 +3823,12 @@ async function handleBridgePatchProduct(req: IncomingMessage, res: ServerRespons
   if (body.niche) updates.niche = String(body.niche);
   if (body.imageUrl) updates.image_url = String(body.imageUrl);
   if (body.priceReference) updates.price_reference = String(body.priceReference);
+  // Mục 2 sales evidence fields (app-side only — fullSheetUpdateForProduct
+  // deliberately does not carry them to the Sheet).
+  if (body.soldCount !== undefined && body.soldCount !== null && body.soldCount !== "") updates.sold_count = String(body.soldCount);
+  if (body.soldSource) updates.sold_source = String(body.soldSource);
+  if (typeof body.creatorCount === "number" && Number.isFinite(body.creatorCount) && body.creatorCount >= 0) updates.creator_count = Math.round(body.creatorCount);
+  if (body.evidenceLabel) updates.evidence_label = String(body.evidenceLabel);
   const updated = Object.keys(updates).length ? (updateProduct(product.id, updates) ?? product) : product;
   if (Object.keys(updates).length) invalidateStatsCache(product.owner_email);
   let sheetSync: "ok" | "failed" = "ok";
@@ -3845,6 +3878,90 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
   // invalidate; other owners' caches age out via the 120s revalidate.
   if (request?.owner_email) invalidateStatsCache(request.owner_email);
   sendJson(res, 201, { ok: true, row });
+}
+
+/** Muse delivers a finished AFF script (Mục 4, provider = "Muse"): the
+ *  counterpart of handleGenerateProjectScript, minus the in-app AI call.
+ *  Payload mirrors the shape generate-script itself persists:
+ *    { scenes: [{ id?, type?, voiceText, templateId?, visualQuery?, speaker? }],
+ *      title?, requestId? }
+ *  (or the full generate-script output: { script: { scenes, metadata: { title } } }).
+ *  Missing id/type/templateId are filled with the same conventions the AI
+ *  prompt mandates: first scene "hook", last "outro", the rest "body";
+ *  templateId defaults frame-liquid-bg-hero / frame-build-minimal /
+ *  frame-logo-outro. Scenes land through replaceProjectScenes, product
+ *  media is attached exactly like the in-app path, the project returns to
+ *  "draft", the parts_json "script" marker flips waiting → done, and the
+ *  linked aff_script request (explicit requestId, or the pending one whose
+ *  payload names this project) is completed. */
+async function handleBridgeProjectScript(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const project = getProject(projectId);
+  if (!project) {
+    sendJson(res, 404, { error: "Project not found" });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const scriptObj = (body.script && typeof body.script === "object" ? body.script : {}) as Record<string, unknown>;
+  const rawScenes = Array.isArray(body.scenes) ? body.scenes : Array.isArray(scriptObj.scenes) ? scriptObj.scenes : [];
+  const metadata = (scriptObj.metadata && typeof scriptObj.metadata === "object" ? scriptObj.metadata : {}) as Record<string, unknown>;
+  const title = typeof body.title === "string" && body.title.trim() ? body.title.trim()
+    : typeof metadata.title === "string" && metadata.title.trim() ? metadata.title.trim() : null;
+
+  const TEMPLATE_BY_TYPE: Record<string, string> = {
+    hook: "frame-liquid-bg-hero",
+    body: "frame-build-minimal",
+    outro: "frame-logo-outro",
+  };
+  const usable = rawScenes.filter((s) => s && typeof s === "object" && typeof (s as Record<string, unknown>).voiceText === "string" && String((s as Record<string, unknown>).voiceText).trim());
+  if (!usable.length) {
+    sendJson(res, 400, { error: "Cần ít nhất 1 scene có voiceText" });
+    return;
+  }
+  const scenes = usable.map((raw, index) => {
+    const s = raw as Record<string, unknown>;
+    const fallbackType = index === 0 ? "hook" : index === usable.length - 1 && usable.length > 1 ? "outro" : "body";
+    const type = typeof s.type === "string" && TEMPLATE_BY_TYPE[s.type] ? s.type : fallbackType;
+    return {
+      id: typeof s.id === "string" && s.id.trim() ? s.id.trim() : type === "body" ? `body-${index}` : type,
+      type,
+      voiceText: String(s.voiceText).trim(),
+      templateId: typeof s.templateId === "string" && s.templateId.trim() ? s.templateId.trim() : TEMPLATE_BY_TYPE[type],
+      visualQuery: typeof s.visualQuery === "string" && s.visualQuery.trim() ? s.visualQuery.trim() : undefined,
+      speaker: s.speaker === "B" ? "B" : "A",
+    };
+  });
+
+  replaceProjectScenes(projectId, scenes);
+  if (project.product_id) {
+    const product = getProduct(project.owner_email, project.product_id);
+    if (product?.image_url || product?.media_urls) {
+      await attachProductMediaToScenes(project.owner_email, projectId, product);
+    }
+  }
+  updateProject(projectId, {
+    ...(title ? { title } : {}),
+    status: "draft",
+    error_message: null,
+  });
+
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  parts.script = { status: "done", provider: "Muse", updatedAt: new Date().toISOString() };
+  updateProjectParts(projectId, JSON.stringify(parts));
+
+  const requestId = typeof body.requestId === "string" ? body.requestId : "";
+  let request = requestId ? getClaudeRequest(requestId) : undefined;
+  if (!request) {
+    request = listClaudeRequests(project.owner_email, "aff_script").find((r) => {
+      if (r.status !== "pending") return false;
+      try { return (JSON.parse(r.payload_json) as Record<string, unknown>).projectId === projectId; } catch { return false; }
+    });
+  }
+  if (request && request.kind === "aff_script") {
+    updateClaudeRequest(request.id, { status: "done", result_note: `Đã nhận kịch bản Muse: ${scenes.length} cảnh` });
+  }
+  sendJson(res, 200, { ok: true, project: getProject(projectId), scenes: listScenes(projectId), requestId: request?.id ?? null });
 }
 
 async function handleSyncProducts(req: IncomingMessage, res: ServerResponse) {
@@ -5510,6 +5627,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/bridge/story-rows") {
       await handleBridgeCreateStoryRow(req, res);
+      return;
+    }
+
+    const bridgeProjectScriptMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/script$/);
+    if (req.method === "POST" && bridgeProjectScriptMatch) {
+      await handleBridgeProjectScript(req, res, bridgeProjectScriptMatch[1]);
       return;
     }
 
