@@ -51,6 +51,7 @@ function doPost(e) {
   if (body.action === "logClick") return logClick_(body);
   if (body.action === "listContentQueue") return listContentQueue_();
   if (body.action === "listContentQueueAll") return listContentQueueAll_();
+  if (body.action === "addContentQueueRow") return addContentQueueRow_(body);
   if (body.action === "writeContentResult") return writeContentResult_(body);
   if (body.action === "listApprovedContent") return listApprovedContent_();
   if (body.action === "markContentDone") return markContentDone_(body);
@@ -182,6 +183,22 @@ function listContentQueueAll_() {
     });
   }
   return jsonResponse({ ok: true, items: items });
+}
+
+// Thêm MỘT dòng mới vào cuối tab KichBanYTB — chiều Muse → Sheet của mục
+// Story 2 chiều: Muse tự tìm đề tài + viết kịch bản rồi điền thẳng vào
+// hàng đợi (trạng thái "Đã viết"), chung luồng Chờ viết → Đã viết → Chờ
+// duyệt → Đã duyệt → Đã xong với các đề tài chủ app tự dán tay.
+function addContentQueueRow_(body) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONTENT_QUEUE_SHEET);
+  if (!sheet) return jsonResponse({ ok: false, error: "Không tìm thấy tab " + CONTENT_QUEUE_SHEET });
+  const topic = String(body.topic || "").trim();
+  const script = String(body.script || "");
+  if (!topic || !script.trim()) return jsonResponse({ ok: false, error: "Thiếu topic hoặc script" });
+  const ma = String(body.ma || "").trim() || ("CLAUDE-" + sheet.getLastRow());
+  // A Mã, B Đề tài, C Độ dài, D Phong cách, E (trống), F Trạng thái, G Kịch bản, H/I (trống)
+  sheet.appendRow([ma, topic, String(body.length || ""), String(body.style || ""), "", "Đã viết", script, "", ""]);
+  return jsonResponse({ ok: true, row: sheet.getLastRow() });
 }
 
 function writeContentResult_(body) {
