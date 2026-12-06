@@ -49,6 +49,7 @@ import {
 import {
   createProject,
   loadPostgresIntoSqlite,
+  mergeBridgeTablesFromPostgres,
   createSession,
   createMidnightSession,
   listLocalAuthAccounts,
@@ -3410,6 +3411,10 @@ async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResp
 async function handleListClaudeRequests(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
   if (!user) return;
+  // Keep the history view consistent across devices: requests filed on
+  // another instance (e.g. the desktop exe) arrive via the Postgres
+  // mirror — merge before listing so they show up here too.
+  await mergeBridgeTablesFromPostgres().catch(() => {});
   const kindParam = url.searchParams.get("kind") ?? undefined;
   const kind = CLAUDE_REQUEST_KINDS.includes(kindParam as never) ? (kindParam as typeof CLAUDE_REQUEST_KINDS[number]) : undefined;
   sendJson(res, 200, { ok: true, requests: listClaudeRequests(user.email, kind) });
@@ -3816,6 +3821,9 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
 // picks up pending app requests and completes them here.
 async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
   if (!(await requireBridgeToken(req, res))) return;
+  // Requests filed from the desktop exe reach this backend only via the
+  // Postgres mirror — merge first so they are visible without a restart.
+  await mergeBridgeTablesFromPostgres().catch(() => {});
   sendJson(res, 200, { ok: true, requests: listPendingClaudeRequests() });
 }
 
@@ -3922,6 +3930,9 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
  *  immediately so both stores agree. Only fields actually sent are touched. */
 async function handleBridgePatchProduct(req: IncomingMessage, res: ServerResponse) {
   if (!(await requireBridgeToken(req, res))) return;
+  // The product may only exist in the Postgres mirror so far (created
+  // from the desktop exe) — merge before the itemId lookup.
+  await mergeBridgeTablesFromPostgres().catch(() => {});
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const itemId = String(body.itemId ?? "").trim();
   if (!itemId) {
@@ -4015,6 +4026,9 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
  *  payload names this project) is completed. */
 async function handleBridgeProjectScript(req: IncomingMessage, res: ServerResponse, projectId: string) {
   if (!(await requireBridgeToken(req, res))) return;
+  // The project may have been created in the desktop exe and only exist
+  // in the Postgres mirror so far — merge before the lookup.
+  await mergeBridgeTablesFromPostgres().catch(() => {});
   const project = getProject(projectId);
   if (!project) {
     sendJson(res, 404, { error: "Project not found" });
