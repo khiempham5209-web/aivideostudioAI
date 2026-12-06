@@ -3322,13 +3322,17 @@
           <div class="panel" id="opsPanel" style="margin-bottom:16px;">
             <div class="panel-head">
               <div><h3>📊 Vận hành tổng hợp</h3><p class="tiny">Dashboard tổng hợp của plan: Kênh → AFF → Story → Shop → Ngách → Kho, kèm biểu đồ. Mục chưa có số sẽ ghi rõ “chưa có dữ liệu”.</p></div>
-              <div style="display:flex;gap:8px;align-items:center;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
                 <div class="segmented" id="opsRangePicker">
                   <button type="button" data-range="day">Ngày</button>
                   <button class="active" type="button" data-range="week">Tuần</button>
                   <button type="button" data-range="month">Tháng</button>
                   <button type="button" data-range="year">Năm</button>
                 </div>
+                <span class="tiny" style="font-weight:700;">Tùy chọn:</span>
+                <input type="date" id="opsFromDate" style="width:auto;padding:6px 8px;" title="Từ ngày" />
+                <span class="tiny">đến</span>
+                <input type="date" id="opsToDate" style="width:auto;padding:6px 8px;" title="Đến ngày" />
                 <button class="btn" id="opsRefreshButton" type="button">🔄 Làm mới</button>
               </div>
             </div>
@@ -11592,7 +11596,115 @@
 
       /* ---------- Mục 5: Vận hành — Tổng quan nhanh (Trang chủ) + Vận hành tổng hợp (Thống kê) ---------- */
       let opsRange = "week";
+      // Khoảng tùy chọn (từ ngày → đến ngày) ở góc phải trên Thống kê; khi
+      // đang dùng thì 4 nút Ngày/Tuần/Tháng/Năm tắt trạng thái chọn và MỌI
+      // số trong kỳ + biểu đồ kênh cùng lọc theo khoảng này.
+      let opsCustom = null; // { fromMs, toMs } | null
       const OPS_PALETTE = ["#16a34a", "#0ea5e9", "#f59e0b", "#db2777", "#7c3aed", "#f97316", "#14b8a6", "#eab308", "#6366f1", "#84cc16"];
+      // Cửa sổ thời gian của biểu đồ kênh theo kỳ đang chọn. Riêng "Ngày":
+      // một ngày chỉ có 1–2 mốc nên biểu đồ hiện 14 ngày gần nhất để thấy
+      // xu hướng (số "trong kỳ" phía server vẫn tính 24 giờ qua).
+      function opsChartWindow() {
+        const now = Date.now();
+        const DAY = 24 * 3600 * 1000;
+        if (opsCustom) return { fromMs: opsCustom.fromMs, toMs: opsCustom.toMs, label: `Kỳ tùy chọn: ${new Date(opsCustom.fromMs).toLocaleDateString("vi-VN")} → ${new Date(opsCustom.toMs).toLocaleDateString("vi-VN")}` };
+        if (opsRange === "day") return { fromMs: now - 14 * DAY, toMs: now, label: "Kỳ: 14 ngày gần nhất (chế độ Ngày)" };
+        if (opsRange === "month") return { fromMs: now - 30 * DAY, toMs: now, label: "Kỳ: 30 ngày gần nhất" };
+        if (opsRange === "year") return { fromMs: now - 365 * DAY, toMs: now, label: "Kỳ: 365 ngày gần nhất" };
+        return { fromMs: now - 7 * DAY, toMs: now, label: "Kỳ: 7 ngày gần nhất" };
+      }
+      function fmtShortNum(n) {
+        if (n == null) return "-";
+        const v = Number(n);
+        if (Math.abs(v) >= 1000000) return (v / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: Math.abs(v) >= 10000000 ? 0 : 1 }) + "tr";
+        if (Math.abs(v) >= 10000) return Math.round(v / 1000).toLocaleString("vi-VN") + "K";
+        return fmtNum(v);
+      }
+      function fmtDeltaPct(p) {
+        const txt = Math.abs(p) < 10
+          ? p.toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+          : Math.round(p).toLocaleString("vi-VN");
+        return (p >= 0 ? "+" : "") + txt + "%";
+      }
+      // Bảng biểu đồ kênh (phương án E đã chốt): mỗi chỉ số một hàng gồm
+      // số mới nhất + tăng/giảm cả kỳ ở cột trái, đường xu hướng bên phải
+      // với chấm mốc; mỗi mốc hiện số liệu + % so với mốc trước; hàng ngày
+      // tháng chạy dọc đáy, thẳng vị trí từng mốc. Mốc thiếu số (null) lấy
+      // số gần nhất trước đó (số tổng lũy kế) thay vì vẽ thành 0.
+      function opsChannelChart(snaps) {
+        const win = opsChartWindow();
+        const chrono = [...snaps].reverse(); // cũ → mới
+        const t = (s) => new Date(s.created_at).getTime();
+        let milestones = chrono.filter((s) => t(s) >= win.fromMs && t(s) <= win.toMs);
+        if (milestones.length > 31) {
+          const bucketMs = (win.toMs - win.fromMs) / 30;
+          const byBucket = new Map();
+          for (const s of milestones) byBucket.set(Math.floor((t(s) - win.fromMs) / bucketMs), s);
+          milestones = [...byBucket.values()];
+        }
+        if (milestones.length < 2) {
+          return `<span class="tiny">${win.label} — chưa đủ 2 mốc số liệu trong kỳ này để vẽ xu hướng. Chọn kỳ dài hơn hoặc bấm Reload data ở Quản lý kênh để ghi thêm mốc.</span>`;
+        }
+        const labelEvery = milestones.length <= 14 ? 1 : (milestones.length <= 22 ? 2 : 3);
+        const W = 640, H = 92, padT = 30, padB = 8, padL = 8, padR = 10;
+        const X = (i) => padL + (W - padL - padR) * i / Math.max(1, milestones.length - 1);
+        const metrics = [
+          { label: "Follow", field: "followers", color: "#7c3aed" },
+          { label: "Video", field: "video_count", color: "#2563eb" },
+          { label: "Like", field: "total_likes", color: "#db2777" },
+          { label: "View", field: "total_views", color: "#059669" },
+        ];
+        const rows = metrics.map((m) => {
+          // Giá trị tại mỗi mốc: số gần nhất không-null tính đến mốc đó.
+          const vals = milestones.map((ms) => {
+            let v = null;
+            for (const s of chrono) { if (t(s) > t(ms)) break; if (s[m.field] != null) v = s[m.field]; }
+            return v;
+          });
+          const known = vals.filter((v) => v != null);
+          if (!known.length) return "";
+          const fill = vals.map((v, i) => v != null ? v : (known[0] ?? 0));
+          let min = Math.min(...fill), max = Math.max(...fill);
+          const span = (max - min) || 1; min -= span * 0.15; max += span * 0.15;
+          const Y = (v) => padT + (H - padT - padB) * (1 - (v - min) / (max - min));
+          const pts = fill.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+          let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">`
+            + `<polygon points="${padL},${H - padB} ${pts} ${W - padR},${H - padB}" fill="${m.color}" opacity="0.12"/>`
+            + `<polyline points="${pts}" fill="none" stroke="${m.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
+          fill.forEach((v, i) => {
+            const show = i % labelEvery === 0 || i === fill.length - 1;
+            svg += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${show ? 3 : 2}" fill="${m.color}" opacity="${show ? 1 : 0.55}"/>`;
+            if (show) {
+              const anchor = i === 0 ? "start" : (i === fill.length - 1 ? "end" : "middle");
+              svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 14).toFixed(1)}" font-size="11.5" font-weight="700" fill="${m.color}" text-anchor="${anchor}">${fmtShortNum(v)}</text>`;
+              if (i > 0 && fill[i - 1]) {
+                const pct = (v - fill[i - 1]) / fill[i - 1] * 100;
+                svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 3).toFixed(1)}" font-size="10" fill="${pct >= 0 ? "#16a34a" : "#dc2626"}" text-anchor="${anchor}">${fmtDeltaPct(pct)}</text>`;
+              }
+            }
+          });
+          svg += "</svg>";
+          const first = fill[0], last = fill[fill.length - 1];
+          const d = last - first;
+          const pctTotal = first ? d / first * 100 : 0;
+          const up = d >= 0;
+          return `<div style="display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.25);">`
+            + `<div style="width:118px;flex:none;"><div class="tiny" style="font-weight:700;color:${m.color};">${m.label}</div>`
+            + `<div style="font-size:19px;font-weight:800;line-height:1.15;">${fmtNum(last)}</div>`
+            + `<div class="tiny" style="color:${up ? "#16a34a" : "#dc2626"};font-weight:700;">${up ? "▲ +" : "▼ "}${fmtNum(d)} (${fmtDeltaPct(pctTotal)} cả kỳ)</div></div>`
+            + `<div style="flex:1;min-width:0;">${svg}</div></div>`;
+        }).join("");
+        const axis = milestones.map((ms, i) => {
+          const show = i % labelEvery === 0 || i === milestones.length - 1;
+          if (!show) return "";
+          const left = X(i) / W * 100;
+          const tf = i === 0 ? "translateX(0)" : (i === milestones.length - 1 ? "translateX(-100%)" : "translateX(-50%)");
+          return `<span style="position:absolute;left:${left.toFixed(1)}%;transform:${tf};white-space:nowrap;">${fmtDay(ms.created_at)}</span>`;
+        }).join("");
+        return `<span class="tiny" style="font-weight:700;">${win.label} · ${milestones.length} mốc</span>`
+          + rows
+          + `<div class="tiny" style="position:relative;height:16px;margin-left:130px;opacity:.65;">${axis}</div>`;
+      }
       function fmtDay(iso) { try { return new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" }); } catch { return ""; } }
       function fmtPct(x) { return Number(x).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + "%"; }
       // /api/ops-stats shape (backend): channel.latest is keyed by platform;
@@ -11667,7 +11779,10 @@
         const block = (title, color, inner, wide) => `<div class="card" style="text-align:left;${wide ? "grid-column:1/-1;" : ""}"><span style="font-weight:700;color:${color};">${title}</span><div style="margin-top:6px;" class="field-stack">${inner}</div></div>`;
         let d = null;
         let snaps = null;
-        try { d = await api(`/api/ops-stats?range=${opsRange}${fresh ? "&fresh=1" : ""}`); } catch { d = null; }
+        const opsUrl = opsCustom
+          ? `/api/ops-stats?range=custom&from=${opsCustom.fromMs}&to=${opsCustom.toMs}`
+          : `/api/ops-stats?range=${opsRange}${fresh ? "&fresh=1" : ""}`;
+        try { d = await api(opsUrl); } catch { d = null; }
         if (!d) { box.innerHTML = '<div class="empty">Chưa tải được số vận hành.</div>'; if (summary) summary.innerHTML = ""; return; }
         const computedEl = $("#opsComputedAt");
         if (computedEl) {
@@ -11703,17 +11818,9 @@
           const head = latest
             ? `<span class="tiny">Follow: <b>${fmtNum(latest.followers)}</b> · Video: <b>${fmtNum(latest.video_count)}</b> · Like: <b>${fmtNum(latest.total_likes)}</b> · View: <b>${fmtNum(latest.total_views)}</b></span><span class="tiny">Tăng follow trong kỳ: <b>${growth == null ? "chưa đủ 2 mốc để tính" : (growth >= 0 ? "+" : "") + fmtNum(growth)}</b> · Mốc gần nhất: ${fmtWhen(latest.created_at)} (${escapeHtml(latest.source || "")})</span>`
             : "";
-          const chrono = snaps ? [...snaps].reverse() : [];
-          // Bốn biểu đồ theo từng mốc đã ghi: Follow · Video · Like · View
-          // (trước đây chỉ có Follow — thiếu 3 chỉ số còn lại).
-          const metricChart = (label, field, color) => chrono.length
-            ? `<span class="tiny" style="font-weight:700;">${label}</span>` + opsVChart(chrono.map((s) => ({ label: fmtDay(s.created_at), value: s[field] ?? 0 })), color)
-            : "";
-          const chart = metricChart("Follow", "followers", "#7c3aed")
-            + metricChart("Video", "video_count", "#2563eb")
-            + metricChart("Like", "total_likes", "#db2777")
-            + metricChart("View", "total_views", "#059669");
-          channelHtml = head + chart;
+          // Bảng biểu đồ kênh phương án E: 4 chỉ số, mỗi mốc có ngày + số
+          // + % so với mốc trước, lọc theo kỳ đang chọn (kể cả tùy chọn).
+          channelHtml = head + (snaps && snaps.length ? opsChannelChart(snaps) : "");
         } else channelHtml = noData;
 
         /* 🛒 AFF (xanh dương) — phễu SP theo trạng thái kho + tiến độ dự án */
@@ -11788,7 +11895,7 @@
           : '<span class="tiny">✅ Không có lỗi trong kỳ.</span>';
 
         box.innerHTML = [
-          block("📺 KÊNH", "#7c3aed", channelHtml),
+          block("📺 KÊNH", "#7c3aed", channelHtml, true),
           block("🛒 AFF", "#2563eb", affHtml),
           block("🎙️ STORY / KỊCH BẢN YTB", "#d97706", storyHtml),
           block("🌐 SHOP", "#0ea5e9", shopHtml),
@@ -11866,9 +11973,27 @@
       $("#storyProjectsRefresh")?.addEventListener("click", () => loadProductionProjects().catch(showError));
       $("#opsRangePicker")?.querySelectorAll("[data-range]").forEach((btn) => btn.addEventListener("click", () => {
         opsRange = btn.dataset.range;
+        opsCustom = null;
+        const fd = $("#opsFromDate"), td = $("#opsToDate");
+        if (fd) fd.value = "";
+        if (td) td.value = "";
         $("#opsRangePicker").querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("active", b === btn));
         loadOpsStats().catch(() => {});
       }));
+      const applyOpsCustom = () => {
+        const fd = $("#opsFromDate"), td = $("#opsToDate");
+        if (!fd || !td || !fd.value || !td.value) return;
+        // Mốc tính theo giờ máy của bạn: từ 00:00 ngày bắt đầu đến hết ngày kết thúc.
+        let fromMs = new Date(`${fd.value}T00:00:00`).getTime();
+        let toMs = new Date(`${td.value}T23:59:59.999`).getTime();
+        if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return;
+        if (fromMs > toMs) { const tmp = fromMs; fromMs = toMs - 86399999; toMs = tmp + 86399999; }
+        opsCustom = { fromMs, toMs };
+        $("#opsRangePicker")?.querySelectorAll("[data-range]").forEach((b) => b.classList.remove("active"));
+        loadOpsStats().catch(() => {});
+      };
+      $("#opsFromDate")?.addEventListener("change", applyOpsCustom);
+      $("#opsToDate")?.addEventListener("change", applyOpsCustom);
       $("#opsRefreshButton")?.addEventListener("click", () => { loadOpsStats(true).catch(() => {}); });
 
       async function loadContentQueue({ silent = true } = {}) {
