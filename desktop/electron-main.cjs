@@ -18,7 +18,7 @@ const { join } = require("node:path");
 const http = require("node:http");
 
 // electron-main.cjs sits at DIFFERENT depths depending on context:
-// - Packaged (real usage): prepare-desktop-build.mjs copies it to the
+// - Packaged (real usage): build-desktop.mjs copies it to the
 //   staging root itself, sitting right next to dist/public/scripts/node —
 //   so __dirname IS the app root.
 // - Source repo (desktop/electron-main.cjs, only ever used for ad-hoc local
@@ -80,7 +80,7 @@ async function ensureServerRunning(port) {
   if (await isServerUp(port)) return;
 
   // In the SOURCE repo, the portable runtime lives at desktop/node/node.exe
-  // (relative to repo root). Once staged/packaged, prepare-desktop-build.mjs
+  // (relative to repo root). Once staged/packaged, build-desktop.mjs
   // flattens that to a top-level node/ next to dist/public/scripts — so ROOT
   // here (which IS the staging root once packaged) needs the non-"desktop/"
   // path. Check both so this keeps working for local dev testing too.

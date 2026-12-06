@@ -48,3 +48,7 @@ assets/voices/*.wav
 /desktop/electron-dist/
 /desktop/electron-dist-new/
 logs/
+# Desktop build output (scripts/build-desktop.mjs)
+/desktop/build/
+/desktop/electron-dist/
+/desktop/dist-installer/
