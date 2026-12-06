@@ -4866,6 +4866,16 @@ function buildDesktopConfigPayload(user: { email: string; name: string; picture:
     openaiApiKey: process.env.OPENAI_API_KEY ?? "",
     openaiModel: process.env.OPENAI_MODEL ?? "",
     databaseUrl: process.env.DATABASE_URL ?? "",
+    // Chat bridge config: without these two, the desktop instance's own
+    // /api/chat/status always reports connected:false (its local backend
+    // has no Supabase access), so Chat AI in the exe stays on the
+    // "cầu nối chưa được kích hoạt" shell forever even though the bridge
+    // itself is live on the web backend. The desktop instance is the
+    // owner's own machine and already receives the database URL and R2
+    // keys through this same payload; the Supabase pair belongs here too
+    // so the exe's chat can reach the same Supabase the web app uses.
+    supabaseUrl: SUPABASE_URL,
+    supabaseServiceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
     allowedEmails: process.env.ALLOWED_EMAILS ?? "",
     ttsVoiceName: process.env.TTS_VOICE_NAME ?? "",
     ttsSpeed: process.env.TTS_SPEED ?? "",
@@ -4956,6 +4966,8 @@ async function handleDesktopReceiveConfig(req: IncomingMessage, res: ServerRespo
       `OPENAI_API_KEY=${str("openaiApiKey")}`,
       `OPENAI_MODEL=${str("openaiModel") || "gpt-4o-mini"}`,
       `DATABASE_URL=${str("databaseUrl")}`,
+      `SUPABASE_URL=${str("supabaseUrl")}`,
+      `SUPABASE_SERVICE_ROLE_KEY=${str("supabaseServiceRoleKey")}`,
       `EDGE_TTS_MODE=${str("edgeTtsMode") || "edge-first"}`,
       `TTS_VOICE_NAME=${str("ttsVoiceName")}`,
       `TTS_SPEED=${str("ttsSpeed")}`,
