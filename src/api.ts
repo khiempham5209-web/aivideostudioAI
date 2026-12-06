@@ -3425,6 +3425,10 @@ const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key", "
 async function handleListChannelSnapshots(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
   if (!user) return;
+  // Merge first so a snapshot Muse just wrote through the bridge (web
+  // backend → Postgres) is visible on the desktop's local copy at once,
+  // instead of after the next sync.
+  await mergeBridgeTablesFromPostgres().catch(() => {});
   const platform = url.searchParams.get("platform") ?? undefined;
   sendJson(res, 200, { ok: true, snapshots: listChannelSnapshots(user.email, platform) });
 }
@@ -3471,6 +3475,26 @@ async function handleListClaudeRequests(req: IncomingMessage, res: ServerRespons
   sendJson(res, 200, { ok: true, requests: listClaudeRequests(user.email, kind) });
 }
 
+/** Stable string key for a JSON value (object keys sorted recursively),
+ *  so two submissions of the same form compare equal regardless of the
+ *  key order the client happened to send. */
+function canonicalJsonKey(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJsonKey).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonKey(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function safeParseJson(text: string | null | undefined): unknown {
+  try {
+    return JSON.parse(text || "{}");
+  } catch {
+    return {};
+  }
+}
+
 async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -3478,6 +3502,23 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
   const kind = String(body.kind ?? "");
   if (!CLAUDE_REQUEST_KINDS.includes(kind as never)) {
     sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key | aff_script | story_production)" });
+    return;
+  }
+  // Dedupe: the same filing sent twice in quick succession — the owner
+  // re-pressing while the free server wakes and the app looks frozen —
+  // must create ONE request, not twins (hit live 2026-12-07: 3 identical
+  // channel_reloads, 2 identical product_searches). An identical kind +
+  // payload still pending within 60s returns the existing request.
+  const payloadKey = canonicalJsonKey(body.payload ?? {});
+  const nowMs = Date.now();
+  const dupe = listClaudeRequests(user.email, kind as typeof CLAUDE_REQUEST_KINDS[number]).find(
+    (r) =>
+      r.status === "pending" &&
+      nowMs - Date.parse(r.created_at) < 60_000 &&
+      canonicalJsonKey(safeParseJson(r.payload_json)) === payloadKey,
+  );
+  if (dupe) {
+    sendJson(res, 200, { ok: true, request: dupe, deduped: true });
     return;
   }
   const request = createClaudeRequest({
@@ -3905,11 +3946,15 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
 
 async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResponse, requestId: string) {
   if (!(await requireBridgeToken(req, res))) return;
+  // Merge first: after a backend restart the local SQLite is empty until
+  // the Postgres merge runs, and completing without it 404s on requests
+  // that genuinely exist (hit live 2026-12-07).
+  await mergeBridgeTablesFromPostgres().catch(() => {});
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const status = body.status === "failed" ? "failed" : "done";
   const updated = updateClaudeRequest(requestId, {
     status,
-    result_note: typeof body.resultNote === "string" ? body.resultNote : undefined,
+    result_note: typeof body.resultNote === "string" ? body.resultNote : typeof body.note === "string" ? body.note : undefined,
   });
   if (!updated) {
     sendJson(res, 404, { error: "Request not found" });
@@ -5062,6 +5107,10 @@ function emitDesktopDataChanged() {
       }
     }
   }
+  // Pages served by THIS backend (the web app) get the same signal via
+  // their local events stream, so a result Muse returns updates the
+  // open web page in place too — not only the desktop exe.
+  broadcastLocalDataChanged();
 }
 
 function broadcastLocalDataChanged() {
