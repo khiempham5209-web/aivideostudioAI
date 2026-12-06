@@ -198,6 +198,10 @@ export interface UserSettingsRecord {
   /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
    *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
   product_rules: string | null;
+  /** Theme colors JSON (custom UI colors: accent/bg/text/line/panel/tag +
+   *  saved custom palette colors) set from Cài đặt → Giao diện. Null = the
+   *  client has never saved custom colors (built-in defaults apply). */
+  theme_colors: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -494,6 +498,7 @@ db.exec(`
     client_saved_at INTEGER,
     speech_normalize INTEGER NOT NULL DEFAULT 1,
     product_rules TEXT,
+    theme_colors TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(email) REFERENCES users(email)
@@ -756,6 +761,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN nav_config TEXT",
   "ALTER TABLE user_settings ADD COLUMN nav_visible_count INTEGER",
   "ALTER TABLE user_settings ADD COLUMN client_saved_at INTEGER",
+  "ALTER TABLE user_settings ADD COLUMN theme_colors TEXT",
   "ALTER TABLE user_settings ADD COLUMN speech_normalize INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE users ADD COLUMN google_refresh_token TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
@@ -1025,6 +1031,7 @@ async function initPostgresMirror() {
         client_saved_at BIGINT,
         speech_normalize INTEGER NOT NULL DEFAULT 1,
         product_rules TEXT,
+        theme_colors TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1348,6 +1355,7 @@ async function initPostgresMirror() {
     { label: "user_settings.nav_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS nav_config TEXT` },
     { label: "user_settings.nav_visible_count", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS nav_visible_count INTEGER` },
     { label: "user_settings.client_saved_at", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS client_saved_at BIGINT` },
+    { label: "user_settings.theme_colors", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS theme_colors TEXT` },
     { label: "render_jobs.script_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS script_path TEXT` },
     { label: "render_jobs.video_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS video_path TEXT` },
     { label: "render_jobs.audio_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS audio_path TEXT` },
@@ -3448,12 +3456,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "product_rules">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "product_rules" | "theme_colors">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, product_rules = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, product_rules = ?, theme_colors = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -3470,6 +3478,7 @@ export function updateUserSettings(
     data.client_saved_at === undefined ? (current.client_saved_at ?? null) : data.client_saved_at,
     data.speech_normalize ?? current.speech_normalize ?? 1,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
+    data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     nowIso(),
     email,
   );
