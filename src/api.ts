@@ -233,6 +233,8 @@ interface CreateVideoBody {
   contentQueueRow?: number;
   mode?: string;
   platform?: string;
+  /** Story work-parts config (parts_json.workConfig) — content mode only. */
+  workConfig?: unknown;
 }
 
 interface AuthUser {
@@ -2519,6 +2521,47 @@ async function handleCreateVideo(req: IncomingMessage, res: ServerResponse) {
   });
 }
 
+/* Story work-parts config (Khieme, 2026-12-07): each Story project
+ * carries, inside parts_json.workConfig, who produces each part —
+ * Muse does ONLY the parts assigned to it. script / illustrations /
+ * thumbnail / metadata can go to Muse or nobody; voice belongs to
+ * the desktop exe (his minan clone) or nobody; video (assembly) can
+ * go to Muse (draft-grade), the exe (final) or nobody. Anything
+ * invalid falls back to the defaults below, key by key. */
+const WORK_CONFIG_DEFAULTS: Record<string, string> = {
+  script: "Muse",
+  illustrations: "Muse",
+  voice: "exe",
+  video: "exe",
+  thumbnail: "Muse",
+  metadata: "Muse",
+};
+const WORK_CONFIG_ALLOWED: Record<string, string[]> = {
+  script: ["Muse", "off"],
+  illustrations: ["Muse", "off"],
+  voice: ["exe", "off"],
+  video: ["Muse", "exe", "off"],
+  thumbnail: ["Muse", "off"],
+  metadata: ["Muse", "off"],
+};
+function sanitizeWorkConfig(input: unknown): Record<string, string> {
+  const src = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(WORK_CONFIG_DEFAULTS)) {
+    const value = typeof src[key] === "string" ? (src[key] as string) : "";
+    out[key] = WORK_CONFIG_ALLOWED[key].includes(value) ? value : WORK_CONFIG_DEFAULTS[key];
+  }
+  return out;
+}
+function stampProjectWorkConfig(projectId: string, config: Record<string, string>) {
+  const project = getProject(projectId);
+  if (!project) return;
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  parts.workConfig = config;
+  updateProjectParts(projectId, JSON.stringify(parts));
+}
+
 async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -2580,6 +2623,9 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
   if (body.projectName?.trim()) {
     updateProject(project.id, { title: body.projectName.trim() });
     project.title = body.projectName.trim();
+  }
+  if (mode === "content" && body.workConfig && typeof body.workConfig === "object") {
+    stampProjectWorkConfig(project.id, sanitizeWorkConfig(body.workConfig));
   }
   if (body.render === true) {
     if (DISABLE_WEB_RENDER) {
@@ -2818,6 +2864,10 @@ async function handleCreateProjectFromContentQueue(req: IncomingMessage, res: Se
   updateProject(project.id, { title: item.deTai });
   project.title = item.deTai;
   replaceProjectScenes(project.id, scenes);
+  // The script already exists (imported verbatim above), so this
+  // project's work config defaults to script "off"; the rest follows
+  // the standard Story defaults and stays editable in Quản lý Story.
+  stampProjectWorkConfig(project.id, sanitizeWorkConfig({ script: "off" }));
   // Best-effort: stamp the project id into the Sheet row so the queue
   // shows "Đã tạo dự án" — a Sheet hiccup must not lose the project.
   let sheetWarning: string | undefined;
@@ -3370,7 +3420,7 @@ async function syncProductsWithSheet(
 // approval gate, per-part production state, ops dashboard ----
 
 const CHANNEL_PLATFORMS = ["tiktok", "shopee", "facebook", "youtube"] as const;
-const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key", "aff_script"] as const;
+const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key", "aff_script", "story_production"] as const;
 
 async function handleListChannelSnapshots(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
@@ -3427,7 +3477,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const kind = String(body.kind ?? "");
   if (!CLAUDE_REQUEST_KINDS.includes(kind as never)) {
-    sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key | aff_script)" });
+    sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key | aff_script | story_production)" });
     return;
   }
   const request = createClaudeRequest({
@@ -3451,6 +3501,28 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
       parts.script = { status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      updateProjectParts(project.id, JSON.stringify(parts));
+    }
+  }
+  // story_production (Mục 3 + config phần việc 2026-12-07): the owner
+  // pressed "Giao Muse làm" on a Story project — mark exactly the
+  // parts whose workConfig assigns them to Muse as waiting, so the
+  // Quản lý Story card shows what Muse owes; parts assigned to the
+  // exe or to nobody are left untouched.
+  if (kind === "story_production") {
+    const payload = (body.payload ?? {}) as Record<string, unknown>;
+    const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
+    const project = projectId ? getUserProject(user.email, projectId) : undefined;
+    if (project) {
+      let parts: Record<string, unknown> = {};
+      try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+      const cfg = sanitizeWorkConfig(parts.workConfig);
+      const waiting = { status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      if (cfg.script === "Muse") parts.script = { ...waiting };
+      if (cfg.illustrations === "Muse") parts.illustrations = { ...waiting };
+      if (cfg.thumbnail === "Muse") parts.thumbnail = { ...waiting };
+      if (cfg.metadata === "Muse") { parts.title = { ...waiting }; parts.tags = { ...waiting }; }
+      if (cfg.video === "Muse") parts.video = { ...waiting };
       updateProjectParts(project.id, JSON.stringify(parts));
     }
   }
@@ -3575,6 +3647,9 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
   }
   for (const metaKey of ["finalTitle", "hashtags", "description", "postedUrl"] as const) {
     if (typeof body[metaKey] === "string") current[metaKey] = body[metaKey];
+  }
+  if (body.workConfig && typeof body.workConfig === "object") {
+    current.workConfig = sanitizeWorkConfig(body.workConfig);
   }
   const updated = updateProjectParts(projectId, JSON.stringify(current));
   sendJson(res, 200, { ok: true, project: updated });
