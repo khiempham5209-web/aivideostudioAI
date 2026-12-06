@@ -11649,6 +11649,14 @@
         const chrono = [...snaps].reverse(); // cũ → mới
         const t = (s) => new Date(s.created_at).getTime();
         let milestones = chrono.filter((s) => t(s) >= win.fromMs && t(s) <= win.toMs);
+        // Một mốc cho mỗi ngày (mốc cuối ngày) để nhãn ngày không trùng/lệch:
+        // các mốc cách đều nhau, mỗi nhãn là một ngày riêng.
+        const byDay = new Map();
+        for (const s of milestones) {
+          const d = new Date(t(s));
+          byDay.set(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, s);
+        }
+        milestones = [...byDay.values()];
         if (milestones.length > 31) {
           const bucketMs = (win.toMs - win.fromMs) / 30;
           const byBucket = new Map();
@@ -11707,12 +11715,16 @@
             + `<div class="tiny" style="color:${up ? "#16a34a" : "#dc2626"};font-weight:700;">${up ? "▲ +" : "▼ "}${fmtNum(d)} (${fmtDeltaPct(pctTotal)} cả kỳ)</div></div>`
             + `<div style="flex:1;min-width:0;">${svg}</div></div>`;
         }).join("");
+        // Nhãn ngày dd/mm; kỳ vắt qua năm khác (hoặc mốc thuộc năm khác năm
+        // nay) thì dd/mm/yy cho khỏi nhầm.
+        const years = new Set(milestones.map((ms) => new Date(t(ms)).getFullYear()));
+        const withYear = years.size > 1 || !years.has(new Date().getFullYear());
         const axis = milestones.map((ms, i) => {
           const show = i % labelEvery === 0 || i === milestones.length - 1;
           if (!show) return "";
           const left = X(i) / W * 100;
           const tf = i === 0 ? "translateX(0)" : (i === milestones.length - 1 ? "translateX(-100%)" : "translateX(-50%)");
-          return `<span style="position:absolute;left:${left.toFixed(1)}%;transform:${tf};white-space:nowrap;">${fmtDay(ms.created_at)}</span>`;
+          return `<span style="position:absolute;left:${left.toFixed(1)}%;transform:${tf};white-space:nowrap;">${fmtDay(ms.created_at, withYear)}</span>`;
         }).join("");
         // Chữ ngày dưới mốc: to dễ đọc khi ít mốc, tự nhỏ dần khi mốc dày.
         const axisFont = milestones.length <= 14 ? 12.5 : (milestones.length <= 22 ? 11.5 : 10.5);
@@ -11720,7 +11732,14 @@
           + rows
           + `<div class="ops-chart-axis" style="position:relative;height:18px;margin-left:116px;opacity:.7;font-size:${axisFont}px;">${axis}</div>`;
       }
-      function fmtDay(iso) { try { return new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" }); } catch { return ""; } }
+      function fmtDay(iso, withYear) {
+        try {
+          const d = new Date(iso);
+          const dd = String(d.getDate()).padStart(2, "0");
+          const mm = String(d.getMonth() + 1).padStart(2, "0");
+          return withYear ? `${dd}/${mm}/${String(d.getFullYear()).slice(2)}` : `${dd}/${mm}`;
+        } catch { return ""; }
+      }
       function fmtPct(x) { return Number(x).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + "%"; }
       // /api/ops-stats shape (backend): channel.latest is keyed by platform;
       // tolerate the older flat shape too so a stale backend never breaks the page.
