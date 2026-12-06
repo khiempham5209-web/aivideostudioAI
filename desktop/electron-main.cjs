@@ -234,11 +234,7 @@ function createTray() {
     Menu.buildFromTemplate([
       {
         label: "Mở AI Video Studio",
-        click: () => {
-          if (!mainWindow) return;
-          mainWindow.show();
-          mainWindow.focus();
-        },
+        click: () => showMainWindow(),
       },
       { type: "separator" },
       {
@@ -250,17 +246,31 @@ function createTray() {
       },
     ]),
   );
-  tray.on("double-click", () => {
-    if (!mainWindow) return;
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  tray.on("double-click", () => showMainWindow());
 }
 
-app.whenReady().then(() => {
-  createWindow();
-  createTray();
-});
+function showMainWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// One instance only. Closing the window only hides it (the app keeps running
+// in the tray), so clicking the shortcut again used to start a second Electron
+// with a second node server. That server found port 8787 taken / the SQLite
+// file locked ("database is locked") and the app looked broken. Now a second
+// launch just brings the existing window back and exits.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showMainWindow());
+
+  app.whenReady().then(() => {
+    createWindow();
+    createTray();
+  });
+}
 
 app.on("before-quit", () => {
   isQuitting = true;
