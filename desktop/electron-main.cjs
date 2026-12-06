@@ -175,6 +175,15 @@ async function createWindow() {
   // generic "loading" screen — so the very first launch (the only time this
   // is ever seen now that closing the window hides instead of quitting)
   // reads as "the app is opening" rather than a separate Electron splash.
+  // The real app icon (public/icon-192.png, shipped beside this file), inlined
+  // as a data URI because the splash is itself a data: page. Falls back to
+  // the old gradient tile only if the file is somehow missing.
+  let splashIcon = `<div style="width:56px;height:56px;margin:0 auto 18px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,#2563eb,#7c3aed,#ec4899);box-shadow:0 0 40px rgba(124,58,237,0.45);font-size:26px;">▶</div>`;
+  try {
+    const png = readFileSync(join(__dirname, "public", "icon-192.png")).toString("base64");
+    splashIcon = `<img src="data:image/png;base64,${png}" alt="" style="display:block;width:72px;height:72px;margin:0 auto 18px;border-radius:18px;box-shadow:0 0 40px rgba(45,212,191,0.28);">`;
+  } catch {}
+
   mainWindow.loadURL(
     "data:text/html;charset=utf-8," +
       encodeURIComponent(
@@ -183,7 +192,7 @@ async function createWindow() {
           radial-gradient(circle at 88% 14%, rgba(34,211,238,0.1), transparent 30%),
           #070a10;">
           <div style="text-align:center;">
-            <div style="width:56px;height:56px;margin:0 auto 18px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,#2563eb,#7c3aed,#ec4899);box-shadow:0 0 40px rgba(124,58,237,0.45);font-size:26px;">▶</div>
+            ${splashIcon}
             <h1 style="font-size:20px;margin:0 0 8px;">AI Video Studio</h1>
             <p style="opacity:.65;margin:0;font-size:13px;">Đang tải dữ liệu...</p>
             <div style="width:120px;height:3px;margin:22px auto 0;border-radius:3px;background:rgba(148,163,184,0.18);overflow:hidden;">
