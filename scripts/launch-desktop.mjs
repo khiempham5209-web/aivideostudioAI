@@ -90,6 +90,8 @@ async function autoSyncConfig() {
       `OPENAI_API_KEY=${str("openaiApiKey")}`,
       `OPENAI_MODEL=${str("openaiModel") || "gpt-4o-mini"}`,
       `DATABASE_URL=${str("databaseUrl")}`,
+      `SUPABASE_URL=${str("supabaseUrl")}`,
+      `SUPABASE_SERVICE_ROLE_KEY=${str("supabaseServiceRoleKey")}`,
       `EDGE_TTS_MODE=${str("edgeTtsMode") || "edge-first"}`,
       `TTS_VOICE_NAME=${str("ttsVoiceName")}`,
       `TTS_SPEED=${str("ttsSpeed")}`,
