@@ -2195,7 +2195,7 @@ export function invalidateStatsCache(ownerEmail: string) {
   void pgExec("DELETE FROM stats_cache WHERE owner_email = $1", [ownerEmail]);
 }
 
-export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script";
+export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script" | "story_production";
 export type ClaudeRequestStatus = "pending" | "done" | "failed";
 
 export interface ClaudeRequestRecord {
