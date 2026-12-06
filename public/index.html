@@ -1115,6 +1115,31 @@
         text-overflow: ellipsis;
       }
 
+      /* Hàng gọn cho bảng AFF / Story: trước đây mỗi dòng cao ~63px vì
+         đệm ô 12px/dọc + nút .btn cao 38px. Giảm đệm dọc xuống 5px,
+         nút "Xử lý →" và pill trạng thái mảnh lại, chữ 13px — mỗi dòng
+         còn ~37px. Selector gắn kèm .table / .prod-table để thắng cả
+         rule .table td chung lẫn block responsive phía dưới. */
+      .prod-table {
+        font-size: calc(13px * var(--ui-scale));
+      }
+
+      .table.prod-table th,
+      .table.prod-table td {
+        padding: 5px 10px;
+      }
+
+      .prod-table .btn {
+        min-height: 26px;
+        padding: 0 10px;
+        font-size: 12.5px;
+      }
+
+      .prod-table .pill {
+        min-height: 22px;
+        padding: 2px 8px;
+      }
+
       .history-table {
         min-width: 720px;
       }
