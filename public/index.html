@@ -52,14 +52,22 @@
         --bg: #faf6ef;
         --nav: #fffdf8;
         --panel: #fffdf8;
-        --panel-2: #f7f1e5;
-        --panel-3: #efe6d4;
-        --line: rgba(101, 78, 48, 0.16);
-        --line-2: rgba(101, 78, 48, 0.30);
+        --panel-2: #f2ead9;
+        --panel-3: #e9dcbf;
+        /* Borders were 0.16/0.30 alpha — panels blended into the page
+           and row dividers vanished. 0.28/0.48 keeps the warm tone but
+           makes cards, inputs and table lines actually separate. */
+        --line: rgba(101, 78, 48, 0.28);
+        --line-2: rgba(101, 78, 48, 0.48);
         --text: #2e2118;
-        --muted: #7a6a58;
-        --soft: #a08b6f;
-        --shadow: 0 24px 70px rgba(101, 78, 48, 0.16);
+        /* Secondary text darkened for the beige background: --muted
+           #5f4f3a ≈ 7.3:1 on --bg, --soft #71603f ≈ 5.7:1 (both pass
+           WCAG AA for normal text). A custom text colour still wins:
+           applyThemeColors() sets an inline --muted derived from it,
+           which beats this stylesheet block. */
+        --muted: #5f4f3a;
+        --soft: #71603f;
+        --shadow: 0 24px 70px rgba(101, 78, 48, 0.20);
       }
 
       /* Light (beige) surfaces: component backgrounds are routed through
@@ -70,10 +78,123 @@
          re-skin the whole UI (previously only a handful of components
          changed, which made the mode look like it did nothing). */
       body.light label {
-        color: #6b543a;
+        color: #57462f;
       }
       body.light .btn:hover {
-        background: rgba(247, 241, 229, 0.95);
+        background: var(--panel-3);
+      }
+      body.light #userButton:hover {
+        background: var(--panel-3);
+      }
+
+      /* ---- Light-mode contrast pass ----------------------------------
+         The base component colours were tuned for the dark theme: pill
+         text like #99f6e4 / #fde68a / #bfdbfe sits on a 10% tint and is
+         unreadable on beige, the range track's unfilled part is a 22%
+         slate wash, voice-table row lines are 12% slate, and not-ready
+         voice rows fade everything (pill included) to 55%. Overrides
+         below keep the same colour families and meanings, with deep
+         text shades on slightly stronger tints — the same pattern the
+         R2 badges already use. Everything is scoped to body.light, so
+         dark mode is untouched; custom theme colours are inline styles
+         on body and still win for the elements they set. */
+      body.light .card,
+      body.light .panel {
+        box-shadow:
+          0 1px 2px rgba(101, 78, 48, 0.10),
+          0 12px 32px rgba(101, 78, 48, 0.07);
+      }
+
+      body.light .chip,
+      body.light .pill {
+        color: #57462f;
+        font-weight: 650;
+      }
+      body.light .chip.ok,
+      body.light .pill.ok {
+        border-color: rgba(15, 118, 110, 0.50);
+        background: rgba(45, 212, 191, 0.16);
+        color: #0b6e63;
+        font-weight: 700;
+      }
+      body.light .chip.warn,
+      body.light .pill.warn {
+        border-color: rgba(146, 64, 14, 0.45);
+        background: rgba(250, 204, 21, 0.20);
+        color: #92400e;
+        font-weight: 700;
+      }
+      body.light .chip.info,
+      body.light .pill.info {
+        border-color: rgba(29, 78, 216, 0.45);
+        background: rgba(96, 165, 250, 0.16);
+        color: #1d4ed8;
+        font-weight: 700;
+      }
+      body.light .chip.credit {
+        border-color: rgba(133, 77, 14, 0.45);
+        background: rgba(250, 204, 21, 0.18);
+        color: #854d0e;
+      }
+
+      body.light .card .trend {
+        color: #15803d;
+      }
+      body.light .file-warning {
+        border-color: rgba(180, 83, 9, 0.50);
+        background: rgba(250, 204, 21, 0.14);
+        color: #92400e;
+      }
+      body.light .desktop-update-banner {
+        border-color: rgba(29, 78, 216, 0.45);
+        background: rgba(96, 165, 250, 0.12);
+        color: #1e40af;
+      }
+
+      /* Voice Library: row dividers were a hard-coded 12% slate (nearly
+         invisible on beige) and "Cần server" rows faded to 55% opacity,
+         washing out their status pill. */
+      body.light .voice-table td {
+        border-bottom-color: rgba(101, 78, 48, 0.25);
+      }
+      body.light .voice-table tr.not-ready td {
+        opacity: 0.85;
+      }
+
+      /* Sidebar / mobile tabs: inactive labels ride on the darkened
+         --muted; the active item keeps its accent tint with full-strength
+         text instead of the dark theme's stronger 24% wash. */
+      body.light .nav button.active,
+      body.light .mobile-tabs button.active {
+        border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+        background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 15%, transparent), color-mix(in srgb, var(--accent) 5%, transparent));
+        color: var(--text);
+      }
+
+      /* Range sliders (voice speed / pitch / volume): the unfilled track
+         was 22% slate and the white thumb nearly vanished on beige. */
+      body.light input[type="range"]::-webkit-slider-runnable-track {
+        background: linear-gradient(90deg, var(--purple-2) var(--p), rgba(101, 78, 48, 0.35) var(--p));
+      }
+      body.light input[type="range"]::-moz-range-track {
+        background: rgba(101, 78, 48, 0.35);
+      }
+      body.light input[type="range"]::-webkit-slider-thumb {
+        background: #fffdf8;
+        border-color: var(--accent-deep);
+        box-shadow: 0 1px 4px rgba(46, 33, 24, 0.45);
+      }
+      body.light input[type="range"]::-moz-range-thumb {
+        background: #fffdf8;
+        border-color: var(--accent-deep);
+        box-shadow: 0 1px 4px rgba(46, 33, 24, 0.45);
+      }
+
+      body.light .bar {
+        background: rgba(101, 78, 48, 0.22);
+      }
+      body.light .search {
+        border-color: var(--line-2);
       }
       body.light .mobile-more-sheet {
         background: rgba(250, 246, 239, 0.98);
