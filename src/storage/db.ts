@@ -1583,7 +1583,8 @@ export async function loadPostgresIntoSqlite() {
 
 /**
  * Bridge-facing refresh: merge the shared tables the Muse bridge reads
- * (claude_requests, projects, products) from the Postgres mirror into
+ * (claude_requests, projects, products, scenes, channel_snapshots) from
+ * the Postgres mirror into
  * local SQLite. Unlike the boot restore this never deletes: rows merge
  * by id, and a local row is only overwritten when the Postgres row is at
  * least as new (updated_at), so a local write whose own mirror-up is
@@ -1597,7 +1598,7 @@ export async function loadPostgresIntoSqlite() {
 export async function mergeBridgeTablesFromPostgres(): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
-  const tables = ["claude_requests", "projects", "products"] as const;
+  const tables = ["claude_requests", "projects", "products", "scenes", "channel_snapshots"] as const;
   for (const table of tables) {
     let rows: DbRow[];
     try {
