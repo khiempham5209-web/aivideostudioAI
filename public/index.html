@@ -878,6 +878,19 @@
         color: var(--on-accent);
       }
 
+      /* Thống kê: thẻ KÊNH chiếm 2 cột lưới trên màn rộng (biểu đồ lấp đầy
+         thẻ, AFF/STORY/SHOP xếp bên cạnh); điện thoại về 1 cột và cột số
+         xếp lên trên đường xu hướng để nhãn mốc không bị thu quá nhỏ. */
+      .ops-span2 { grid-column: span 2; }
+      @media (max-width: 760px) {
+        .ops-span2 { grid-column: auto; }
+      }
+      @media (max-width: 560px) {
+        .ops-metric-row { flex-direction: column; align-items: stretch !important; gap: 2px !important; }
+        .ops-metric-kpi { width: auto !important; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+        .ops-chart-axis { margin-left: 0 !important; }
+      }
+
       .scene-list,
       .voice-list,
       .media-grid,
@@ -11688,8 +11701,8 @@
           const d = last - first;
           const pctTotal = first ? d / first * 100 : 0;
           const up = d >= 0;
-          return `<div style="display:flex;align-items:center;gap:12px;padding:4px 0;border-bottom:1px solid rgba(127,127,127,.25);">`
-            + `<div style="width:104px;flex:none;"><div class="tiny" style="font-weight:700;color:${m.color};">${m.label}</div>`
+          return `<div class="ops-metric-row" style="display:flex;align-items:center;gap:12px;padding:4px 0;border-bottom:1px solid rgba(127,127,127,.25);">`
+            + `<div class="ops-metric-kpi" style="width:104px;flex:none;"><div class="tiny" style="font-weight:700;color:${m.color};">${m.label}</div>`
             + `<div style="font-size:17px;font-weight:800;line-height:1.15;">${fmtNum(last)}</div>`
             + `<div class="tiny" style="color:${up ? "#16a34a" : "#dc2626"};font-weight:700;">${up ? "▲ +" : "▼ "}${fmtNum(d)} (${fmtDeltaPct(pctTotal)} cả kỳ)</div></div>`
             + `<div style="flex:1;min-width:0;">${svg}</div></div>`;
@@ -11704,8 +11717,8 @@
         // Chữ ngày dưới mốc: to dễ đọc khi ít mốc, tự nhỏ dần khi mốc dày.
         const axisFont = milestones.length <= 14 ? 12.5 : (milestones.length <= 22 ? 11.5 : 10.5);
         return `<span class="tiny" style="font-weight:700;">${win.label} · ${milestones.length} mốc</span>`
-          + `<div style="max-width:920px;">` + rows
-          + `<div style="position:relative;height:18px;margin-left:116px;opacity:.7;font-size:${axisFont}px;">${axis}</div></div>`;
+          + rows
+          + `<div class="ops-chart-axis" style="position:relative;height:18px;margin-left:116px;opacity:.7;font-size:${axisFont}px;">${axis}</div>`;
       }
       function fmtDay(iso) { try { return new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" }); } catch { return ""; } }
       function fmtPct(x) { return Number(x).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + "%"; }
@@ -11778,7 +11791,7 @@
         if (!box) return;
         const summary = $("#opsSummary");
         const noData = '<span class="tiny">chưa có dữ liệu</span>';
-        const block = (title, color, inner, wide) => `<div class="card" style="text-align:left;${wide ? "grid-column:1/-1;" : ""}"><span style="font-weight:700;color:${color};">${title}</span><div style="margin-top:6px;" class="field-stack">${inner}</div></div>`;
+        const block = (title, color, inner, wide) => `<div class="card${wide === "span2" ? " ops-span2" : ""}" style="text-align:left;${wide === true ? "grid-column:1/-1;" : ""}"><span style="font-weight:700;color:${color};">${title}</span><div style="margin-top:6px;" class="field-stack">${inner}</div></div>`;
         let d = null;
         let snaps = null;
         const opsUrl = opsCustom
@@ -11897,7 +11910,7 @@
           : '<span class="tiny">✅ Không có lỗi trong kỳ.</span>';
 
         box.innerHTML = [
-          block("📺 KÊNH", "#7c3aed", channelHtml, true),
+          block("📺 KÊNH", "#7c3aed", channelHtml, "span2"),
           block("🛒 AFF", "#2563eb", affHtml),
           block("🎙️ STORY / KỊCH BẢN YTB", "#d97706", storyHtml),
           block("🌐 SHOP", "#0ea5e9", shopHtml),
