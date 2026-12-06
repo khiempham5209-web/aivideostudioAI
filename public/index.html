@@ -26,6 +26,15 @@
         --accent-light: #a855f7;
         --accent-deep: #5b21b6;
         --accent-soft: rgba(124, 58, 237, 0.16);
+        /* Foreground colours for text/icons sitting ON an accent or tag
+           background. White is correct for the default purple; when the
+           owner picks a custom accent/tag colour, applyThemeColors()
+           re-derives these inline, paired tonally with the chosen colour
+           (a deep shade of the same hue on light colours, a near-white
+           tint on dark ones, verified to WCAG 4.5:1) so the foreground
+           never washes out on a bright background. */
+        --on-accent: #ffffff;
+        --on-tag: #ffffff;
         --purple: #7c3aed;
         --purple-2: #a855f7;
         --cyan: #22d3ee;
@@ -67,6 +76,11 @@
            which beats this stylesheet block. */
         --muted: #5f4f3a;
         --soft: #71603f;
+        /* In light mode the default tag background is the beige panel
+           tint, whose readable paired text is this dark brown — not the
+           white used on the dark theme's purple. A custom tag colour
+           overrides this inline (applyThemeColors) in both modes. */
+        --on-tag: #57462f;
         --shadow: 0 24px 70px rgba(101, 78, 48, 0.20);
       }
 
@@ -107,7 +121,7 @@
 
       body.light .chip,
       body.light .pill {
-        color: #57462f;
+        color: var(--on-tag);
         font-weight: 650;
       }
       body.light .chip.ok,
@@ -473,7 +487,7 @@
         border: 1px solid var(--line);
         border-radius: 999px;
         background: var(--tag, color-mix(in srgb, var(--panel-2) 82%, transparent));
-        color: var(--muted);
+        color: var(--on-tag);
         padding: 3px 10px;
         font-size: 12px;
         white-space: nowrap;
@@ -525,6 +539,7 @@
       .btn.primary {
         border-color: transparent;
         background: linear-gradient(135deg, var(--accent-deep), var(--accent), var(--accent-2));
+        color: var(--on-accent);
         box-shadow: 0 10px 34px color-mix(in srgb, var(--accent) 32%, transparent);
       }
 
@@ -574,7 +589,7 @@
       }
       .src-switch:checked::after {
         left: 23px;
-        background: #fff;
+        background: var(--on-accent);
       }
       .src-switch:disabled {
         opacity: 0.45;
@@ -860,7 +875,7 @@
       .quality button.active {
         border-color: color-mix(in srgb, var(--accent-light) 70%, transparent);
         background: linear-gradient(135deg, var(--accent-deep), var(--accent));
-        color: white;
+        color: var(--on-accent);
       }
 
       .scene-list,
@@ -1731,7 +1746,7 @@
           margin-top: 0;
           border-radius: 8px;
           background: linear-gradient(135deg, var(--accent), var(--accent-2));
-          color: #fff;
+          color: var(--on-accent);
           font-size: 17px;
           font-weight: 700;
           box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 35%, transparent);
@@ -2047,7 +2062,7 @@
       .editor-side { grid-area:side; position:relative; overflow:hidden; }
       .side-scroll { position:absolute; inset:0; display:flex; flex-direction:column; overflow:hidden; }
       #sidePageLibrary, #sidePageInspector { flex:1; min-height:0; overflow-y:auto; }
-      .cut-marker { position:absolute; top:3px; width:19px; height:19px; margin-left:-10px; border-radius:50%; background:var(--accent-light); color:#fff; border:2px solid #fff; font-size:13px; font-weight:700; line-height:1; z-index:7; cursor:pointer; display:grid; place-items:center; padding:0; box-shadow:0 1px 6px rgba(0,0,0,.5); }
+      .cut-marker { position:absolute; top:3px; width:19px; height:19px; margin-left:-10px; border-radius:50%; background:var(--accent-light); color:var(--on-accent); border:2px solid #fff; font-size:13px; font-weight:700; line-height:1; z-index:7; cursor:pointer; display:grid; place-items:center; padding:0; box-shadow:0 1px 6px rgba(0,0,0,.5); }
       .cut-marker:hover { background:color-mix(in srgb, var(--accent-light) 78%, white); transform:scale(1.15); }
       .cut-marker.has-transition { background:#059669; font-size:10px; width:21px; height:21px; margin-left:-11px; }
       .side-tabs { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:10px 14px 0; }
@@ -2148,7 +2163,7 @@
       .clip-v3 .clip-wave { position:absolute; left:0; right:0; bottom:0; height:62%; background-size:100% 100%; background-repeat:no-repeat; opacity:.9; pointer-events:none; }
       .lib-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
       .lib-tab { border:1px solid var(--line); background:rgba(148,163,184,.10); color:var(--muted); border-radius:99px; padding:6px 12px; font-size:12.5px; cursor:pointer; }
-      .lib-tab.active { background:linear-gradient(135deg,var(--purple),var(--purple-2)); color:#fff; border-color:transparent; font-weight:700; }
+      .lib-tab.active { background:linear-gradient(135deg,var(--purple),var(--purple-2)); color:var(--on-accent); border-color:transparent; font-weight:700; }
       .waveform { width:100%; height:24px; opacity:.75; background:repeating-linear-gradient(90deg,rgba(255,255,255,.85) 0 2px,transparent 2px 5px); mask-image:linear-gradient(0deg,transparent 10%,#000 10% 90%,transparent 90%); }
       .playhead-v3 { position:absolute; z-index:12; top:0; bottom:0; left:180px; width:9px; margin-left:-4px; cursor:ew-resize; }
       .playhead-v3:after { content:""; position:absolute; top:0; bottom:0; left:4px; width:2px; background:#fb7185; }
@@ -3466,6 +3481,11 @@
                 <div class="theme-color-row"><span>Màu khung</span><button type="button" class="theme-swatch-btn" data-theme-key="panel"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
                 <div class="theme-color-row"><span>Màu tag</span><button type="button" class="theme-swatch-btn" data-theme-key="tag"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
               </div>
+              <div class="theme-color-row"><span>Chữ &amp; icon trên nền màu</span><select id="onColorModeSelect" style="width:auto;min-height:34px;padding:4px 8px;"><option value="auto">Tự động phối theo tông</option><option value="manual">Tự chọn</option></select></div>
+              <div id="onColorManualRows" style="display:none;">
+                <div class="theme-color-row"><span>Chữ trên màu chủ đạo</span><button type="button" class="theme-swatch-btn" data-on-key="accent"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Tự động</span></button></div>
+                <div class="theme-color-row"><span>Chữ trên màu tag</span><button type="button" class="theme-swatch-btn" data-on-key="tag"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Tự động</span></button></div>
+              </div>
               <p class="tiny" id="themeContrastWarning" style="display:none;margin-top:8px;color:#fbbf24;">⚠ Màu chữ gần trùng màu nền, sẽ khó đọc</p>
               <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
             </div>
@@ -3495,9 +3515,32 @@
           });
           $("#resetThemeColorsButton")?.addEventListener("click", () => {
             themeColorsState.colors = {};
+            themeColorsState.onColorMode = "auto";
+            themeColorsState.onColors = {};
             applyThemeColors(themeColorsState);
             renderThemeColorRows();
           });
+          // Chữ & icon trên nền màu: đổi chế độ hoặc tự chọn màu đều xem
+          // trước trực tiếp như các hàng màu khác; lưu qua nút Lưu chung,
+          // đóng không lưu thì revertThemeColorPreview hoàn lại cả cụm.
+          $("#onColorModeSelect")?.addEventListener("change", (e) => {
+            themeColorsState.onColorMode = e.target.value === "manual" ? "manual" : "auto";
+            applyThemeColors(themeColorsState);
+            renderThemeColorRows();
+          });
+          $("#onColorManualRows")?.querySelectorAll("[data-on-key]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const key = btn.getAttribute("data-on-key");
+              openPalette(btn, (themeColorsState.onColors || {})[key] || null, (hex) => {
+                if (!themeColorsState.onColors) themeColorsState.onColors = {};
+                if (hex) themeColorsState.onColors[key] = hex;
+                else delete themeColorsState.onColors[key];
+                applyThemeColors(themeColorsState);
+                renderThemeColorRows();
+              });
+            });
+          });
+          renderOnColorControls();
           api("/api/drive/status").then((d) => {
             const t = $("#driveStatusText");
             if (t) t.textContent = d.connected ? "✅ Đã kết nối — sẵn sàng đẩy video lên Drive." : "Chưa kết nối — bấm nút Kết nối và đồng ý quyền Drive để bật.";
@@ -4580,7 +4623,9 @@
          Custom per-element colors from Cài đặt → Giao diện. Persisted on
          the account as user_settings.theme_colors (JSON string):
            { colors: { accent?, bg?, text?, line?, panel?, tag? },
-             custom: ["#rrggbb", ...] }   // owner's saved palette mixes
+             custom: ["#rrggbb", ...],   // owner's saved palette mixes
+             onColorMode: "auto" | "manual",
+             onColors: { accent?, tag? } }  // hand-picked on-colours, manual mode only
          Only elements present in `colors` are overridden; the rest follow
          the Sáng/Tối mode defaults. Overrides are inline custom
          properties on <body>, which beat both the :root defaults and the
@@ -4588,18 +4633,20 @@
          The --purple/--purple-2/--pink aliases are defined on body for
          the same reason (see the CSS comment near :root). */
       const THEME_COLOR_KEYS = ["accent", "bg", "text", "line", "panel", "tag"];
-      let themeColorsState = { colors: {}, custom: [] };
-      let savedThemeColors = { colors: {}, custom: [] };
+      let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
+      let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
 
       function cloneThemeColors(value) {
         return {
           colors: { ...((value && value.colors) || {}) },
           custom: [...((value && value.custom) || [])],
+          onColorMode: value && value.onColorMode === "manual" ? "manual" : "auto",
+          onColors: { ...((value && value.onColors) || {}) },
         };
       }
 
       function parseThemeColors(raw) {
-        const out = { colors: {}, custom: [] };
+        const out = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
         if (!raw) return out;
         try {
           const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
@@ -4607,6 +4654,11 @@
             for (const key of THEME_COLOR_KEYS) {
               const v = parsed.colors && parsed.colors[key];
               if (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim())) out.colors[key] = v.trim().toLowerCase();
+            }
+            if (parsed.onColorMode === "manual") out.onColorMode = "manual";
+            for (const key of ["accent", "tag"]) {
+              const v = parsed.onColors && parsed.onColors[key];
+              if (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim())) out.onColors[key] = v.trim().toLowerCase();
             }
             if (Array.isArray(parsed.custom)) {
               for (const v of parsed.custom) {
@@ -4696,7 +4748,43 @@
         return (hi + 0.05) / (lo + 0.05);
       }
 
-      const THEME_DERIVED_PROPS = ["--accent", "--accent-2", "--accent-light", "--accent-deep", "--accent-soft", "--bg", "--text", "--muted", "--line", "--line-2", "--panel", "--panel-2", "--panel-3", "--nav", "--tag"];
+      // Foreground that stays readable ON a coloured background (accent
+      // gradient, tag fill), paired TONALLY in the Material style rather
+      // than pure black/white: on a LIGHT background the on-colour is a
+      // deep shade of the SAME hue (deep teal on mint, deep amber-brown
+      // on yellow), darkened step by step until it passes WCAG 4.5:1; on
+      // a DARK background it is a near-white tint of the same hue. Every
+      // check uses the WORST-CASE contrast across all background colours
+      // it can sit on — for the accent gradient that means BOTH stops,
+      // so a bright second stop cannot wash the text out at one end.
+      function pickOnColor(bgRgbs) {
+        const list = (bgRgbs || []).filter(Boolean);
+        if (!list.length) return "#ffffff";
+        const worst = (fg) => Math.min(...list.map((bg) => contrastRatio(fg, bg)));
+        const { h, s } = hexToHsl(rgbToHex(list[0].r, list[0].g, list[0].b));
+        const avgLum = list.reduce((sum, bg) => sum + relativeLuminance(bg), 0) / list.length;
+        if (avgLum > 0.25) {
+          // Light background → deep shade of the same hue, darkened step
+          // by step until it passes 4.5:1 against every stop.
+          const sat = Math.min(1, s + 0.05);
+          let l = 0.18;
+          let darkHex = hslToHex(h, sat, l);
+          while (worst(hexToRgb(darkHex)) < 4.5 && l > 0.03) {
+            l -= 0.02;
+            darkHex = hslToHex(h, sat, l);
+          }
+          const lightHex = hslToHex(h, Math.min(1, s), 0.96);
+          // Safety net only: if even the floored shade cannot pass and a
+          // light tint somehow contrasts better, take the tint.
+          return worst(hexToRgb(lightHex)) > worst(hexToRgb(darkHex)) ? lightHex : darkHex;
+        }
+        // Dark background → white or a near-white tint of the same hue,
+        // whichever contrasts better against every stop.
+        const tintHex = hslToHex(h, Math.min(1, s), 0.96);
+        return worst(hexToRgb("#ffffff")) >= worst(hexToRgb(tintHex)) ? "#ffffff" : tintHex;
+      }
+
+      const THEME_DERIVED_PROPS = ["--accent", "--accent-2", "--accent-light", "--accent-deep", "--accent-soft", "--on-accent", "--bg", "--text", "--muted", "--line", "--line-2", "--panel", "--panel-2", "--panel-3", "--nav", "--tag", "--on-tag"];
 
       function applyThemeColors(stateValue) {
         const colors = (stateValue && stateValue.colors) || {};
@@ -4706,12 +4794,17 @@
         if (colors.accent) {
           const { h, s, l } = hexToHsl(colors.accent);
           const rgb = hexToRgb(colors.accent);
+          const accent2 = hslToHex(h + 40, s, l);
           body.style.setProperty("--accent", colors.accent);
           // Gradient partner: same colour family pushed +40° around the wheel.
-          body.style.setProperty("--accent-2", hslToHex(h + 40, s, l));
+          body.style.setProperty("--accent-2", accent2);
           body.style.setProperty("--accent-light", hslToHex(h, Math.max(0, s - 0.08), Math.min(0.82, l + 0.18)));
           body.style.setProperty("--accent-deep", hslToHex(h, Math.min(1, s + 0.05), Math.max(0.04, l - 0.14)));
           if (rgb) body.style.setProperty("--accent-soft", `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`);
+          // Text on the accent/gradient follows the colours themselves:
+          // a light accent (mint, cyan…) gets a deep shade of its own
+          // hue instead of the fixed white that used to wash out.
+          body.style.setProperty("--on-accent", pickOnColor([rgb, hexToRgb(accent2)]));
         }
         if (colors.bg) body.style.setProperty("--bg", colors.bg);
         if (colors.text) {
@@ -4736,7 +4829,18 @@
           body.style.setProperty("--panel-3", shadeHex(colors.panel, dir * 0.07));
           body.style.setProperty("--nav", shadeHex(colors.panel, dir * -0.02));
         }
-        if (colors.tag) body.style.setProperty("--tag", colors.tag);
+        if (colors.tag) {
+          body.style.setProperty("--tag", colors.tag);
+          body.style.setProperty("--on-tag", pickOnColor([hexToRgb(colors.tag)]));
+        }
+        // On-colour mode "Tự chọn": the owner's hand picks are applied
+        // verbatim and win over the auto derivation above — they apply
+        // even when the accent/tag itself still follows the mode default.
+        if (stateValue && stateValue.onColorMode === "manual") {
+          const onColors = stateValue.onColors || {};
+          if (onColors.accent) body.style.setProperty("--on-accent", onColors.accent);
+          if (onColors.tag) body.style.setProperty("--on-tag", onColors.tag);
+        }
         updateThemeContrastWarning();
       }
 
@@ -4746,8 +4850,31 @@
         const cs = getComputedStyle(document.body);
         const textRgb = parseCssColorToRgb(cs.getPropertyValue("--text"));
         const bgRgb = parseCssColorToRgb(cs.getPropertyValue("--bg"));
-        const bad = textRgb && bgRgb ? contrastRatio(textRgb, bgRgb) < 3 : false;
-        warn.style.display = bad ? "block" : "none";
+        let message = "";
+        if (textRgb && bgRgb && contrastRatio(textRgb, bgRgb) < 3) {
+          message = "⚠ Màu chữ gần trùng màu nền, sẽ khó đọc";
+        } else if (themeColorsState.onColorMode === "manual") {
+          // Hand-picked on-colours: warn only (never block) when a pick
+          // sits under 3:1 on the background it will cover — the accent
+          // gradient is judged at its worse stop, the tag against its
+          // fill (or the panel tint it falls back to).
+          const onColors = themeColorsState.onColors || {};
+          let bad = false;
+          if (onColors.accent) {
+            const fg = hexToRgb(onColors.accent);
+            const a1 = parseCssColorToRgb(cs.getPropertyValue("--accent"));
+            const a2 = parseCssColorToRgb(cs.getPropertyValue("--accent-2"));
+            if (fg && a1 && a2) bad = Math.min(contrastRatio(fg, a1), contrastRatio(fg, a2)) < 3;
+          }
+          if (!bad && onColors.tag) {
+            const fg = hexToRgb(onColors.tag);
+            const tagBg = parseCssColorToRgb(cs.getPropertyValue("--tag")) || parseCssColorToRgb(cs.getPropertyValue("--panel-2"));
+            if (fg && tagBg) bad = contrastRatio(fg, tagBg) < 3;
+          }
+          if (bad) message = "⚠ Màu chữ trên nền màu bạn tự chọn gần trùng nền, sẽ khó đọc";
+        }
+        warn.textContent = message;
+        warn.style.display = message ? "block" : "none";
       }
 
       function renderThemeColorRows() {
@@ -4761,7 +4888,29 @@
           if (dot) dot.style.background = value || "transparent";
           if (label) label.textContent = value ? value.toUpperCase() : "Mặc định";
         });
+        renderOnColorControls();
         updateThemeContrastWarning();
+      }
+
+      // Sync the "Chữ & icon trên nền màu" controls with the state: mode
+      // select value, manual rows visible only in "Tự chọn" mode, and the
+      // manual swatches showing the stored picks (or "Tự động" when a
+      // pick is unset and the derivation still applies).
+      function renderOnColorControls() {
+        const manual = themeColorsState.onColorMode === "manual";
+        const sel = $("#onColorModeSelect");
+        if (sel) sel.value = manual ? "manual" : "auto";
+        const rows = $("#onColorManualRows");
+        if (rows) rows.style.display = manual ? "" : "none";
+        if (!rows) return;
+        rows.querySelectorAll("[data-on-key]").forEach((btn) => {
+          const key = btn.getAttribute("data-on-key");
+          const value = (themeColorsState.onColors || {})[key];
+          const dot = btn.querySelector(".theme-swatch-dot");
+          const label = btn.querySelector(".theme-swatch-label");
+          if (dot) dot.style.background = value || "transparent";
+          if (label) label.textContent = value ? value.toUpperCase() : "Tự động";
+        });
       }
 
       const THEME_PRESETS = {
@@ -5221,7 +5370,7 @@
         const isNew = (p) => p.created_at && (Date.now() - new Date(p.created_at).getTime()) < NEW_BADGE_MS;
         list.innerHTML = products.map((p) => `
           <div class="panel"${p.pinned ? ' style="border-color:var(--accent);"' : ""}>
-            <div class="panel-head"><span class="pill">${p.item_id}</span><span class="pill ${statusClass(p.status)}">${p.status}</span>${p.pinned ? '<span class="pill" style="background:var(--accent);color:#fff;">📌 Đã ghim</span>' : ""}${isNew(p) ? '<span class="pill" style="background:#22c55e;color:#052e12;">🆕 Mới</span>' : ""}</div>
+            <div class="panel-head"><span class="pill">${p.item_id}</span><span class="pill ${statusClass(p.status)}">${p.status}</span>${p.pinned ? '<span class="pill" style="background:var(--accent);color:var(--on-accent);">📌 Đã ghim</span>' : ""}${isNew(p) ? '<span class="pill" style="background:#22c55e;color:#052e12;">🆕 Mới</span>' : ""}</div>
             ${p.image_url ? `<img src="${p.image_url}" alt="" style="width:100%;height:130px;object-fit:cover;" onerror="this.style.display='none';" />` : ""}
             <div class="panel-body field-stack">
               <strong style="overflow-wrap:anywhere;">${p.product_name}</strong>
@@ -9721,7 +9870,7 @@
             // Màu giao diện đi cùng chuyến PUT này (kèm clientSavedAt ở
             // trên) nên hưởng chung cơ chế lưu bền + tự chữa của F1c.
             // Chưa từng set màu nào thì gửi "" để server xoá về mặc định.
-            themeColors: (Object.keys(themeColorsState.colors).length || themeColorsState.custom.length)
+            themeColors: (Object.keys(themeColorsState.colors).length || themeColorsState.custom.length || themeColorsState.onColorMode === "manual" || Object.keys(themeColorsState.onColors || {}).length)
               ? JSON.stringify(themeColorsState)
               : "",
             clientSavedAt,
