@@ -2688,6 +2688,10 @@
                 <div><label>Tỷ lệ video</label><div class="segmented" id="ratioPicker"><button type="button">16:9</button><button class="active" type="button">9:16</button><button type="button">1:1</button></div></div>
                 <div><label for="style">Phong cách</label><select id="style"><option>Review phim hài hước</option><option>Tin tức nhanh</option><option>Bán hàng</option><option>Giải thích giáo dục</option><option>Drama cuốn hút</option></select></div>
                 <div><label>AI viết kịch bản</label><div class="segmented" id="aiProviderPicker"><button type="button" class="active" data-provider="gemini">Gemini</button><button type="button" data-provider="openai">ChatGPT</button><button type="button" data-provider="Muse">Muse</button></div></div>
+                <div class="field-stack" id="storyWorkPartsField" style="gap:8px;">
+                  <div><label>Phần việc của dự án Story này</label><p class="tiny">Chọn ai làm từng phần — Muse chỉ làm đúng các phần được giao cho Muse. Sửa lại được sau trong Quản lý Story.</p></div>
+                  <div id="createWorkConfigFields" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"></div>
+                </div>
                 <div><label style="display:flex;align-items:center;gap:8px;font-weight:400;"><input type="checkbox" id="skipAiCheckbox" style="width:auto;" /> Bỏ qua AI, tôi tự dán/viết kịch bản (có sẵn văn bản)</label></div>
                 <button class="btn primary" id="createProjectButton" type="submit">AI Tạo Kịch Bản</button>
               </div>
@@ -6215,6 +6219,12 @@
         $$("#aiProviderPicker button").forEach((b) => b.classList.toggle("active", b.dataset.provider === defaultProvider));
         syncStyleOptionsForMode(mode);
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
+        // Phần việc chỉ áp cho dự án Story (content) — AFF có luồng
+        // riêng. Đổ sẵn các ô chọn theo mặc định ở lần đầu hiện.
+        if ($("#storyWorkPartsField")) $("#storyWorkPartsField").style.display = mode === "affiliate" ? "none" : "";
+        if ($("#createWorkConfigFields") && !$("#createWorkConfigFields").innerHTML) {
+          $("#createWorkConfigFields").innerHTML = workConfigSelectsHtml(DEFAULT_WORK_CONFIG, "data-wc-create");
+        }
         if ($("#contentDurationField")) $("#contentDurationField").style.display = mode === "affiliate" ? "none" : "block";
         // Mode affiliate bỏ hẳn 2 ô Tên dự án / Đề tài (tên lấy theo sản
         // phẩm, đề tài tự sinh từ sản phẩm — xem handler submit) và nút
@@ -10017,6 +10027,7 @@
             durationSec: activeDurationSec(),
             durationMode: activeDurationMode(),
             mode,
+            workConfig: mode === "content" ? readWorkConfigFrom($("#createWorkConfigFields"), "data-wc-create") : undefined,
             productId: mode === "affiliate" ? ($("#createProductSelect")?.value || undefined) : undefined,
             platform: mode === "affiliate" ? activePlatform() : undefined,
             contentQueueRow,
@@ -10941,6 +10952,36 @@
         { key: "title", label: "🏷️ Tiêu đề" },
         { key: "tags", label: "️⃣ Hashtag + Mô tả" },
       ];
+      // Config phần việc cho dự án Story (chốt 2026-12-07): mỗi dự án
+      // chọn ai làm từng phần; Muse chỉ làm đúng phần được giao cho
+      // Muse. Lưu trong parts_json.workConfig của dự án (server chuẩn
+      // hoá lại bằng sanitizeWorkConfig — danh sách lựa chọn ở đây phải
+      // khớp WORK_CONFIG_ALLOWED phía server).
+      const WORK_PART_DEFS = [
+        { key: "script", label: "✍️ Kịch bản", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
+        { key: "illustrations", label: "🎨 Dàn nhân vật + tranh từng cảnh", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
+        { key: "voice", label: "🎙️ Voice", options: [["exe", "Exe làm (giọng minan)"], ["off", "Không giao"]] },
+        { key: "video", label: "🎬 Ghép video", options: [["Muse", "Muse làm (bản nháp)"], ["exe", "Exe làm (bản chính)"], ["off", "Không giao"]] },
+        { key: "thumbnail", label: "🖼️ Thumbnail", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
+        { key: "metadata", label: "🏷️ Tiêu đề + mô tả + hashtag", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
+      ];
+      const DEFAULT_WORK_CONFIG = { script: "Muse", illustrations: "Muse", voice: "exe", video: "exe", thumbnail: "Muse", metadata: "Muse" };
+      function workConfigFromParts(parts) {
+        const cfg = { ...DEFAULT_WORK_CONFIG, ...((parts && parts.workConfig) || {}) };
+        for (const def of WORK_PART_DEFS) {
+          if (!def.options.some(([v]) => v === cfg[def.key])) cfg[def.key] = DEFAULT_WORK_CONFIG[def.key];
+        }
+        return cfg;
+      }
+      function workConfigSelectsHtml(cfg, attr) {
+        return WORK_PART_DEFS.map((def) => `<div><label>${def.label}</label><select ${attr}="${def.key}">${def.options.map(([v, l]) => `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join("");
+      }
+      function readWorkConfigFrom(root, attr) {
+        const cfg = { ...DEFAULT_WORK_CONFIG };
+        if (!root) return cfg;
+        root.querySelectorAll(`[${attr}]`).forEach((sel) => { cfg[sel.getAttribute(attr)] = sel.value; });
+        return cfg;
+      }
       const PART_STATUS = {
         todo: { label: "Chưa làm", bg: "#6b7280", fg: "#fff" },
         doing: { label: "Đang làm", bg: "#2563eb", fg: "#fff" },
@@ -11009,8 +11050,9 @@
         story_key: "Key story",
         channel_reload: "Nạp số liệu kênh",
         aff_script: "Kịch bản AFF",
+        story_production: "🎬 Sản xuất Story",
       };
-      const REQUEST_HISTORY_KINDS = ["product_search", "story_key", "channel_reload", "aff_script"];
+      const REQUEST_HISTORY_KINDS = ["product_search", "story_key", "channel_reload", "aff_script", "story_production"];
       const REQUEST_HISTORY_PAGE_SIZE = 20;
       const requestHistoryUi = { page: 1, items: [] };
       const REQUEST_PENDING_LINES = { product_search: "#productSearchPendingLine", story_key: "#storyKeyPendingLine" };
@@ -11031,6 +11073,7 @@
         }
         if (r.kind === "channel_reload") return `Kênh ${p.platform || "tiktok"}`;
         if (r.kind === "aff_script") return p.productName || "Kịch bản sản phẩm AFF";
+        if (r.kind === "story_production") return p.title ? `Dự án: ${p.title}` : "Sản xuất Story theo phần việc đã bật";
         return "";
       }
       // Dòng duy nhất dưới mỗi form giao việc trong trang Kho: badge số
@@ -11289,6 +11332,15 @@
             </div>`;
         }).join("");
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
+        const wcBlock = kind === "content" ? `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
+              <strong>⚙️ Phần việc — ai làm phần nào</strong>
+              <div data-wc-box="${project.id}" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">${workConfigSelectsHtml(workConfigFromParts(parts), "data-wc-key")}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn" type="button" data-wc-save="${project.id}">Lưu phần việc</button>
+                <button class="btn primary" type="button" data-wc-delegate="${project.id}">🤖 Giao Muse làm các phần đã bật</button>
+              </div>
+              <p class="tiny">Muse chỉ làm các phần đang giao cho Muse. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn.</p>
+            </div>` : "";
         return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
             <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -11297,6 +11349,7 @@
             </span></div>
             <div class="panel-body field-stack">
               <div>${rows}</div>
+              ${wcBlock}
               <div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
                 <strong>📦 Gói Final</strong>
                 <div><label>Tiêu đề đăng</label><input data-final-title="${project.id}" value="${escapeHtml(parts.finalTitle || project.title || "")}" /></div>
@@ -11436,6 +11489,32 @@
         box.querySelectorAll("[data-part-set]").forEach((btn) => btn.addEventListener("click", async () => {
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partSet]: { status: btn.dataset.status } } }) }); await loadProductionProjects(); }
           catch (err) { showError(err); }
+        }));
+        box.querySelectorAll("[data-wc-save]").forEach((btn) => btn.addEventListener("click", async () => {
+          const pid = btn.dataset.wcSave;
+          try {
+            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key");
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg }) });
+            toast("Đã lưu phần việc của dự án.");
+            await loadProductionProjects();
+          } catch (err) { showError(err); }
+        }));
+        box.querySelectorAll("[data-wc-delegate]").forEach((btn) => btn.addEventListener("click", async () => {
+          const pid = btn.dataset.wcDelegate;
+          try {
+            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key");
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg }) });
+            const claudeParts = WORK_PART_DEFS.filter((d) => cfg[d.key] === "Muse").map((d) => d.label);
+            if (!claudeParts.length) {
+              toast("Chưa có phần nào đang giao cho Muse — hãy chọn ít nhất một phần là 'Muse làm' trước.");
+              await loadProductionProjects();
+              return;
+            }
+            const proj = (ui.projects || []).find((p) => p.id === pid);
+            await createClaudeRequest("story_production", { projectId: pid, title: proj?.title || proj?.topic || "", parts: cfg });
+            toast(`Đã giao Muse làm: ${claudeParts.join(" · ")}`);
+            await loadProductionProjects();
+          } catch (err) { showError(err); }
         }));
         box.querySelectorAll("[data-part-redo]").forEach((btn) => btn.addEventListener("click", async () => {
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partRedo]: { status: "todo", note: "" } } }) }); toast("Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
