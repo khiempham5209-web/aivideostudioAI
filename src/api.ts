@@ -3405,6 +3405,7 @@ async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResp
     source,
   });
   invalidateStatsCache(user.email);
+  emitDesktopDataChanged();
   sendJson(res, 201, { ok: true, snapshot });
 }
 
@@ -3839,6 +3840,7 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
     sendJson(res, 404, { error: "Request not found" });
     return;
   }
+  emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, request: updated });
 }
 
@@ -3871,6 +3873,7 @@ async function handleBridgeChannelSnapshot(req: IncomingMessage, res: ServerResp
   if (request && request.kind === "channel_reload") {
     updateClaudeRequest(request.id, { status: "done", result_note: `Đã ghi snapshot ${snapshot.platform}: ${snapshot.followers ?? "?"} follow` });
   }
+  emitDesktopDataChanged();
   sendJson(res, 201, { ok: true, snapshot });
 }
 
@@ -3919,6 +3922,7 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
     approvalState: "pending",
   });
   invalidateStatsCache(request.owner_email);
+  emitDesktopDataChanged();
   sendJson(res, 201, { ok: true, product });
 }
 
@@ -3970,6 +3974,7 @@ async function handleBridgePatchProduct(req: IncomingMessage, res: ServerRespons
     sheetError = error instanceof Error ? error.message : "Ghi sang Google Sheet thất bại";
     console.warn(`Bridge patch product ${itemId}: Sheet push failed: ${sheetError}`);
   }
+  emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, product: updated, sheetSync, ...(sheetError ? { sheetError } : {}) });
 }
 
@@ -4007,6 +4012,7 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
   // changes it. Without a linked request there is no single owner to
   // invalidate; other owners' caches age out via the 120s revalidate.
   if (request?.owner_email) invalidateStatsCache(request.owner_email);
+  emitDesktopDataChanged();
   sendJson(res, 201, { ok: true, row });
 }
 
@@ -4094,6 +4100,7 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
   if (request && request.kind === "aff_script") {
     updateClaudeRequest(request.id, { status: "done", result_note: `Đã nhận kịch bản Muse: ${scenes.length} cảnh` });
   }
+  emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, project: getProject(projectId), scenes: listScenes(projectId), requestId: request?.id ?? null });
 }
 
@@ -4951,6 +4958,148 @@ async function handleDesktopSyncConfig(req: IncomingMessage, res: ServerResponse
   sendJson(res, 200, buildDesktopConfigPayload(user));
 }
 
+/* ---------- Desktop push channel ("đường truyền ngược") ----------
+ * The desktop exe works on a local copy of the shared data: writes go
+ * up to the Postgres mirror instantly, but results Muse produces
+ * (products, scripts, request completions) used to come back only at
+ * the exe's next boot restore or a manual "Request APP" press. This
+ * channel removes the wait: the exe's local backend holds ONE outbound
+ * SSE connection to this (production) backend, authenticated by the
+ * same DEVICE_SYNC_TOKEN as config sync. Every successful bridge write
+ * below calls emitDesktopDataChanged(), which pushes a content-free
+ * "data-changed" event down that line within seconds; the desktop
+ * backend reacts by merging the newest mirror rows locally and
+ * re-emitting the event to its own page (see
+ * handleDesktopEventsLocal), which refreshes its lists. No timers poll
+ * for data anywhere — the only interval is a connection heartbeat, and
+ * a dropped line reconnects with a catch-up merge, so worst case the
+ * behaviour degrades to the old manual refresh, never to data loss. */
+const desktopEventClients = new Map<string, Set<ServerResponse>>();
+const localEventClients = new Set<ServerResponse>();
+
+function emitDesktopDataChanged() {
+  for (const clients of desktopEventClients.values()) {
+    for (const res of clients) {
+      try {
+        res.write("event: data-changed\ndata: {}\n\n");
+      } catch {
+        // Dead socket — removed by its close handler.
+      }
+    }
+  }
+}
+
+function broadcastLocalDataChanged() {
+  for (const res of localEventClients) {
+    try {
+      res.write("event: data-changed\ndata: {}\n\n");
+    } catch {
+      // Dead socket — removed by its close handler.
+    }
+  }
+}
+
+function openSseStream(req: IncomingMessage, res: ServerResponse, onClose: () => void) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.write("event: ready\ndata: {}\n\n");
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(": hb\n\n");
+    } catch {
+      // Dead socket — the close handler cleans up.
+    }
+  }, 25000);
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    onClose();
+  });
+}
+
+/** Production side of the push channel: a desktop instance subscribes
+ *  with its device token and holds the stream open. */
+async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, token: string) {
+  const email = getDeviceTokenEmail(token);
+  if (!email) {
+    sendJson(res, 401, { error: "Invalid or unknown device token" });
+    return;
+  }
+  let clients = desktopEventClients.get(email);
+  if (!clients) {
+    clients = new Set();
+    desktopEventClients.set(email, clients);
+  }
+  clients.add(res);
+  openSseStream(req, res, () => {
+    clients.delete(res);
+    if (!clients.size) desktopEventClients.delete(email);
+  });
+}
+
+/** Desktop side, page-facing half: the app page inside the exe
+ *  subscribes to its OWN local backend; events arrive here only after
+ *  the local backend has merged the fresh rows, so a page refresh
+ *  always reads data that is already local. */
+async function handleDesktopEventsLocal(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  localEventClients.add(res);
+  openSseStream(req, res, () => {
+    localEventClients.delete(res);
+  });
+}
+
+let desktopEventsConsumerStarted = false;
+
+/** Desktop side, backend half: hold the upstream line to production.
+ *  Started once at boot; only runs on a local (non-production) instance
+ *  that actually has a device token. Reconnects forever with a catch-up
+ *  merge on every (re)connect. */
+function startDesktopEventsConsumer() {
+  if (desktopEventsConsumerStarted) return;
+  desktopEventsConsumerStarted = true;
+  const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+  if (IS_PRODUCTION || !token) return;
+  const run = async () => {
+    for (;;) {
+      try {
+        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/events?token=${encodeURIComponent(token)}`, {
+          signal: AbortSignal.timeout(30 * 60 * 1000),
+        });
+        if (!resp.ok || !resp.body) throw new Error(`desktop events HTTP ${resp.status}`);
+        await mergeBridgeTablesFromPostgres().catch(() => {});
+        broadcastLocalDataChanged();
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx = buffer.indexOf("\n\n");
+          while (idx >= 0) {
+            const chunk = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            if (chunk.includes("event: data-changed")) {
+              await mergeBridgeTablesFromPostgres().catch(() => {});
+              broadcastLocalDataChanged();
+            }
+            idx = buffer.indexOf("\n\n");
+          }
+        }
+      } catch {
+        // Line dropped (network, production restart, sleep) — reconnect.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  };
+  void run();
+}
+
 /** Local-desktop-only: receives config pushed from an authenticated browser
  *  tab on the real web app (see DESKTOP_PROVISION_ALLOWED_ORIGINS), writes
  *  it to .env.local next to this install, then restarts itself so the new
@@ -5068,6 +5217,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && url.pathname === "/api/desktop/sync-config") {
       const token = url.searchParams.get("token") ?? "";
       await handleDesktopSyncConfig(req, res, token);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/desktop/events") {
+      const token = url.searchParams.get("token") ?? "";
+      await handleDesktopEvents(req, res, token);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/desktop/events-local") {
+      await handleDesktopEventsLocal(req, res);
       return;
     }
 
@@ -7099,4 +7259,7 @@ createServer((req, res) => {
   console.log(`AI video API listening on http://127.0.0.1:${PORT}`);
   console.log("POST /create-video with JSON body: { \"prompt\": \"...\" }");
   void warmVoicePreviewCache();
+  // Desktop instances only (no-op on production): hold the push line to
+  // the web backend so Muse's results flow back in on their own.
+  startDesktopEventsConsumer();
 });
