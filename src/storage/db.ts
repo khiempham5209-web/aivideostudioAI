@@ -1581,6 +1581,46 @@ export async function loadPostgresIntoSqlite() {
   console.log(`Postgres metadata mirror enabled (${fetched.projects.ok ? fetched.projects.rows.length : 0} projects loaded).`);
 }
 
+/**
+ * Bridge-facing refresh: merge the shared tables the Muse bridge reads
+ * (claude_requests, projects, products) from the Postgres mirror into
+ * local SQLite. Unlike the boot restore this never deletes: rows merge
+ * by id, and a local row is only overwritten when the Postgres row is at
+ * least as new (updated_at), so a local write whose own mirror-up is
+ * still in flight is never clobbered by its stale copy. This is what
+ * lets requests filed from the DESKTOP exe (whose backend mirrors them
+ * up to Postgres) become visible to the web backend's /api/bridge/*
+ * handlers immediately — previously the bridge only saw whatever the
+ * last boot restore had loaded, so exe-filed requests sat invisible in
+ * Postgres until the web backend happened to restart.
+ */
+export async function mergeBridgeTablesFromPostgres(): Promise<void> {
+  const pool = pgPool;
+  if (!pool) return;
+  const tables = ["claude_requests", "projects", "products"] as const;
+  for (const table of tables) {
+    let rows: DbRow[];
+    try {
+      rows = (await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[];
+    } catch (error) {
+      console.warn(
+        `Bridge merge: Postgres table "${table}" unavailable — keeping local rows. ` +
+          `Cause: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      continue;
+    }
+    for (const row of rows) {
+      const id = row.id;
+      if (id === undefined || id === null) continue;
+      const local = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`).get(id) as { updated_at?: unknown } | undefined;
+      if (local && row.updated_at != null && local.updated_at != null && String(local.updated_at) > String(row.updated_at)) continue;
+      const cols = Object.keys(row);
+      const placeholders = cols.map(() => "?").join(", ");
+      db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).run(...cols.map((col) => row[col]));
+    }
+  }
+}
+
 // Neon/Render free-tier databases can "cold start" — the very first connection
 // attempt right after a period of inactivity can fail even though the DB is
 // fine a moment later. Confirmed live on this exact deployment: Render's own
