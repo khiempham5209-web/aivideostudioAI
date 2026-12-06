@@ -2822,10 +2822,6 @@
               <div class="card"><span class="muted">Tổng like</span><strong id="channelTotalLikes">-</strong><span class="trend">Số tổng của kênh</span></div>
               <div class="card"><span class="muted">Tổng view</span><strong id="channelTotalViews">-</strong><span class="trend">Số tổng của kênh</span></div>
             </div>
-            <div class="panel" style="margin-top:14px;">
-              <div class="panel-head"><h3>Tăng trưởng follow</h3></div>
-              <div class="panel-body"><div id="channelChart" style="min-height:90px;"></div><p class="tiny" id="channelChartNote" style="margin-top:8px;">Chưa có dữ liệu — nhập mốc đầu tiên ở form bên dưới hoặc bấm Reload data.</p></div>
-            </div>
             <div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));">
               <div class="panel">
                 <div class="panel-head"><h3>Nhập tay một mốc số liệu</h3></div>
@@ -10320,73 +10316,6 @@
 
       /* ---------- Mục 1: Kênh ---------- */
       let channelPlatform = "tiktok";
-      // Biểu đồ đường SVG vẽ tay (không thư viện, chạy offline trong exe) cho
-      // "Tăng trưởng follow": nhận các mốc snapshot, tự sắp xếp tăng dần theo
-      // thời gian, trả về chuỗi SVG. 0 mốc -> "" (caller giữ thông báo trống),
-      // 1 mốc -> 1 chấm giữa biểu đồ, 2+ mốc -> đường cong mượt + vùng tô mờ.
-      function buildFollowChartSvg(snapsAsc) {
-        const pts = (snapsAsc || [])
-          .map((s) => ({ t: new Date(s.created_at), v: Number(s.followers) || 0, source: s.source || "" }))
-          .filter((p) => !Number.isNaN(p.t.getTime()))
-          .sort((a, b) => a.t - b.t);
-        if (!pts.length) return "";
-        const W = 680, H = 200;
-        const padL = 46, padR = 18, padT = 24, padB = 28;
-        const plotW = W - padL - padR, plotH = H - padT - padB;
-        const values = pts.map((p) => p.v);
-        const vMin = Math.min(...values), vMax = Math.max(...values);
-        // Miền Y đệm ~15% khoảng biến thiên; mọi mốc bằng nhau (vd 533/533/533)
-        // thì đệm ±10% quanh giá trị để đường phẳng nằm giữa biểu đồ.
-        let lo = vMin, hi = vMax;
-        const range = hi - lo;
-        const pad = range > 0 ? range * 0.15 : Math.max(2, Math.abs(hi) * 0.1);
-        lo -= pad; hi += pad;
-        if (lo < 0 && vMin >= 0) lo = 0;
-        const yOf = (v) => padT + (1 - (v - lo) / (hi - lo)) * plotH;
-        const xOf = (i) => (pts.length === 1 ? padL + plotW / 2 : padL + (i / (pts.length - 1)) * plotW);
-        const coords = pts.map((p, i) => ({ x: xOf(i), y: yOf(p.v), t: p.t, v: p.v, source: p.source }));
-        // Lưới ngang 4 mức + nhãn giá trị trục Y.
-        let grid = "";
-        for (let g = 0; g <= 3; g++) {
-          const gv = lo + ((hi - lo) * g) / 3;
-          const gy = yOf(gv);
-          grid += `<line x1="${padL}" y1="${gy.toFixed(1)}" x2="${W - padR}" y2="${gy.toFixed(1)}" stroke="rgba(148,163,184,.16)" stroke-width="1"/>`
-            + `<text x="${padL - 7}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#8b93a7">${fmtNum(Math.round(gv))}</text>`;
-        }
-        // Đường cong mượt Catmull-Rom -> Bézier + vùng tô gradient dưới đường.
-        let areaPath = "", linePath = "";
-        if (coords.length >= 2) {
-          const P = coords;
-          let d = `M ${P[0].x.toFixed(1)} ${P[0].y.toFixed(1)}`;
-          for (let i = 0; i < P.length - 1; i++) {
-            const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
-            const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
-            const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
-            d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-          }
-          const baseY = (padT + plotH).toFixed(1);
-          areaPath = `<path d="${d} L ${P[P.length - 1].x.toFixed(1)} ${baseY} L ${P[0].x.toFixed(1)} ${baseY} Z" fill="url(#followAreaGrad)" stroke="none"/>`;
-          linePath = `<path d="${d}" fill="none" stroke="url(#followLineGrad)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
-        }
-        // Chấm + nhãn: thưa dần khi nhiều mốc để không chồng chữ (tối đa ~6
-        // nhãn thời gian; nhãn giá trị luôn hiện ở mốc đầu/cuối và cực trị).
-        const n = coords.length;
-        const step = Math.max(1, Math.ceil(n / 6));
-        const extremeIdx = new Set([0, n - 1, values.indexOf(vMax), values.indexOf(vMin)]);
-        const anchorFor = (i) => (n === 1 ? "middle" : i === 0 ? "start" : i === n - 1 ? "end" : "middle");
-        const dots = coords.map((c, i) => {
-          const showValue = n <= 8 || extremeIdx.has(i) || i % step === 0;
-          const showTime = i % step === 0 || i === n - 1;
-          const timeLabel = `${String(c.t.getHours()).padStart(2, "0")}:${String(c.t.getMinutes()).padStart(2, "0")} · ${c.t.getDate()}/${c.t.getMonth() + 1}`;
-          return (showValue ? `<text x="${c.x.toFixed(1)}" y="${(c.y - 10).toFixed(1)}" text-anchor="${anchorFor(i)}" font-size="11.5" font-weight="600" fill="#e7e9f2">${fmtNum(c.v)}</text>` : "")
-            + `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="#7c3aed" stroke="#ffffff" stroke-width="2"><title>${escapeHtml(fmtWhen(c.t.toISOString()))} — ${fmtNum(c.v)} follow (${escapeHtml(c.source)})</title></circle>`
-            + (showTime ? `<text x="${c.x.toFixed(1)}" y="${H - 8}" text-anchor="${anchorFor(i)}" font-size="10.5" fill="#8b93a7">${timeLabel}</text>` : "");
-        }).join("");
-        return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;" role="img" aria-label="Biểu đồ đường tăng trưởng follow" xmlns="http://www.w3.org/2000/svg">`
-          + `<defs><linearGradient id="followLineGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#a78bfa"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#ec4899"/></linearGradient>`
-          + `<linearGradient id="followAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c3aed" stop-opacity=".35"/><stop offset="1" stop-color="#7c3aed" stop-opacity="0"/></linearGradient></defs>`
-          + `${grid}${areaPath}${linePath}${dots}</svg>`;
-      }
       async function loadChannels() {
         fillNichePresets();
         if (channelPlatform !== "tiktok") return;
@@ -10400,15 +10329,6 @@
           $("#channelTotalViews").textContent = latest ? fmtNum(latest.total_views) : "-";
           $("#channelFollowersAt").textContent = latest ? `Mốc gần nhất: ${fmtWhen(latest.created_at)} · nguồn ${latest.source}` : "Chưa có mốc nào";
           if (latest && !$("#channelNameInput").value) $("#channelNameInput").value = latest.channel_name || "";
-          const chart = $("#channelChart");
-          const chrono = [...snaps].reverse();
-          if (chrono.length) {
-            chart.innerHTML = buildFollowChartSvg(chrono);
-            $("#channelChartNote").textContent = `Từ ${fmtNum(chrono[0].followers)} → ${fmtNum(chrono[chrono.length - 1].followers)} follow qua ${chrono.length} mốc ghi.`;
-          } else {
-            chart.innerHTML = "";
-            $("#channelChartNote").textContent = "Chưa có dữ liệu — nhập mốc đầu tiên ở form bên dưới hoặc bấm Reload data.";
-          }
           $("#channelSnapshotList").innerHTML = snaps.length ? snaps.map((s) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span class="pill">${escapeHtml(s.source)}</span><span class="tiny">${fmtWhen(s.created_at)}</span><span class="tiny">Follow <b>${fmtNum(s.followers)}</b> · Video ${fmtNum(s.video_count)} · Like ${fmtNum(s.total_likes)} · View ${fmtNum(s.total_views)}</span></div>`).join("") : '<div class="empty">Chưa có mốc nào.</div>';
           // Trạng thái yêu cầu Reload đang chờ + thông báo quá hạn (mẫu chốt Mục 1).
           const reqData = await api("/api/claude-requests?kind=channel_reload");
