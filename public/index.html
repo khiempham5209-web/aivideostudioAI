@@ -3323,7 +3323,7 @@
             <div class="panel-head">
               <div><h3>📊 Vận hành tổng hợp</h3><p class="tiny">Dashboard tổng hợp của plan: Kênh → AFF → Story → Shop → Ngách → Kho, kèm biểu đồ. Mục chưa có số sẽ ghi rõ “chưa có dữ liệu”.</p></div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
-                <div class="segmented" id="opsRangePicker">
+                <div class="segmented" id="opsRangePicker" style="grid-template-columns:repeat(4,minmax(0,1fr));min-width:290px;">
                   <button type="button" data-range="day">Ngày</button>
                   <button class="active" type="button" data-range="week">Tuần</button>
                   <button type="button" data-range="month">Tháng</button>
@@ -11646,7 +11646,7 @@
           return `<span class="tiny">${win.label} — chưa đủ 2 mốc số liệu trong kỳ này để vẽ xu hướng. Chọn kỳ dài hơn hoặc bấm Reload data ở Quản lý kênh để ghi thêm mốc.</span>`;
         }
         const labelEvery = milestones.length <= 14 ? 1 : (milestones.length <= 22 ? 2 : 3);
-        const W = 640, H = 92, padT = 30, padB = 8, padL = 8, padR = 10;
+        const W = 640, H = 74, padT = 28, padB = 6, padL = 8, padR = 10;
         const X = (i) => padL + (W - padL - padR) * i / Math.max(1, milestones.length - 1);
         const metrics = [
           { label: "Follow", field: "followers", color: "#7c3aed" },
@@ -11676,10 +11676,10 @@
             svg += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${show ? 3 : 2}" fill="${m.color}" opacity="${show ? 1 : 0.55}"/>`;
             if (show) {
               const anchor = i === 0 ? "start" : (i === fill.length - 1 ? "end" : "middle");
-              svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 14).toFixed(1)}" font-size="11.5" font-weight="700" fill="${m.color}" text-anchor="${anchor}">${fmtShortNum(v)}</text>`;
+              svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 13).toFixed(1)}" font-size="11" font-weight="700" fill="${m.color}" text-anchor="${anchor}">${fmtShortNum(v)}</text>`;
               if (i > 0 && fill[i - 1]) {
                 const pct = (v - fill[i - 1]) / fill[i - 1] * 100;
-                svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 3).toFixed(1)}" font-size="10" fill="${pct >= 0 ? "#16a34a" : "#dc2626"}" text-anchor="${anchor}">${fmtDeltaPct(pct)}</text>`;
+                svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 3).toFixed(1)}" font-size="9.5" fill="${pct >= 0 ? "#16a34a" : "#dc2626"}" text-anchor="${anchor}">${fmtDeltaPct(pct)}</text>`;
               }
             }
           });
@@ -11688,9 +11688,9 @@
           const d = last - first;
           const pctTotal = first ? d / first * 100 : 0;
           const up = d >= 0;
-          return `<div style="display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.25);">`
-            + `<div style="width:118px;flex:none;"><div class="tiny" style="font-weight:700;color:${m.color};">${m.label}</div>`
-            + `<div style="font-size:19px;font-weight:800;line-height:1.15;">${fmtNum(last)}</div>`
+          return `<div style="display:flex;align-items:center;gap:12px;padding:4px 0;border-bottom:1px solid rgba(127,127,127,.25);">`
+            + `<div style="width:104px;flex:none;"><div class="tiny" style="font-weight:700;color:${m.color};">${m.label}</div>`
+            + `<div style="font-size:17px;font-weight:800;line-height:1.15;">${fmtNum(last)}</div>`
             + `<div class="tiny" style="color:${up ? "#16a34a" : "#dc2626"};font-weight:700;">${up ? "▲ +" : "▼ "}${fmtNum(d)} (${fmtDeltaPct(pctTotal)} cả kỳ)</div></div>`
             + `<div style="flex:1;min-width:0;">${svg}</div></div>`;
         }).join("");
@@ -11701,9 +11701,11 @@
           const tf = i === 0 ? "translateX(0)" : (i === milestones.length - 1 ? "translateX(-100%)" : "translateX(-50%)");
           return `<span style="position:absolute;left:${left.toFixed(1)}%;transform:${tf};white-space:nowrap;">${fmtDay(ms.created_at)}</span>`;
         }).join("");
+        // Chữ ngày dưới mốc: to dễ đọc khi ít mốc, tự nhỏ dần khi mốc dày.
+        const axisFont = milestones.length <= 14 ? 12.5 : (milestones.length <= 22 ? 11.5 : 10.5);
         return `<span class="tiny" style="font-weight:700;">${win.label} · ${milestones.length} mốc</span>`
-          + rows
-          + `<div class="tiny" style="position:relative;height:16px;margin-left:130px;opacity:.65;">${axis}</div>`;
+          + `<div style="max-width:920px;">` + rows
+          + `<div style="position:relative;height:18px;margin-left:116px;opacity:.7;font-size:${axisFont}px;">${axis}</div></div>`;
       }
       function fmtDay(iso) { try { return new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" }); } catch { return ""; } }
       function fmtPct(x) { return Number(x).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + "%"; }
