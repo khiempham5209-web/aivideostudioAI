@@ -5790,6 +5790,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
           ? ((body as { productRules: string }).productRules.trim() || null)
           : undefined,
+        theme_colors: (() => {
+          // Custom UI theme colors (JSON string from Cài đặt → Giao diện).
+          // Accept only a string that parses as JSON; anything else leaves
+          // the stored value untouched. Empty string clears back to null
+          // (built-in defaults).
+          const raw = (body as { themeColors?: unknown }).themeColors;
+          if (typeof raw !== "string") return undefined;
+          const trimmed = raw.trim();
+          if (!trimmed) return null;
+          try { JSON.parse(trimmed); } catch { return undefined; }
+          return trimmed;
+        })(),
       });
       sendJson(res, 200, { ok: true, settings });
       return;
