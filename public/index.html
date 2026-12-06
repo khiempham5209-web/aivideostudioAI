@@ -1441,6 +1441,23 @@
         border-top: 1px solid var(--line);
       }
 
+      /* Settings modal only: wide on desktop, near-fullscreen on small screens.
+         Other modals keep the generic .modal sizing above. */
+      #settingsModal .modal {
+        width: min(980px, 95vw);
+        max-height: 92vh;
+      }
+
+      @media (max-width: 700px) {
+        #settingsModal {
+          padding: 8px;
+        }
+        #settingsModal .modal {
+          width: 100%;
+          max-height: 94vh;
+        }
+      }
+
       .toast {
         position: fixed;
         right: 18px;
