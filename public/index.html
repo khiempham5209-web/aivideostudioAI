@@ -2686,6 +2686,9 @@
                     <div class="segmented" id="affiliateDurationChips"><button type="button" data-sec="24">24s</button><button type="button" data-sec="30" class="active">30s</button><button type="button" data-sec="45">45s</button><button type="button" data-sec="60">60s</button></div>
                   </div>
                   <p class="tiny" id="affiliateDurationHint" style="margin-top:4px;">30s ≈ 4-6 cảnh.</p>
+                  <label style="margin-top:8px;display:block;">Tốc độ đọc voice</label>
+                  <div class="segmented" id="affiliateVoiceSpeedChips" style="grid-template-columns:repeat(4,minmax(0,1fr));"><button type="button" data-speed="1">1,0</button><button type="button" data-speed="1.1">1,1</button><button type="button" data-speed="1.25" class="active">1,25</button><button type="button" data-speed="1.4">1,4</button></div>
+                  <p class="tiny" id="affiliateVoiceSpeedHint" style="margin-top:4px;"></p>
                   <label style="margin-top:8px;display:block;">Đăng ở đâu?</label>
                   <div class="segmented" id="platformPicker"><button class="active" type="button" data-platform="generic">Chung</button><button type="button" data-platform="tiktok_shop">TikTok Shop</button><button type="button" data-platform="shopee_aff">Shopee</button></div>
                   <p class="tiny" style="margin-top:4px;">CTA cuối video sẽ đổi theo nền tảng: TikTok Shop mời xem "sản phẩm gắn dưới video", Shopee mời "xem giá trên Shopee".</p>
@@ -6291,6 +6294,25 @@
         const high = Math.max(low, Math.round(sec / 5));
         hint.textContent = `${sec}s ≈ ${low}-${high} cảnh.`;
         $$("#affiliateDurationChips button").forEach((b) => b.classList.toggle("active", Number(b.dataset.sec) === sec));
+        updateAffiliateVoiceSpeedHint();
+      }
+
+      // Tốc độ đọc chọn ngay trong form tạo AFF (mặc định 1,25 — nhịp bán
+      // hàng thường dùng). Kịch bản được viết theo cặp (độ dài × tốc độ):
+      // số từ mục tiêu = giây × 2,5 từ/giây × tốc độ, nên voice ra đúng
+      // độ dài video. Chọn ở đây cũng đồng bộ thanh tốc độ màn Giọng đọc.
+      function affiliateVoiceSpeedValue() {
+        const active = $("#affiliateVoiceSpeedChips .active");
+        const v = Number(active?.dataset.speed || 0);
+        return v > 0 ? v : 1.25;
+      }
+      function updateAffiliateVoiceSpeedHint() {
+        const hint = $("#affiliateVoiceSpeedHint");
+        if (!hint) return;
+        const sec = affiliateDurationSecValue();
+        const speed = affiliateVoiceSpeedValue();
+        const words = Math.round(sec * 2.5 * speed);
+        hint.textContent = `Video ${sec}s + tốc độ ${String(speed).replace(".", ",")} → kịch bản khoảng ${words} từ, voice đọc ra đủ ${sec} giây.`;
       }
 
       function activeDurationSec() {
@@ -9526,6 +9548,13 @@
         updateAffiliateDurationHint();
         updateCreatePreview();
       });
+      $("#affiliateVoiceSpeedChips")?.addEventListener("click", (e) => {
+        if (e.target.tagName !== "BUTTON") return;
+        $$("#affiliateVoiceSpeedChips button").forEach((b) => b.classList.toggle("active", b === e.target));
+        // Đồng bộ thanh tốc độ màn Giọng đọc để lúc tạo voice khớp lựa chọn.
+        if ($("#speed")) { $("#speed").value = e.target.dataset.speed; updateVoiceSliderLabels(); }
+        updateAffiliateVoiceSpeedHint();
+      });
       updateAffiliateDurationHint();
       $("#createProductSelect")?.addEventListener("change", () => {
         $("#conceptWizardList").style.display = "none";
@@ -10081,7 +10110,7 @@
             prompt: promptValue,
             voiceId: state.selectedVoiceId,
             voice2Id: activeVoice2Id(),
-            voiceSpeed: Number($("#speed").value),
+            voiceSpeed: mode === "affiliate" ? affiliateVoiceSpeedValue() : Number($("#speed").value),
             ratio: activeRatio(),
             durationSec: activeDurationSec(),
             durationMode: activeDurationMode(),
