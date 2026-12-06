@@ -11035,9 +11035,25 @@
         sel.value = current;
       }
 
+      // Khóa chống gửi trùng phía giao diện: cùng một lệnh (kind + nội
+      // dung) đang bay thì các lần bấm tiếp theo dùng chung kết quả của
+      // lần đầu, không bắn thêm POST. Giữ khóa thêm 2 giây sau khi xong
+      // để cú bấm "tưởng lag" ngay sau phản hồi cũng không sinh lệnh đôi.
+      // (Máy chủ còn một lớp chống trùng nữa cho chắc.)
+      const claudeRequestInFlight = new Map();
       async function createClaudeRequest(kind, payload) {
-        const data = await api("/api/claude-requests", { method: "POST", body: JSON.stringify({ kind, payload }) });
-        return data.request;
+        const key = kind + ":" + JSON.stringify(payload || {});
+        if (claudeRequestInFlight.has(key)) return claudeRequestInFlight.get(key);
+        const promise = (async () => {
+          const data = await api("/api/claude-requests", { method: "POST", body: JSON.stringify({ kind, payload }) });
+          return data.request;
+        })();
+        claudeRequestInFlight.set(key, promise);
+        try {
+          return await promise;
+        } finally {
+          setTimeout(() => claudeRequestInFlight.delete(key), 2000);
+        }
       }
       /* ---------- Lịch sử giao việc cho Muse + dòng chờ dưới form ----------
          Trước đây mỗi form giao việc (Tìm ngách / Nội dung) render cả danh
@@ -11084,8 +11100,26 @@
         if (!box) return;
         try {
           const data = await api(`/api/claude-requests?kind=${kind}`);
-          const pending = (data.requests || []).filter((r) => r.status === "pending").length;
-          box.innerHTML = `<span class="pill" style="background:${pending ? "#f59e0b" : "rgba(127,127,127,.28)"};color:${pending ? "#1f2937" : "inherit"};">⏳ Đang chờ Muse xử lý: ${pending} yêu cầu</span><button class="btn" type="button" data-goto-history>🕘 Xem lịch sử →</button>`;
+          const requests = data.requests || [];
+          const pending = requests.filter((r) => r.status === "pending").length;
+          // Trạng thái sống ngay dưới form: đang chờ → pill vàng; không
+          // còn chờ → hiện kết quả của lần giao gần nhất (xong/lỗi + ghi
+          // chú của Muse), để người dùng không phải đoán lệnh đã tới đâu.
+          const newest = requests.length
+            ? [...requests].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))[0]
+            : null;
+          const noteOf = (r) => (r && r.result_note ? ": " + escapeHtml(String(r.result_note).slice(0, 90)) : "");
+          let pill;
+          if (pending) {
+            pill = `<span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Đang chờ Muse xử lý: ${pending} yêu cầu</span>`;
+          } else if (newest && newest.status === "done") {
+            pill = `<span class="pill ok">✅ Muse đã xử lý xong${noteOf(newest)}</span>`;
+          } else if (newest && newest.status === "failed") {
+            pill = `<span class="pill warn">❌ Lần giao gần nhất bị lỗi${noteOf(newest)}</span>`;
+          } else {
+            pill = `<span class="pill" style="background:rgba(127,127,127,.28);">Chưa có yêu cầu nào đang chờ</span>`;
+          }
+          box.innerHTML = pill + `<button class="btn" type="button" data-goto-history>🕘 Xem lịch sử →</button>`;
           box.querySelector("[data-goto-history]")?.addEventListener("click", () => switchWarehouseTab("history"));
         } catch { /* dòng chờ là phụ, lỗi thì bỏ qua */ }
       }
@@ -11670,7 +11704,15 @@
             ? `<span class="tiny">Follow: <b>${fmtNum(latest.followers)}</b> · Video: <b>${fmtNum(latest.video_count)}</b> · Like: <b>${fmtNum(latest.total_likes)}</b> · View: <b>${fmtNum(latest.total_views)}</b></span><span class="tiny">Tăng follow trong kỳ: <b>${growth == null ? "chưa đủ 2 mốc để tính" : (growth >= 0 ? "+" : "") + fmtNum(growth)}</b> · Mốc gần nhất: ${fmtWhen(latest.created_at)} (${escapeHtml(latest.source || "")})</span>`
             : "";
           const chrono = snaps ? [...snaps].reverse() : [];
-          const chart = chrono.length ? opsVChart(chrono.map((s) => ({ label: fmtDay(s.created_at), value: s.followers || 0 })), "#7c3aed") : "";
+          // Bốn biểu đồ theo từng mốc đã ghi: Follow · Video · Like · View
+          // (trước đây chỉ có Follow — thiếu 3 chỉ số còn lại).
+          const metricChart = (label, field, color) => chrono.length
+            ? `<span class="tiny" style="font-weight:700;">${label}</span>` + opsVChart(chrono.map((s) => ({ label: fmtDay(s.created_at), value: s[field] ?? 0 })), color)
+            : "";
+          const chart = metricChart("Follow", "followers", "#7c3aed")
+            + metricChart("Video", "video_count", "#2563eb")
+            + metricChart("Like", "total_likes", "#db2777")
+            + metricChart("View", "total_views", "#059669");
           channelHtml = head + chart;
         } else channelHtml = noData;
 
@@ -12753,8 +12795,7 @@
       let desktopEventsStarted = false;
       function initDesktopEvents() {
         if (desktopEventsStarted) return;
-        const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname) || location.hostname.endsWith(".videostudioai");
-        if (!isLocal || typeof EventSource === "undefined") return;
+        if (typeof EventSource === "undefined") return;
         desktopEventsStarted = true;
         let refreshTimer = 0;
         const scheduleRefresh = () => {
@@ -12767,10 +12808,25 @@
               for (const kind of Object.keys(REQUEST_PENDING_LINES)) {
                 await renderRequestPendingLine(kind).catch(() => {});
               }
+              // MỌI màn hình đang mở mà hiển thị dữ liệu Muse trả về đều
+              // phải tự vẽ lại tại chỗ — trước đây sót trang Quản lý kênh
+              // (kết quả về, thông báo hiện, mà số liệu + banner "đang
+              // chờ" đứng yên, phải chuyển tab mới thấy). Nay: trang kênh,
+              // segment Lịch sử, khối Thống kê — cái nào đang hiện thì
+              // nạp lại cái đó.
+              const activePage = document.querySelector("section.page.active")?.id || "";
+              if (activePage === "channels") await loadChannels().catch(() => {});
+              const historyPanel = $("#requestHistoryTabPanel");
+              if (historyPanel && historyPanel.style.display === "block") await loadRequestHistory().catch(() => {});
+              const opsPanel = $("#opsPanel");
+              if (opsPanel && opsPanel.offsetParent !== null) await loadOpsStats().catch(() => {});
               toast("🔄 Muse vừa trả kết quả mới — app đã tự cập nhật.");
             } catch { /* lần tín hiệu sau sẽ thử lại */ }
           }, 800);
         };
+        // Nghe tín hiệu ở cả bản exe lẫn bản web: máy chủ phát tín hiệu
+        // cho mọi trang đang mở của chính nó, nên kết quả Muse trả về
+        // cập nhật tại chỗ ở bất cứ đâu người dùng đang đứng.
         const source = new EventSource("/api/desktop/events-local");
         source.addEventListener("data-changed", scheduleRefresh);
       }
