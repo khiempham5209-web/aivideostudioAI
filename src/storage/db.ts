@@ -1595,30 +1595,74 @@ export async function loadPostgresIntoSqlite() {
  * last boot restore had loaded, so exe-filed requests sat invisible in
  * Postgres until the web backend happened to restart.
  */
-export async function mergeBridgeTablesFromPostgres(): Promise<void> {
+let mergeInFlight: Promise<void> | null = null;
+
+export function mergeBridgeTablesFromPostgres(): Promise<void> {
+  if (!pgPool) return Promise.resolve();
+  // Coalesce: overlapping triggers (bridge reads, chat checks, desktop
+  // events) share ONE running merge instead of stacking full passes.
+  if (mergeInFlight) return mergeInFlight;
+  mergeInFlight = doMergeBridgeTablesFromPostgres().finally(() => {
+    mergeInFlight = null;
+  });
+  return mergeInFlight;
+}
+
+async function doMergeBridgeTablesFromPostgres(): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
   const tables = ["claude_requests", "projects", "products", "scenes", "channel_snapshots"] as const;
+  const fetched: Array<{ table: string; rows: DbRow[] }> = [];
   for (const table of tables) {
-    let rows: DbRow[];
     try {
-      rows = (await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[];
+      fetched.push({ table, rows: (await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[] });
     } catch (error) {
       console.warn(
         `Bridge merge: Postgres table "${table}" unavailable — keeping local rows. ` +
           `Cause: ${error instanceof Error ? error.message : String(error)}`,
       );
-      continue;
     }
-    for (const row of rows) {
-      const id = row.id;
-      if (id === undefined || id === null) continue;
-      const local = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`).get(id) as { updated_at?: unknown } | undefined;
-      if (local && row.updated_at != null && local.updated_at != null && String(local.updated_at) > String(row.updated_at)) continue;
-      const cols = Object.keys(row);
-      const placeholders = cols.map(() => "?").join(", ");
-      db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).run(...cols.map((col) => row[col]));
+  }
+  // ALL writes in ONE transaction. The SQLite driver is synchronous, so
+  // the previous row-by-row writes outside a transaction froze the event
+  // loop for 10–20 seconds per merge on the desktop (thousands of
+  // individually-synced disk writes): the whole local server stopped
+  // answering — chat status, history, settings all hung and it looked
+  // exactly like a lost Supabase connection. One transaction = one disk
+  // sync at commit; the merge drops to tens of milliseconds.
+  db.exec("BEGIN");
+  try {
+    for (const { table, rows } of fetched) {
+      if (!rows.length) continue;
+      const cols = Object.keys(rows[0]);
+      const selectLocal = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`);
+      const upsert = db.prepare(
+        `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+      );
+      for (const row of rows) {
+        const id = row.id;
+        if (id === undefined || id === null) continue;
+        const local = selectLocal.get(id) as { updated_at?: unknown } | undefined;
+        if (local && row.updated_at != null && local.updated_at != null && String(local.updated_at) > String(row.updated_at)) continue;
+        const rowCols = Object.keys(row);
+        if (rowCols.length === cols.length && rowCols.every((col, i) => col === cols[i])) {
+          upsert.run(...cols.map((col) => row[col]));
+        } else {
+          db.prepare(
+            `INSERT OR REPLACE INTO ${table} (${rowCols.join(", ")}) VALUES (${rowCols.map(() => "?").join(", ")})`,
+          ).run(...rowCols.map((col) => row[col]));
+        }
+      }
     }
+    db.exec("COMMIT");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Nothing to roll back (e.g. BEGIN itself failed) — surface the
+      // original error either way.
+    }
+    throw error;
   }
 }
 
