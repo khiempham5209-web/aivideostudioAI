@@ -2740,7 +2740,10 @@
           </div>
           <div class="panel">
             <div class="panel-head"><div><h3 id="scriptTitle">Tiêu đề: Hành trình trở thành Chiến binh Rồng</h3><p class="tiny" id="scriptHook">Hook: Po trở lại trong một câu chuyện vừa hài vừa cảm xúc.</p></div><span class="pill" id="sceneCount">0 scene</span></div>
-            <div class="panel-body"><div class="scene-list" id="sceneList"></div></div>
+            <div class="panel-body field-stack">
+              <div class="empty" id="scriptDurationEstimate" style="text-align:left;">⏱️ Ước tính thời lượng voice: chưa có kịch bản.</div>
+              <div class="scene-list" id="sceneList"></div>
+            </div>
           </div>
         </section>
 
@@ -8668,10 +8671,44 @@
         renderEditorWorkspace();
       }
 
+      // Ước tính thời lượng voice từ kịch bản: tiếng Việt đọc ~2,5 từ/giây
+      // ở tốc độ 1,0 (đã gồm nhịp ngắt tự nhiên). Độ dài = số từ ÷ (2,5 ×
+      // tốc độ đọc) — viết kịch bản theo cặp (mục tiêu × tốc độ) thì voice
+      // ra đúng độ dài video mong muốn, không hụt/lố vài giây.
+      const VOICE_WORDS_PER_SEC = 2.5;
+      function estimateVoiceSeconds(text, speed) {
+        const words = String(text || "").trim().split(/\s+/).filter(Boolean).length;
+        return { words, seconds: words / (VOICE_WORDS_PER_SEC * (speed > 0 ? speed : 1)) };
+      }
+      function fmtDuration(sec) {
+        const s = Math.round(sec);
+        return s >= 60 ? `${Math.floor(s / 60)} phút ${String(s % 60).padStart(2, "0")} giây` : `${s} giây`;
+      }
+      function updateScriptDurationEstimate() {
+        const el = $("#scriptDurationEstimate");
+        if (!el) return;
+        const text = (state.scenes || []).map((s) => s.voice_text || "").join(" ");
+        const speed = Number($("#speed")?.value) || state.activeProject?.voice_speed || 1;
+        const { words, seconds } = estimateVoiceSeconds(text, speed);
+        if (!words) { el.textContent = "⏱️ Ước tính thời lượng voice: chưa có kịch bản."; return; }
+        const target = state.activeProject?.target_duration_sec || 0;
+        let tail = "";
+        if (target > 0) {
+          const diff = seconds - target;
+          const wordDiff = Math.round(Math.abs(diff) * VOICE_WORDS_PER_SEC * speed);
+          tail = Math.abs(diff) <= 2
+            ? ` · 🎯 Mục tiêu ${target} giây — khớp đẹp.`
+            : diff < 0
+              ? ` · 🎯 Mục tiêu ${target} giây — đang hụt ~${fmtDuration(-diff)}, thêm khoảng ${wordDiff} từ nữa là đủ.`
+              : ` · 🎯 Mục tiêu ${target} giây — đang lố ~${fmtDuration(diff)}, cắt khoảng ${wordDiff} từ hoặc tăng tốc độ đọc.`;
+        }
+        el.textContent = `⏱️ Ước tính thời lượng voice: ~${fmtDuration(seconds)} (${words} từ, tốc độ đọc ${String(speed).replace(".", ",")})${tail}`;
+      }
       function renderScenes(scenes) {
         state.scenes = scenes || [];
         const rows = scenes.map((s, i) => ({ ...s, label: `Scene ${i + 1}` }));
         $("#sceneCount").textContent = `${rows.length} scene`;
+        updateScriptDurationEstimate();
         $("#sceneList").innerHTML = "";
         renderTimelineScenes(rows);
         if ($("#workflowStatus")) {
@@ -8889,7 +8926,7 @@
 
         updateAdhocVoiceUsingLabel();
       }
-      $("#speed")?.addEventListener("input", updateVoiceSliderLabels);
+      $("#speed")?.addEventListener("input", () => { updateVoiceSliderLabels(); updateScriptDurationEstimate(); });
       $("#pitch")?.addEventListener("input", updateVoiceSliderLabels);
       $("#volume")?.addEventListener("input", updateVoiceSliderLabels);
       $("#voiceFilterToggleButton")?.addEventListener("click", () => {
@@ -9961,6 +9998,11 @@
             originalUrl: product?.original_url || "",
             platform: payload.platform || "generic",
             durationSec: payload.durationSec,
+            // Muse viết kịch bản theo cặp (độ dài mục tiêu × tốc độ đọc):
+            // targetWords = durationSec × 2,5 từ/giây × tốc độ — voice ra
+            // đúng độ dài video, không hụt/lố vài giây.
+            voiceSpeed: payload.voiceSpeed || 1,
+            targetWords: payload.durationSec ? Math.round(payload.durationSec * 2.5 * (payload.voiceSpeed || 1)) : null,
             prompt: payload.prompt || "",
           });
           await loadProjects();
