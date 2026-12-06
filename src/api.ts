@@ -3753,10 +3753,13 @@ function opsRangeStart(range: string): number {
   }
 }
 
-async function computeOpsStatsPayload(ownerEmail: string, range: string) {
+async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?: { fromMs: number; toMs: number }) {
   const user = { email: ownerEmail };
-  const start = opsRangeStart(range);
-  const inRange = (iso: string) => new Date(iso).getTime() >= start;
+  // Khoảng tùy chọn (từ ngày → đến ngày) dùng chung một cửa sổ [start, end]
+  // cho mọi số "trong kỳ"; các kỳ có sẵn kết thúc ở hiện tại như trước.
+  const start = custom ? custom.fromMs : opsRangeStart(range);
+  const end = custom ? custom.toMs : Number.POSITIVE_INFINITY;
+  const inRange = (iso: string) => { const t = new Date(iso).getTime(); return t >= start && t <= end; };
 
   const products = listProducts(user.email);
   const mainProducts = products.filter((p) => p.approval_state !== "pending");
@@ -3779,9 +3782,12 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string) {
     const latest = rows[0];
     latestByPlatform[platform] = latest;
     const inRangeRows = rows.filter((s) => inRange(s.created_at));
-    if (inRangeRows.length && latest.followers !== null) {
+    if (inRangeRows.length) {
+      // Tăng follow TRONG cửa sổ: mốc mới nhất trong kỳ trừ mốc cũ nhất
+      // trong kỳ (kỳ có sẵn kết thúc ở hiện tại nên bằng số cũ).
+      const newest = inRangeRows[0].followers;
       const base = inRangeRows[inRangeRows.length - 1].followers;
-      growthByPlatform[platform] = base !== null ? latest.followers - base : null;
+      growthByPlatform[platform] = newest !== null && base !== null ? newest - base : null;
     } else {
       growthByPlatform[platform] = null;
     }
@@ -3908,6 +3914,20 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
   const rangeParam = url.searchParams.get("range") ?? "";
   const range = (OPS_RANGES as readonly string[]).includes(rangeParam) ? rangeParam : "week";
   const fresh = url.searchParams.get("fresh") === "1";
+  if (rangeParam === "custom") {
+    // Khoảng tùy chọn: client gửi mốc epoch ms theo giờ máy của người dùng.
+    // Không qua cache (cache chỉ có 4 kỳ cố định) — tính trực tiếp.
+    const fromMs = Number(url.searchParams.get("from"));
+    const toMs = Number(url.searchParams.get("to"));
+    const MAX_SPAN = 5 * 365 * 24 * 3600 * 1000;
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs || toMs - fromMs > MAX_SPAN) {
+      sendJson(res, 400, { ok: false, error: "Khoảng thời gian tùy chọn không hợp lệ." });
+      return;
+    }
+    const payload = await computeOpsStatsPayload(user.email, "custom", { fromMs, toMs });
+    sendJson(res, 200, { ...payload, cached: false, computedAt: new Date().toISOString(), windowFrom: fromMs, windowTo: toMs });
+    return;
+  }
   if (!fresh) {
     const cached = getStatsCache(user.email, range);
     if (cached) {
