@@ -12666,9 +12666,40 @@
         }
       }
 
+      // Push channel, page half (desktop build only): subscribe to the
+      // local backend's event stream. The local backend merges Muse's
+      // newest results BEFORE re-emitting, so when "data-changed" lands
+      // here the fresh rows are already local and a plain list reload
+      // shows them. EventSource reconnects on its own if the line drops.
+      let desktopEventsStarted = false;
+      function initDesktopEvents() {
+        if (desktopEventsStarted) return;
+        const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname) || location.hostname.endsWith(".videostudioai");
+        if (!isLocal || typeof EventSource === "undefined") return;
+        desktopEventsStarted = true;
+        let refreshTimer = 0;
+        const scheduleRefresh = () => {
+          window.clearTimeout(refreshTimer);
+          refreshTimer = window.setTimeout(async () => {
+            try {
+              await loadProducts().catch(() => {});
+              await loadProjects().catch(() => {});
+              await loadContentQueue().catch(() => {});
+              for (const kind of Object.keys(REQUEST_PENDING_LINES)) {
+                await renderRequestPendingLine(kind).catch(() => {});
+              }
+              toast("🔄 Muse vừa trả kết quả mới — app đã tự cập nhật.");
+            } catch { /* lần tín hiệu sau sẽ thử lại */ }
+          }, 800);
+        };
+        const source = new EventSource("/api/desktop/events-local");
+        source.addEventListener("data-changed", scheduleRefresh);
+      }
+
       function wireDesktopConnectButton() {
         const button = $("#desktopConnectButton");
         if (button) button.addEventListener("click", openDesktopConnectPage);
+        initDesktopEvents();
 
         // Always available in the profile menu when running the desktop
         // build — not just before first login — so re-syncing (e.g. after a
