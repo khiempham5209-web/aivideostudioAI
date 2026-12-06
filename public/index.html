@@ -3455,6 +3455,15 @@
       const art = ["linear-gradient(135deg,#581c87,#f97316)", "linear-gradient(135deg,#0f766e,#0f172a)", "linear-gradient(135deg,#1d4ed8,#7c2d12)", "linear-gradient(135deg,#334155,#7c3aed)", "linear-gradient(135deg,#164e63,#be123c)", "linear-gradient(135deg,#713f12,#1e293b)"];
       const label = (v) => labels[v] || v || "-";
 
+      // Theme-colour state MUST be declared before ensureRuntimeControls()
+      // runs below: its injected settings block calls
+      // renderOnColorControls(), which reads themeColorsState — a `let`
+      // declared further down would still be in the temporal dead zone at
+      // that point and the ReferenceError would kill the whole script
+      // (boot splash forever). Keep these declarations up here.
+      let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
+      let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
+
       function ensureRuntimeControls() {
         if (!$("#activeProjectSelect")) {
           $("#headerSearchWrap").insertAdjacentHTML("afterend", `<select id="activeProjectSelect" class="search" style="width:min(360px,30vw);"><option value="">Chưa chọn dự án</option></select>`);
@@ -4633,8 +4642,8 @@
          The --purple/--purple-2/--pink aliases are defined on body for
          the same reason (see the CSS comment near :root). */
       const THEME_COLOR_KEYS = ["accent", "bg", "text", "line", "panel", "tag"];
-      let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
-      let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
+      // themeColorsState / savedThemeColors are declared near the top of
+      // this script (before ensureRuntimeControls) — see the note there.
 
       function cloneThemeColors(value) {
         return {
