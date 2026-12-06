@@ -11396,6 +11396,7 @@
             <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
+              <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
             </span></div>
             <div class="panel-body field-stack">
@@ -11536,6 +11537,15 @@
           if (!found) { toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang."); return; }
           selectProject(found, { skipPageSwitch: true });
           switchPage("timeline");
+        }));
+        // Nút "🎙️ Tạo voice" trên thẻ dự án: áp dụng đúng dự án này rồi
+        // nhảy thẳng sang màn Giọng đọc AI — khỏi tự chuyển màn + chọn lại.
+        box.querySelectorAll("[data-open-voice]").forEach((btn) => btn.addEventListener("click", () => {
+          const found = (state.projects || []).find((p) => p.id === btn.dataset.openVoice);
+          if (!found) { toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang."); return; }
+          selectProject(found, { skipPageSwitch: true });
+          switchPage("voice");
+          toast(`Đã áp dụng dự án "${found.title || ""}" — bấm "Tạo voice MP3 từ kịch bản" để tạo voice.`);
         }));
         box.querySelectorAll("[data-part-set]").forEach((btn) => btn.addEventListener("click", async () => {
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partSet]: { status: btn.dataset.status } } }) }); await loadProductionProjects(); }
