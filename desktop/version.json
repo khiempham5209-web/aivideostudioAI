@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Bo cai moi: tu cac ban sau chi cap nhat phan thay doi (vai giay), giong doc khong phai tai lai. Trinh chinh sua video nang cap (timeline, hieu ung, keyframe, toc do, EQ, template), Quan ly AFF/Story, Chat AI, quan ly dung luong R2, Google Drive, theme mau tuy chinh, giao dien mobile, icon K.AI moi."
+  "notes": "Sua loi Chat AI tren ban desktop khong ket noi duoc (thieu cau hinh Supabase). Cap nhat chi thay phan code, vai giay."
 }
