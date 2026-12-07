@@ -1,5 +1,5 @@
 {
-  "version": "1.2.4",
+  "version": "1.2.5",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Sua lenh tu exe khong toi Muse. Dong bo on dinh hon: timeout Postgres, khoi phuc tung bang, gop 11 bang (timeline, render job...). .env.local ghi an toan + ban sao luu. Giao dien: bang Du an cua toi co tim kiem/loc/phan trang, thanh tren ghim + gio dong bo, tong sang diu, nut Reload cloud."
+  "notes": "Sua loi dong bo: khoi dong khong thay duoc du lieu tu Postgres (FOREIGN KEY) o bang users/projects/timeline/cai dat - da het, cai dat dong bo lai giua cac may. Giao dien: Du an gan day dang the chu sang (8-100 the/trang, mac dinh 20), tag doc ro o Sang/Toi, tong sang dam hon + thanh Do sang nen sang, Lich su hien ngay, thanh phan trang thong nhat."
 }

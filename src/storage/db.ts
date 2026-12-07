@@ -408,6 +408,16 @@ const DB_PATH = resolve("data", "app.db");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
+// node:sqlite turns foreign-key enforcement ON by default (Node 26 in the
+// desktop base pack). The whole data layer assumes it is OFF: the startup
+// Postgres restore replaces tables parent-first (DELETE FROM users/projects
+// while sessions/scenes/tracks still point at them) and the bridge merge
+// upserts child rows whose parent may not be local yet. With enforcement on,
+// those replaces failed with "FOREIGN KEY constraint failed" on every boot of
+// any machine with existing data, leaving users/user_settings/projects/
+// timeline_tracks/sessions stale. Child cleanup is done explicitly
+// (deleteProject etc.), so referential integrity doesn't rely on SQLite.
+db.exec("PRAGMA foreign_keys = OFF");
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
