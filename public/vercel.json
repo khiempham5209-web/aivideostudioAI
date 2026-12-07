@@ -23,6 +23,22 @@
     {
       "source": "/minan/app_studio",
       "destination": "https://aivideostudioaibackend.onrender.com/"
+    },
+    {
+      "source": "/minan/icon-192.png",
+      "destination": "https://aivideostudioaibackend.onrender.com/icon-192.png"
+    },
+    {
+      "source": "/minan/icon-512.png",
+      "destination": "https://aivideostudioaibackend.onrender.com/icon-512.png"
+    },
+    {
+      "source": "/minan/apple-touch-icon.png",
+      "destination": "https://aivideostudioaibackend.onrender.com/apple-touch-icon.png"
+    },
+    {
+      "source": "/minan/favicon-32.png",
+      "destination": "https://aivideostudioaibackend.onrender.com/favicon-32.png"
     }
   ]
 }
