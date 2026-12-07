@@ -3,7 +3,7 @@ import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import dotenv from "dotenv";
 import { generateScriptFromPrompt, generateProductFactSheet, generateProductConcepts, callGemini, DEFAULT_MODEL, type ProductFactSheet } from "./agent/prompt-to-script.js";
@@ -85,6 +85,7 @@ import {
   getProject,
   getStats,
   getPgWriteHealth,
+  getBridgeMergeHealth,
   getUser,
   getUserProject,
   getRenderJob,
@@ -3428,7 +3429,7 @@ async function handleListChannelSnapshots(req: IncomingMessage, res: ServerRespo
   // Merge first so a snapshot Muse just wrote through the bridge (web
   // backend → Postgres) is visible on the desktop's local copy at once,
   // instead of after the next sync.
-  await mergeBridgeTablesFromPostgres().catch(() => {});
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const platform = url.searchParams.get("platform") ?? undefined;
   sendJson(res, 200, { ok: true, snapshots: listChannelSnapshots(user.email, platform) });
 }
@@ -3469,7 +3470,7 @@ async function handleListClaudeRequests(req: IncomingMessage, res: ServerRespons
   // Keep the history view consistent across devices: requests filed on
   // another instance (e.g. the desktop exe) arrive via the Postgres
   // mirror — merge before listing so they show up here too.
-  await mergeBridgeTablesFromPostgres().catch(() => {});
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const kindParam = url.searchParams.get("kind") ?? undefined;
   const kind = CLAUDE_REQUEST_KINDS.includes(kindParam as never) ? (kindParam as typeof CLAUDE_REQUEST_KINDS[number]) : undefined;
   sendJson(res, 200, { ok: true, requests: listClaudeRequests(user.email, kind) });
@@ -3960,7 +3961,7 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
   if (!(await requireBridgeToken(req, res))) return;
   // Requests filed from the desktop exe reach this backend only via the
   // Postgres mirror — merge first so they are visible without a restart.
-  await mergeBridgeTablesFromPostgres().catch(() => {});
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   sendJson(res, 200, { ok: true, requests: listPendingClaudeRequests() });
 }
 
@@ -3969,7 +3970,7 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
   // Merge first: after a backend restart the local SQLite is empty until
   // the Postgres merge runs, and completing without it 404s on requests
   // that genuinely exist (hit live 2026-12-07).
-  await mergeBridgeTablesFromPostgres().catch(() => {});
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const status = body.status === "failed" ? "failed" : "done";
   const updated = updateClaudeRequest(requestId, {
@@ -4076,7 +4077,7 @@ async function handleBridgePatchProduct(req: IncomingMessage, res: ServerRespons
   if (!(await requireBridgeToken(req, res))) return;
   // The product may only exist in the Postgres mirror so far (created
   // from the desktop exe) — merge before the itemId lookup.
-  await mergeBridgeTablesFromPostgres().catch(() => {});
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const itemId = String(body.itemId ?? "").trim();
   if (!itemId) {
@@ -4174,7 +4175,7 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
   if (!(await requireBridgeToken(req, res))) return;
   // The project may have been created in the desktop exe and only exist
   // in the Postgres mirror so far — merge before the lookup.
-  await mergeBridgeTablesFromPostgres().catch(() => {});
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const project = getProject(projectId);
   if (!project) {
     sendJson(res, 404, { error: "Project not found" });
@@ -5209,13 +5210,16 @@ function startDesktopEventsConsumer() {
   const token = process.env.DEVICE_SYNC_TOKEN ?? "";
   if (IS_PRODUCTION || !token) return;
   const run = async () => {
+    let backoffMs = 5_000;
     for (;;) {
       try {
         const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/events?token=${encodeURIComponent(token)}`, {
           signal: AbortSignal.timeout(30 * 60 * 1000),
         });
         if (!resp.ok || !resp.body) throw new Error(`desktop events HTTP ${resp.status}`);
-        await mergeBridgeTablesFromPostgres().catch(() => {});
+        backoffMs = 5_000; // healthy connection — reset reconnect backoff
+        console.log("Desktop events: connected to production push channel.");
+        await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
         broadcastLocalDataChanged();
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
@@ -5229,16 +5233,24 @@ function startDesktopEventsConsumer() {
             const chunk = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 2);
             if (chunk.includes("event: data-changed")) {
-              await mergeBridgeTablesFromPostgres().catch(() => {});
+              await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
               broadcastLocalDataChanged();
             }
             idx = buffer.indexOf("\n\n");
           }
         }
-      } catch {
-        // Line dropped (network, production restart, sleep) — reconnect.
+      } catch (error) {
+        // Line dropped (network, production restart, sleep) — reconnect
+        // with backoff, but LOG it: a revoked/invalid device token used
+        // to retry silently every 5s forever, indistinguishable from
+        // "nothing changed" while pushes never arrived again.
+        console.warn(
+          `Desktop events: push channel disconnected (${error instanceof Error ? error.message : String(error)}), ` +
+            `reconnecting in ${Math.round(backoffMs / 1000)}s.`,
+        );
       }
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      backoffMs = Math.min(backoffMs * 2, 120_000);
     }
   };
   void run();
@@ -5260,39 +5272,66 @@ async function handleDesktopReceiveConfig(req: IncomingMessage, res: ServerRespo
   }
   try {
     const body = (await readJsonBody(req)) as Record<string, unknown>;
-    const str = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : "");
+    // Never overwrite a working local value with an empty string from the
+    // server payload: if a server env var is ever missing/renamed, the
+    // payload carries "" and a wholesale rewrite would silently kill
+    // e.g. DATABASE_URL — mirroring off, no error anywhere. Empty means
+    // "server has nothing to say", so keep what this machine already has.
+    const existingEnv = new Map<string, string>();
+    try {
+      const text = await readFile(resolve(".env.local"), "utf8");
+      for (const line of text.split(/\r?\n/)) {
+        const eq = line.indexOf("=");
+        if (eq > 0) existingEnv.set(line.slice(0, eq).trim(), line.slice(eq + 1));
+      }
+    } catch {
+      // No existing .env.local — first connect, nothing to preserve.
+    }
+    const str = (key: string, envKey?: string) => {
+      const value = typeof body[key] === "string" ? (body[key] as string) : "";
+      if (value) return value;
+      return envKey ? (existingEnv.get(envKey) ?? "") : "";
+    };
     const lines = [
       "APP_ENV=development",
       "NODE_ENV=development",
       `API_PORT=${PORT}`,
       "ALLOW_DEV_LOGIN=true",
-      `ALLOWED_EMAILS=${str("allowedEmails")}`,
+      `ALLOWED_EMAILS=${str("allowedEmails", "ALLOWED_EMAILS")}`,
       `APP_PUBLIC_URL=http://127.0.0.1:${PORT}`,
-      `GEMINI_API_KEY=${str("geminiApiKey")}`,
-      `GEMINI_MODEL=${str("geminiModel") || "gemini-2.5-flash"}`,
-      `OPENAI_API_KEY=${str("openaiApiKey")}`,
-      `OPENAI_MODEL=${str("openaiModel") || "gpt-4o-mini"}`,
-      `DATABASE_URL=${str("databaseUrl")}`,
-      `SUPABASE_URL=${str("supabaseUrl")}`,
-      `SUPABASE_SERVICE_ROLE_KEY=${str("supabaseServiceRoleKey")}`,
-      `EDGE_TTS_MODE=${str("edgeTtsMode") || "edge-first"}`,
-      `TTS_VOICE_NAME=${str("ttsVoiceName")}`,
-      `TTS_SPEED=${str("ttsSpeed")}`,
-      `CHANNEL_NAME=${str("channelName")}`,
-      `PRODUCT_SHEET_SYNC_URL=${str("productSheetSyncUrl")}`,
-      `PRODUCT_SHEET_SECRET=${str("productSheetSecret")}`,
-      `R2_ACCOUNT_ID=${str("r2AccountId")}`,
-      `R2_ACCESS_KEY_ID=${str("r2AccessKeyId")}`,
-      `R2_SECRET_ACCESS_KEY=${str("r2SecretAccessKey")}`,
-      `R2_BUCKET=${str("r2Bucket")}`,
-      `R2_PUBLIC_BASE_URL=${str("r2PublicBaseUrl")}`,
-      `PEXELS_API_KEY=${str("pexelsApiKey")}`,
-      `PIXABAY_API_KEY=${str("pixabayApiKey")}`,
-      `VERCEL_SHOP_DEPLOY_HOOK_URL=${str("vercelShopDeployHookUrl")}`,
+      `GEMINI_API_KEY=${str("geminiApiKey", "GEMINI_API_KEY")}`,
+      `GEMINI_MODEL=${str("geminiModel", "GEMINI_MODEL") || "gemini-2.5-flash"}`,
+      `OPENAI_API_KEY=${str("openaiApiKey", "OPENAI_API_KEY")}`,
+      `OPENAI_MODEL=${str("openaiModel", "OPENAI_MODEL") || "gpt-4o-mini"}`,
+      `DATABASE_URL=${str("databaseUrl", "DATABASE_URL")}`,
+      `SUPABASE_URL=${str("supabaseUrl", "SUPABASE_URL")}`,
+      `SUPABASE_SERVICE_ROLE_KEY=${str("supabaseServiceRoleKey", "SUPABASE_SERVICE_ROLE_KEY")}`,
+      `EDGE_TTS_MODE=${str("edgeTtsMode", "EDGE_TTS_MODE") || "edge-first"}`,
+      `TTS_VOICE_NAME=${str("ttsVoiceName", "TTS_VOICE_NAME")}`,
+      `TTS_SPEED=${str("ttsSpeed", "TTS_SPEED")}`,
+      `CHANNEL_NAME=${str("channelName", "CHANNEL_NAME")}`,
+      `PRODUCT_SHEET_SYNC_URL=${str("productSheetSyncUrl", "PRODUCT_SHEET_SYNC_URL")}`,
+      `PRODUCT_SHEET_SECRET=${str("productSheetSecret", "PRODUCT_SHEET_SECRET")}`,
+      `R2_ACCOUNT_ID=${str("r2AccountId", "R2_ACCOUNT_ID")}`,
+      `R2_ACCESS_KEY_ID=${str("r2AccessKeyId", "R2_ACCESS_KEY_ID")}`,
+      `R2_SECRET_ACCESS_KEY=${str("r2SecretAccessKey", "R2_SECRET_ACCESS_KEY")}`,
+      `R2_BUCKET=${str("r2Bucket", "R2_BUCKET")}`,
+      `R2_PUBLIC_BASE_URL=${str("r2PublicBaseUrl", "R2_PUBLIC_BASE_URL")}`,
+      `PEXELS_API_KEY=${str("pexelsApiKey", "PEXELS_API_KEY")}`,
+      `PIXABAY_API_KEY=${str("pixabayApiKey", "PIXABAY_API_KEY")}`,
+      `VERCEL_SHOP_DEPLOY_HOOK_URL=${str("vercelShopDeployHookUrl", "VERCEL_SHOP_DEPLOY_HOOK_URL")}`,
       `DEVICE_SYNC_TOKEN=${str("deviceToken")}`,
+      // This machine's identity for multi-PC task visibility; set once
+      // from the hostname, preserved across config refreshes.
+      `DEVICE_NAME=${existingEnv.get("DEVICE_NAME") || os.hostname()}`,
       "",
     ].join("\n");
-    await writeFile(resolve(".env.local"), lines, "utf8");
+    // Atomic replace with backup: a crash/power loss mid-write must not
+    // leave a truncated .env.local (config loss = silent sync death).
+    const envPath = resolve(".env.local");
+    if (existsSync(envPath)) await copyFile(envPath, `${envPath}.bak`).catch(() => {});
+    await writeFile(`${envPath}.tmp`, lines, "utf8");
+    await rename(`${envPath}.tmp`, envPath);
 
     // Seed the real display name/picture now, before the restart — otherwise
     // the first dev-login would fall back to the email-prefix placeholder.
@@ -5339,7 +5378,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
     if (req.method === "GET" && url.pathname === "/health") {
-      sendJson(res, 200, { ok: true });
+      // Sync state is part of health: a backend that answers HTTP while
+      // its Postgres mirroring/merge is broken must not look "ok" — that
+      // invisibility is what hid the 2026-12-07 missing-commands outage.
+      sendJson(res, 200, { ok: true, pgWrite: getPgWriteHealth(), bridgeMerge: getBridgeMergeHealth() });
       return;
     }
 
