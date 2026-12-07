@@ -58,17 +58,21 @@
 
       body.light {
         color-scheme: light;
-        --bg: #faf6ef;
-        --nav: #fffdf8;
-        --panel: #fffdf8;
-        --panel-2: #f2ead9;
-        --panel-3: #e9dcbf;
-        /* Borders were 0.16/0.30 alpha — panels blended into the page
-           and row dividers vanished. 0.28/0.48 keeps the warm tone but
-           makes cards, inputs and table lines actually separate. */
-        --line: rgba(101, 78, 48, 0.28);
-        --line-2: rgba(101, 78, 48, 0.48);
-        --text: #2e2118;
+        /* Soft warm paper palette (owner-approved mockup 2026-12-07):
+           the previous near-white bg/panel (#faf6ef/#fffdf8) glared and
+           washed out detail. Background is now a warm off-white, panels
+           one step lighter, borders clearly visible. Applies to both
+           Sáng and Tự động/theo hệ thống (auto resolves to body.light
+           when the OS is light). Custom theme colours are inline on
+           body and still override these. */
+        --bg: #f3efe7;
+        --nav: #f8f3e8;
+        --panel: #fbf8f1;
+        --panel-2: #efe7d6;
+        --panel-3: #e6dbc4;
+        --line: rgba(120, 100, 70, 0.32);
+        --line-2: rgba(120, 100, 70, 0.52);
+        --text: #2b2620;
         /* Secondary text darkened for the beige background: --muted
            #5f4f3a ≈ 7.3:1 on --bg, --soft #71603f ≈ 5.7:1 (both pass
            WCAG AA for normal text). A custom text colour still wins:
@@ -736,6 +740,57 @@
         grid-template-columns: 360px minmax(0, 1fr) 360px;
         align-items: start;
       }
+
+      /* Tạo dự án mới: form + "Dự án của tôi" only — the 3-column
+         workspace-grid left a whole empty column of whitespace on PC.
+         Two columns fill the available width; phones stack. */
+      .create-grid {
+        grid-template-columns: minmax(360px, 440px) minmax(0, 1fr);
+        align-items: start;
+      }
+      @media (max-width: 860px) {
+        .create-grid { grid-template-columns: 1fr; }
+      }
+
+      /* Compact project table ("Dự án của tôi") — one row per project,
+         theme-variable colours only so Sáng/Tối/custom all follow. */
+      .project-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      .project-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: middle;
+      }
+      .project-table tr.project-row { cursor: pointer; }
+      .project-table tr.project-row:hover td { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+      .project-table .project-row-name { font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+      .project-table .project-row-date { color: var(--muted); white-space: nowrap; }
+      .project-filter-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+      .project-filter-chips button {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--bg) 52%, transparent);
+        color: var(--muted);
+        padding: 4px 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .project-filter-chips button.active {
+        border-color: color-mix(in srgb, var(--accent-light) 70%, transparent);
+        background: linear-gradient(135deg, var(--accent-deep), var(--accent));
+        color: var(--on-accent);
+      }
+      .project-pager { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+      .project-pager select { width: auto; }
+
+      /* Sticky topbar fix (desktop/exe only): .main/.page overflow-x:hidden
+         creates a scroll container that breaks position:sticky. clip
+         prevents horizontal overflow without breaking sticky. Mobile
+         keeps its existing behaviour untouched. */
+      @media (min-width: 861px) {
+        .main, .page { overflow-x: clip; }
+        .topbar { position: sticky; top: 0; z-index: 40; }
+      }
+      #syncStatusText { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
       .voice-page-grid {
         grid-template-columns: 460px minmax(0, 1fr);
@@ -2547,19 +2602,20 @@
           </div>
           <div class="bar" style="margin-top:10px;"><span id="storageBar" style="width:0%;"></span></div>
           <p class="tiny" id="storageWarning" style="display:none;margin-top:8px;color:#facc15;">Sắp đầy dung lượng đám mây (R2) — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
-          <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:12px;">Cài đặt lưu trữ</button>
+          <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:12px;" title="Đo lại dung lượng đám mây R2 ngay bây giờ">Reload cloud</button>
         </div>
       </aside>
 
       <main class="main">
         <header class="topbar">
           <div id="headerSearchWrap" style="position:relative;flex:1;min-width:0;">
-            <input class="search" id="headerSearchInput" type="search" placeholder="Tìm dự án, media, voice, kịch bản..." autocomplete="off" style="width:100%;" />
+            <input class="search" id="headerSearchInput" type="search" placeholder="Tìm dự án, media, voice, kịch bản... (Ctrl+K)" autocomplete="off" style="width:100%;" />
             <div id="headerSearchResults" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 6px);max-height:360px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:6px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);"></div>
           </div>
           <div class="top-actions">
             <div style="position:relative;display:inline-block;">
               <span class="chip" id="serverChip" style="cursor:default;">Đang kiểm tra server</span>
+              <span id="syncStatusText" title="Lần đồng bộ dữ liệu thành công gần nhất"></span>
               <div id="serverErrorDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:320px;max-height:320px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:10px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);text-align:left;"></div>
             </div>
             <div style="position:relative;display:inline-block;">
@@ -2658,7 +2714,6 @@
             <div class="panel">
               <div class="panel-head">
                 <div><h3>Dự án gần đây</h3><p class="tiny">Click để mở lại project và render tiếp.</p></div>
-                <button class="btn" data-page="create">Tạo mới</button>
               </div>
               <div class="panel-body">
                 <div class="grid recent-grid" id="recentProjects"></div>
@@ -2671,9 +2726,9 @@
           <div class="page-head">
             <div><h2>Tạo dự án mới</h2><p class="muted">Tên dự án, đề tài, ngôn ngữ, độ dài, tỷ lệ, phong cách và AI tạo kịch bản.</p></div>
           </div>
-          <div class="grid workspace-grid">
+          <div class="grid create-grid">
             <form class="panel" id="projectForm">
-              <div class="panel-head"><h3>Thông tin dự án</h3><span class="pill ok">Step 1</span></div>
+              <div class="panel-head"><h3>Thông tin dự án</h3></div>
               <div class="panel-body field-stack">
                 <div><label>Chế độ dự án</label><div class="segmented" id="modePicker"><button class="active" type="button" data-mode="content">🎬 AI Content (giải trí)</button><button type="button" data-mode="affiliate">🛍️ Affiliate (sản phẩm)</button></div></div>
                 <div id="affiliateProductField" style="display:none;">
@@ -2683,11 +2738,11 @@
                   <label style="margin-top:8px;display:block;" for="affiliateDurationSec">Độ dài video (giây)</label>
                   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <input id="affiliateDurationSec" type="number" min="10" max="600" step="1" value="30" style="width:110px;" />
-                    <div class="segmented" id="affiliateDurationChips"><button type="button" data-sec="24">24s</button><button type="button" data-sec="30" class="active">30s</button><button type="button" data-sec="45">45s</button><button type="button" data-sec="60">60s</button></div>
+                    <div class="segmented" id="affiliateDurationChips" style="grid-template-columns:repeat(4,minmax(0,1fr));flex:1;min-width:220px;"><button type="button" data-sec="24">24s</button><button type="button" data-sec="30" class="active">30s</button><button type="button" data-sec="45">45s</button><button type="button" data-sec="60">60s</button></div>
                   </div>
                   <p class="tiny" id="affiliateDurationHint" style="margin-top:4px;">30s ≈ 4-6 cảnh.</p>
                   <label style="margin-top:8px;display:block;">Tốc độ đọc voice</label>
-                  <div class="segmented" id="affiliateVoiceSpeedChips" style="grid-template-columns:repeat(4,minmax(0,1fr));"><button type="button" data-speed="1">1,0</button><button type="button" data-speed="1.1">1,1</button><button type="button" data-speed="1.25" class="active">1,25</button><button type="button" data-speed="1.4">1,4</button></div>
+                  <div class="segmented" id="affiliateVoiceSpeedChips" style="grid-template-columns:repeat(6,minmax(0,1fr));"><button type="button" data-speed="1">1,0</button><button type="button" data-speed="1.1">1,1</button><button type="button" data-speed="1.25" class="active">1,25</button><button type="button" data-speed="1.4">1,4</button><button type="button" data-speed="1.6">1,6</button><button type="button" data-speed="1.8">1,8</button></div>
                   <p class="tiny" id="affiliateVoiceSpeedHint" style="margin-top:4px;"></p>
                   <label style="margin-top:8px;display:block;">Đăng ở đâu?</label>
                   <div class="segmented" id="platformPicker"><button class="active" type="button" data-platform="generic">Chung</button><button type="button" data-platform="tiktok_shop">TikTok Shop</button><button type="button" data-platform="shopee_aff">Shopee</button></div>
@@ -2715,7 +2770,19 @@
 
             <div class="panel">
               <div class="panel-head"><h3>Dự án của tôi</h3><button class="btn" id="refreshProjectsButton">Làm mới</button></div>
-              <div class="panel-body"><div class="project-list" id="projectList"></div></div>
+              <div class="panel-body">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+                  <input id="projectTableSearch" type="search" placeholder="Tìm dự án..." autocomplete="off" style="flex:1;min-width:160px;" />
+                  <div class="project-filter-chips" id="projectTableChips">
+                    <button type="button" data-filter="all" class="active">Tất cả</button>
+                    <button type="button" data-filter="draft">Bản nháp</button>
+                    <button type="button" data-filter="working">Đang làm</button>
+                    <button type="button" data-filter="completed">Hoàn thành</button>
+                  </div>
+                </div>
+                <div class="project-list" id="projectList"></div>
+                <div class="project-pager" id="projectTablePager"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -4605,6 +4672,40 @@
         $("#serverChip").style.cursor = ok ? "default" : "pointer";
       }
 
+      // Trạng thái đồng bộ cạnh chip server: lần gộp dữ liệu thành công
+      // gần nhất từ /health (bridgeMerge.lastMergeOkAt). Nạp lúc mở app,
+      // sau mỗi tín hiệu đẩy dữ liệu mới, và tối đa 1 lần/phút — không
+      // poll dồn dập lên gói free.
+      async function updateSyncStatus() {
+        const el = $("#syncStatusText");
+        if (!el) return;
+        try {
+          const health = await api("/health");
+          const okAt = health?.bridgeMerge?.lastMergeOkAt || health?.pgWrite?.merge?.lastMergeOkAt;
+          const err = health?.bridgeMerge?.lastMergeError;
+          if (err) {
+            el.textContent = "· đồng bộ lỗi";
+            el.title = `Lỗi đồng bộ gần nhất: ${err}`;
+          } else if (okAt) {
+            const d = new Date(okAt);
+            el.textContent = `· đồng bộ ${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
+            el.title = `Đồng bộ thành công gần nhất: ${d.toLocaleString("vi-VN")}`;
+          } else {
+            el.textContent = "";
+          }
+        } catch {
+          el.textContent = "";
+        }
+      }
+      window.setInterval(updateSyncStatus, 60_000);
+      document.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          $("#headerSearchInput")?.focus();
+          $("#headerSearchInput")?.select();
+        }
+      });
+
       let lastErrorDetail = null;
 
       // AI script-generation fallback (server silently used a generic 6-scene
@@ -6468,24 +6569,76 @@
         }).join("")}</div>`;
       }
 
+      // "Dự án của tôi" compact table state (owner-approved mockup
+      // 2026-12-07): search + status chips + pagination with page-size
+      // selector 10/25/50/100/200 (default 10), same as Quản lý AFF/Story.
+      const projectTableState = { query: "", filter: "all", page: 1, pageSize: 10 };
+      function projectTableBucket(project) {
+        if (project.status === "draft") return "draft";
+        if (project.status === "completed") return "completed";
+        return "working";
+      }
       function renderProjects() {
-        $("#projectList").innerHTML = "";
+        const list = $("#projectList");
+        const pager = $("#projectTablePager");
+        if (!list) return;
         if (!state.projects.length) {
-          $("#projectList").innerHTML = '<div class="empty">Chưa có project trong database.</div>';
+          list.innerHTML = '<div class="empty">Chưa có project trong database.</div>';
+          if (pager) pager.innerHTML = "";
           return;
         }
-        state.projects.forEach((project) => {
-          const item = document.createElement("button");
-          item.className = "asset-row";
-          item.style.position = "relative";
-          item.innerHTML = `<button type="button" class="delete-project-btn" title="Xóa dự án" style="position:absolute;top:8px;right:8px;z-index:2;width:26px;height:26px;border-radius:50%;border:1px solid var(--line-2);background:rgba(0,0,0,.25);color:#fca5a5;font-weight:700;cursor:pointer;">✕</button><div class="voice-top"><strong>${project.title || "Untitled video"}</strong><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${label(project.status)}</span></div><span class="pill" style="margin-top:4px;display:inline-block;">${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span><p class="tiny">${project.topic || ""}</p>`;
-          item.addEventListener("click", () => selectProject(project));
-          item.querySelector(".delete-project-btn")?.addEventListener("click", (event) => {
+        const q = projectTableState.query.trim().toLowerCase();
+        const filtered = state.projects.filter((project) => {
+          if (projectTableState.filter !== "all" && projectTableBucket(project) !== projectTableState.filter) return false;
+          if (!q) return true;
+          return `${project.title || ""} ${project.topic || ""}`.toLowerCase().includes(q);
+        });
+        const pageSize = projectTableState.pageSize;
+        const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+        if (projectTableState.page > pageCount) projectTableState.page = pageCount;
+        if (projectTableState.page < 1) projectTableState.page = 1;
+        const start = (projectTableState.page - 1) * pageSize;
+        const pageItems = filtered.slice(start, start + pageSize);
+        const fmtDay = (v) => {
+          if (!v) return "";
+          const d = new Date(v);
+          return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("vi-VN");
+        };
+        list.innerHTML = pageItems.length
+          ? `<table class="project-table"><tbody>${pageItems.map((project) => `
+              <tr class="project-row" data-project-id="${escapeHtml(project.id || "")}">
+                <td><span class="project-row-name">${escapeHtml(project.title || "Untitled video")}</span>${project.topic ? `<div class="tiny">${escapeHtml(project.topic)}</div>` : ""}</td>
+                <td><span class="pill">${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span></td>
+                <td><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span></td>
+                <td class="project-row-date">${fmtDay(project.updated_at || project.created_at)}</td>
+                <td style="width:36px;text-align:right;"><button type="button" class="delete-project-btn" title="Xóa dự án" style="width:26px;height:26px;border-radius:50%;border:1px solid var(--line-2);background:transparent;color:#fca5a5;font-weight:700;cursor:pointer;">✕</button></td>
+              </tr>`).join("")}</tbody></table>`
+          : '<div class="empty">Không có dự án nào khớp bộ lọc.</div>';
+        list.querySelectorAll("tr.project-row").forEach((row) => {
+          const project = state.projects.find((item) => item.id === row.dataset.projectId);
+          if (!project) return;
+          row.addEventListener("click", () => selectProject(project));
+          row.querySelector(".delete-project-btn")?.addEventListener("click", (event) => {
             event.stopPropagation();
             deleteProjectRemote(project);
           });
-          $("#projectList").appendChild(item);
         });
+        if (pager) {
+          pager.innerHTML = `
+            <span class="tiny">${filtered.length} dự án · trang ${projectTableState.page}/${pageCount}</span>
+            <button type="button" class="btn" id="projectPagerPrev" ${projectTableState.page <= 1 ? "disabled" : ""}>‹ Trước</button>
+            <button type="button" class="btn" id="projectPagerNext" ${projectTableState.page >= pageCount ? "disabled" : ""}>Sau ›</button>
+            <label class="tiny" style="display:inline-flex;gap:6px;align-items:center;">Hiển thị
+              <select id="projectPagerSize">${[10, 25, 50, 100, 200].map((n) => `<option value="${n}" ${n === pageSize ? "selected" : ""}>${n}/trang</option>`).join("")}</select>
+            </label>`;
+          pager.querySelector("#projectPagerPrev")?.addEventListener("click", () => { projectTableState.page -= 1; renderProjects(); });
+          pager.querySelector("#projectPagerNext")?.addEventListener("click", () => { projectTableState.page += 1; renderProjects(); });
+          pager.querySelector("#projectPagerSize")?.addEventListener("change", (e) => {
+            projectTableState.pageSize = Number(e.target.value) || 10;
+            projectTableState.page = 1;
+            renderProjects();
+          });
+        }
       }
 
       async function deleteProjectRemote(project) {
@@ -9642,6 +9795,18 @@
         if (project) selectProject(project, { skipPageSwitch: true });
       });
       $("#refreshProjectsButton").addEventListener("click", () => loadProjects().catch(showError));
+      $("#projectTableSearch")?.addEventListener("input", (e) => {
+        projectTableState.query = e.target.value || "";
+        projectTableState.page = 1;
+        renderProjects();
+      });
+      $("#projectTableChips")?.addEventListener("click", (e) => {
+        if (e.target.tagName !== "BUTTON") return;
+        projectTableState.filter = e.target.dataset.filter || "all";
+        projectTableState.page = 1;
+        $$("#projectTableChips button").forEach((b) => b.classList.toggle("active", b === e.target));
+        renderProjects();
+      });
       const NAV_STORAGE_KEY = "avs_nav_config_v1";
       const NAV_VISIBLE_COUNT_KEY = "avs_nav_visible_count";
       const NAV_VISIBLE_COUNT_DEFAULT = 9;
@@ -9945,9 +10110,38 @@
       $("#cancelSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
       $("#settingsTheme").addEventListener("change", () => applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }));
       $("#settingsScale").addEventListener("input", () => applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }));
+      // "Reload cloud": đo lại dung lượng R2 thật ngay lúc bấm
+      // (?force=1 bỏ qua cache phía server) và cập nhật ô dung lượng
+      // tại chỗ — không mở Cài đặt nữa (quản lý dung lượng chi tiết
+      // vẫn ở Công cụ nâng cao ▸ Quản lý dung lượng).
       $("#storageSettingsButton").addEventListener("click", async () => {
-        await loadSettings().catch(showError);
-        $("#settingsModal").classList.add("show");
+        const button = $("#storageSettingsButton");
+        const original = button.textContent;
+        button.disabled = true;
+        button.textContent = "Đang đo...";
+        try {
+          const d = await api("/api/storage/usage?force=1");
+          if (d && d.configured) {
+            const fmtBytes = (n) => {
+              const units = ["B", "KB", "MB", "GB", "TB"];
+              let i = 0;
+              let v = Number(n || 0);
+              while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+              return (i === 0 ? String(v) : v.toFixed(2)) + " " + units[i];
+            };
+            if ($("#storageText")) $("#storageText").textContent = `${fmtBytes(d.totalBytes)} / ${fmtBytes(d.freeTierBytes)}`;
+            if ($("#storageBar")) $("#storageBar").style.width = `${Math.min(100, d.percentUsed || 0)}%`;
+            if ($("#storageWarning")) $("#storageWarning").style.display = (d.percentUsed || 0) >= 80 ? "block" : "none";
+            toast("Đã đo lại dung lượng đám mây.");
+          } else {
+            toast("Đám mây R2 chưa được cấu hình.");
+          }
+        } catch (error) {
+          showError(error);
+        } finally {
+          button.disabled = false;
+          button.textContent = original;
+        }
       });
       $("#saveSettingsButton").addEventListener("click", async () => {
         // Lưu cài đặt cũng đóng dấu client_saved_at (F1c) — cổng so sánh
@@ -13063,6 +13257,7 @@
               const opsPanel = $("#opsPanel");
               if (opsPanel && opsPanel.offsetParent !== null) await loadOpsStats().catch(() => {});
               toast("🔄 Muse vừa trả kết quả mới — app đã tự cập nhật.");
+              updateSyncStatus();
             } catch { /* lần tín hiệu sau sẽ thử lại */ }
           }, 800);
         };
@@ -13200,6 +13395,7 @@
           // continues the normal flow below immediately.
           const me = await withServerWaitRetry(() => apiWithTimeout("/api/me"));
           setServer(true, "Server online");
+          updateSyncStatus();
           state.webRenderDisabled = Boolean(me.webRenderDisabled);
           state.desktopDownloadUrl = me.desktopDownloadUrl || "";
           wireDesktopConnectButton();
