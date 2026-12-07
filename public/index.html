@@ -12374,11 +12374,11 @@
           const connectBtn = $("#tiktokConnectButton");
           const refreshBtn = $("#tiktokRefreshStatsButton");
           const disconnectBtn = $("#tiktokDisconnectButton");
-          if (!s.configured) {
-            box.innerHTML = "⚠️ Chưa cấu hình khóa TikTok trên server (thiếu TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET trên Render) — chưa kết nối API được. Reload data qua Chrome và nhập tay vẫn dùng bình thường.";
+          if (!s.connected && !s.configured) {
+            box.innerHTML = "⚠️ Chưa cấu hình khóa TikTok trên server — chưa kết nối API được. Reload data qua Chrome và nhập tay vẫn dùng bình thường.";
             connectBtn.style.display = "none";
             refreshBtn.style.display = "none";
-            disconnectBtn.style.display = s.connected ? "" : "none";
+            disconnectBtn.style.display = "none";
             return;
           }
           if (!s.connected) {
@@ -14312,12 +14312,17 @@
               if (info && info.version) deviceAppVersion = String(info.version);
             }
           }
+          let machineId = getDeviceId();
+          if (isDesktopExe()) {
+            const mid = await fetch("/api/desktop/machine-id").then((r)=>r.json()).catch(()=>null);
+            if (mid?.machineId) { machineId = String(mid.machineId); try{localStorage.setItem(DEVICE_ID_KEY,machineId);}catch{} }
+          }
           const scale = Math.max(50, Math.min(125, Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5));
           const registered = await api("/api/devices/register", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              deviceId: getDeviceId(),
+              deviceId: machineId,
               // Chỉ gửi tên tự đặt; chưa đặt thì để backend exe điền
               // hostname thật của máy này.
               name: getCustomDeviceName() || undefined,
