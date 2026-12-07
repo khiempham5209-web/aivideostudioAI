@@ -2706,6 +2706,7 @@
           <div><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
           <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
           <div><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsSpeechNormalize" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Tự sửa cách đọc: viết tắt theo từ điển (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa lạ thì đánh vần (TPCN → “tê pê cê nờ”), có chấm thì đọc kiểu Anh (C.A → “xi ây”), tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt = đọc đúng nguyên văn bạn viết.</span></div></div>
+          <div><label for="settingsNotifSound">Âm thanh thông báo</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsNotifSound" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Kêu "ding" nhẹ khi có thông báo mới ở chuông hoặc Muse trả lời trong Chat AI. Cài đặt chung cho tài khoản, áp dụng mọi máy.</span></div></div>
           <div><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
           <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Ai xử lý yêu cầu của bạn trong app (Chat AI và các tính năng AI). Gạt bật nguồn nào thì nguồn đó xử lý — bật cái mới, cái cũ tự tắt, và lưu mặc định ngay khi gạt, không cần bấm “Lưu cài đặt”.</p>
             <div class="src-row"><div><strong>Muse</strong><div class="tiny">Chính Muse của bạn, qua cầu nối — hiểu quy tắc của bạn, kiểm tra chất lượng. Không cần API key.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeCode" data-source="claude_code" /></div>
@@ -2828,7 +2829,7 @@
               <button class="btn" id="notifBellButton" type="button" title="Thông báo">🔔<span id="notifBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
               <div id="notifDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:320px;max-height:380px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);"></div>
             </div>
-            <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="display:inline-flex;align-items:center;gap:7px;white-space:nowrap;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span></button>
+            <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="position:relative;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span><span id="chatAiUnreadBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
             <div style="position:relative;display:inline-block;">
               <button class="btn" id="profileButton" type="button" title="Tài khoản">👤</button>
               <div id="profileDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:200px;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);">
@@ -3814,7 +3815,7 @@
               <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
             </div>
             <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
-            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính + IP LAN tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
+            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
@@ -4413,6 +4414,8 @@
           if (chatAiState.threadId !== tid) return; // switched again meanwhile
           chatAiState.messages = Array.isArray(data.messages) ? data.messages : [];
           chatAiRenderMessages();
+          // Đang mở đọc đoạn này = đã đọc: xóa badge chưa đọc (đồng bộ mọi máy).
+          markChatThreadRead(tid);
         }
 
         async function chatAiCreateThread() {
@@ -4485,6 +4488,8 @@
             if (msgs.length !== chatAiState.messages.length || (lastNew && (!lastKnown || lastNew.id !== lastKnown.id))) {
               chatAiState.messages = msgs;
               chatAiRenderMessages();
+              // Muse vừa trả lời trong lúc đang mở chat: coi như đã đọc ngay.
+              if (lastNew && lastNew.role === "assistant") markChatThreadRead(chatAiState.threadId);
             }
           } catch { /* transient poll errors stay silent — the next tick retries */ }
         }
@@ -4954,6 +4959,7 @@
           if (err) {
             el.textContent = "· đồng bộ lỗi";
             el.title = `Lỗi đồng bộ gần nhất: ${err}`;
+            reportSyncErrorNotification(err);
           } else if (okAt) {
             const d = new Date(okAt);
             el.textContent = `· đồng bộ ${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
@@ -4966,6 +4972,23 @@
         }
       }
       window.setInterval(updateSyncStatus, 60_000);
+      const reportedSyncErrors = new Set();
+      function reportSyncErrorNotification(err) {
+        const key = String(err).slice(0, 120);
+        if (reportedSyncErrors.has(key)) return;
+        reportedSyncErrors.add(key);
+        const day = new Date().toISOString().slice(0, 10);
+        api("/api/notifications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "sync_error",
+            title: "Đồng bộ dữ liệu đang lỗi",
+            body: String(err).slice(0, 500),
+            dedupeKey: `sync_error:${day}:${key}`,
+          }),
+        }).then(() => loadNotifications().catch(() => {})).catch(() => {});
+      }
       document.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
           e.preventDefault();
@@ -9361,6 +9384,7 @@
         state.settings = data.settings;
         $("#settingsCredits").value = String(data.settings.credits ?? 0);
         if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
+        if ($("#settingsNotifSound")) $("#settingsNotifSound").checked = data.settings.notif_sound !== 0;
         if ($("#settingsProductRules")) $("#settingsProductRules").value = data.settings.product_rules || "";
         $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
         $("#settingsLanguage").value = data.settings.default_language || "Tiếng Việt";
@@ -9565,7 +9589,6 @@
         state.jobs = data.jobs || [];
         renderJobs();
         renderOutputs();
-        renderNotifBell();
       }
 
       function renderJobs() {
@@ -9835,57 +9858,202 @@
             if (perm === "granted") new Notification(title, { body });
           });
         }
-        loadJobs().then(renderNotifBell).catch(() => {});
+        loadJobs().catch(() => {});
+        loadNotifications().catch(() => {});
       }
 
-      const NOTIF_SEEN_KEY = "avs_notif_last_seen";
-      function notifLastSeen() {
-        return Number(localStorage.getItem(NOTIF_SEEN_KEY) || 0);
+      // ---- Chuông thông báo hợp nhất (2026-12-07) ----
+      // Mọi sự kiện đổ về một chuông: kết quả Muse, render xong/lỗi,
+      // bản cập nhật mới, lỗi đồng bộ. Trạng thái đọc/chưa đọc nằm
+      // trên server theo tài khoản — đọc ở máy này, máy kia hết số
+      // chưa đọc. Số trên chuông CHỈ đếm chưa đọc; danh sách chưa đọc
+      // trước, đã đọc sau, mỗi nhóm mới nhất lên đầu.
+      const notifState = { items: [], unread: 0, loadedOnce: false };
+      const chatUnreadState = { count: 0, loadedOnce: false };
+
+      // Tiếng "ding" nhẹ bằng WebAudio (không file ngoài). Trình duyệt
+      // chỉ cho phát tiếng sau khi người dùng đã tương tác — mở khóa
+      // ở lần bấm/gõ phím đầu tiên. Chống kêu dồn: tối thiểu 5 giây
+      // giữa hai tiếng.
+      let notifAudioCtx = null;
+      let notifAudioUnlocked = false;
+      let lastDingAt = 0;
+      function unlockNotifAudio() {
+        if (notifAudioUnlocked) return;
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          notifAudioCtx = notifAudioCtx || new Ctx();
+          if (notifAudioCtx.state === "suspended") notifAudioCtx.resume().catch(() => {});
+          notifAudioUnlocked = true;
+        } catch { /* không có audio thì thôi, badge vẫn hiện */ }
       }
-      function notifUnreadJobs() {
-        const lastSeen = notifLastSeen();
-        return (state.jobs || [])
-          .filter((j) => ["completed", "failed", "cancelled"].includes(j.status))
-          .filter((j) => new Date(j.finished_at || j.updated_at).getTime() > lastSeen)
-          .sort((a, b) => new Date(b.finished_at || b.updated_at) - new Date(a.finished_at || a.updated_at));
+      document.addEventListener("pointerdown", unlockNotifAudio);
+      document.addEventListener("keydown", unlockNotifAudio);
+      function playNotifDing() {
+        if (state.settings && state.settings.notif_sound === 0) return;
+        if (!notifAudioUnlocked || !notifAudioCtx) return;
+        const now = Date.now();
+        if (now - lastDingAt < 5000) return;
+        lastDingAt = now;
+        try {
+          const ctx = notifAudioCtx;
+          if (ctx.state === "suspended") ctx.resume().catch(() => {});
+          const t0 = ctx.currentTime;
+          [[880, 0], [1318.5, 0.12]].forEach(([freq, offset]) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, t0 + offset);
+            gain.gain.exponentialRampToValueAtTime(0.12, t0 + offset + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + 0.45);
+            osc.connect(gain).connect(ctx.destination);
+            osc.start(t0 + offset);
+            osc.stop(t0 + offset + 0.5);
+          });
+        } catch { /* audio lỗi không được làm hỏng luồng thông báo */ }
       }
+
+      function notifKindIcon(kind) {
+        if (kind === "render_completed") return "✅";
+        if (kind === "render_failed") return "❌";
+        if (kind === "render_cancelled") return "⏹";
+        if (kind === "update_available") return "⬆️";
+        if (kind === "sync_error") return "⚠️";
+        if (String(kind).startsWith("claude_")) return "🤖";
+        return "🔔";
+      }
+
       function renderNotifBell() {
-        const unread = notifUnreadJobs();
         const badge = $("#notifBadge");
         if (badge) {
-          if (unread.length > 0) { badge.textContent = String(unread.length); badge.style.display = "block"; }
+          if (notifState.unread > 0) { badge.textContent = notifState.unread > 99 ? "99+" : String(notifState.unread); badge.style.display = "block"; }
           else badge.style.display = "none";
         }
         const dropdown = $("#notifDropdown");
         if (!dropdown) return;
-        const recent = (state.jobs || [])
-          .filter((j) => ["completed", "failed", "cancelled"].includes(j.status))
-          .sort((a, b) => new Date(b.finished_at || b.updated_at) - new Date(a.finished_at || a.updated_at))
-          .slice(0, 10);
-        if (!recent.length) {
-          dropdown.innerHTML = '<div class="empty" style="padding:12px;">Chưa có thông báo nào.</div>';
-          return;
+        const header = `<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;"><strong>Thông báo</strong>${notifState.unread > 0 ? `<button type="button" class="btn" id="notifReadAllButton" style="padding:3px 9px;font-size:12px;">Đánh dấu tất cả đã đọc</button>` : ""}</div>`;
+        if (!notifState.items.length) {
+          dropdown.innerHTML = header + '<div class="empty" style="padding:12px;">Chưa có thông báo nào.</div>';
+        } else {
+          dropdown.innerHTML = header + notifState.items.map((n) => {
+            const unread = !n.read_at;
+            const body = n.body ? `<p class="tiny" style="margin-top:2px;white-space:pre-wrap;word-break:break-word;">${escapeHtml(String(n.body).slice(0, 220))}</p>` : "";
+            return `<div class="notif-row" data-notif-id="${escapeHtml(n.id)}" style="padding:8px;border-top:1px solid rgba(148,163,184,.15);cursor:pointer;${unread ? "background:rgba(251,113,133,.08);" : "opacity:.72;"}">
+              <strong>${notifKindIcon(n.kind)} ${escapeHtml(n.title)}${unread ? ' <span class="pill warn" style="font-size:10px;">chưa đọc</span>' : ""}</strong>
+              ${body}
+              <p class="tiny" style="margin-top:2px;">${formatDateTime(n.created_at)}</p>
+            </div>`;
+          }).join("");
         }
-        dropdown.innerHTML = `<div style="font-weight:600;padding:6px 8px;">Thông báo render</div>` + recent.map((j) => {
-          const statusLabel = j.status === "completed" ? "✅ Hoàn tất" : j.status === "failed" ? "❌ Lỗi" : "⏹ Đã hủy";
-          const hasDetail = j.status === "failed" && j.error_message;
-          return `<div class="notif-row" data-job-id="${j.id}" style="padding:8px;border-top:1px solid rgba(148,163,184,.15);${hasDetail ? "cursor:pointer;" : ""}">
-            <strong>${j.project_title || "Dự án"}</strong>
-            <p class="tiny">${statusLabel} · ${formatDateTime(j.finished_at || j.updated_at)}${hasDetail ? ' <span class="notif-toggle" style="color:#93c5fd;">▸ Xem chi tiết lỗi</span>' : ""}</p>
-            ${hasDetail ? `<pre class="notif-detail tiny" style="display:none;white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,.3);border-radius:6px;padding:8px;margin-top:4px;max-height:220px;overflow:auto;">${escapeHtml(formatRenderError(j.error_message))}</pre>` : ""}
-          </div>`;
-        }).join("");
-        dropdown.querySelectorAll(".notif-row[data-job-id]").forEach((row) => {
+        dropdown.querySelector("#notifReadAllButton")?.addEventListener("click", async (event) => {
+          event.stopPropagation();
+          try {
+            await api("/api/notifications/read-all", { method: "POST" });
+            await loadNotifications();
+          } catch (error) { showError(error); }
+        });
+        dropdown.querySelectorAll(".notif-row[data-notif-id]").forEach((row) => {
           row.addEventListener("click", () => {
-            const detail = row.querySelector(".notif-detail");
-            const toggle = row.querySelector(".notif-toggle");
-            if (!detail || !toggle) return;
-            const willShow = detail.style.display === "none";
-            detail.style.display = willShow ? "block" : "none";
-            toggle.textContent = willShow ? "▾ Ẩn chi tiết lỗi" : "▸ Xem chi tiết lỗi";
+            const item = notifState.items.find((n) => n.id === row.dataset.notifId);
+            if (item) openNotification(item).catch(showError);
           });
         });
       }
+
+      async function loadNotifications() {
+        const data = await api("/api/notifications");
+        const prevUnread = notifState.unread;
+        notifState.items = Array.isArray(data.notifications) ? data.notifications : [];
+        notifState.unread = Number(data.unreadCount) || 0;
+        renderNotifBell();
+        if (notifState.loadedOnce && notifState.unread > prevUnread) playNotifDing();
+        notifState.loadedOnce = true;
+      }
+
+      async function openNotification(item) {
+        // Bấm vào là đã đọc (server-side, đồng bộ mọi máy), rồi nhảy
+        // thẳng tới chỗ liên quan.
+        if (!item.read_at) {
+          try {
+            await api(`/api/notifications/${encodeURIComponent(item.id)}/read`, { method: "POST" });
+            item.read_at = new Date().toISOString();
+            notifState.unread = Math.max(0, notifState.unread - 1);
+            notifState.items.sort((a, b) => (!a.read_at === !b.read_at ? String(b.created_at).localeCompare(String(a.created_at)) : a.read_at ? 1 : -1));
+            renderNotifBell();
+          } catch (error) {
+            console.warn("Đánh dấu thông báo đã đọc thất bại:", error?.error || error?.message || error);
+          }
+        }
+        toggleNotifDropdown(false);
+        const page = item.link_page || "dashboard";
+        if (page === "project" && item.link_id) {
+          let project = (state.projects || []).find((proj) => proj.id === item.link_id);
+          if (!project) {
+            await loadProjects().catch(() => {});
+            project = (state.projects || []).find((proj) => proj.id === item.link_id);
+          }
+          if (project) {
+            selectProject(project);
+            switchPage(String(item.kind).startsWith("render_") ? "export" : "script");
+            return;
+          }
+          switchPage("dashboard");
+          return;
+        }
+        if (page === "update") {
+          const banner = $("#desktopUpdateBanner");
+          if (banner) {
+            banner.classList.add("show");
+            banner.scrollIntoView({ behavior: "smooth", block: "center" });
+          } else {
+            toast("Có bản cập nhật mới — mở lại app để thấy banner cập nhật.");
+          }
+          return;
+        }
+        switchPage(page);
+      }
+
+      // Badge chưa đọc trên nút Chat AI: Muse trả lời mà chưa mở đọc
+      // thì hiện số; mở Chat AI là đánh dấu đã đọc (server-side).
+      function renderChatUnreadBadge() {
+        const badge = $("#chatAiUnreadBadge");
+        if (!badge) return;
+        if (chatUnreadState.count > 0) { badge.textContent = chatUnreadState.count > 99 ? "99+" : String(chatUnreadState.count); badge.style.display = "block"; }
+        else badge.style.display = "none";
+      }
+      async function loadChatUnread() {
+        const data = await api("/api/chat/unread");
+        const prev = chatUnreadState.count;
+        chatUnreadState.count = Number(data.unreadCount) || 0;
+        renderChatUnreadBadge();
+        const chatOpen = document.querySelector("section.page.active")?.id === "chat-ai";
+        if (chatUnreadState.loadedOnce && chatUnreadState.count > prev && !chatOpen) playNotifDing();
+        chatUnreadState.loadedOnce = true;
+      }
+      async function markChatThreadRead(threadId) {
+        if (!threadId) return;
+        try {
+          await api("/api/chat/mark-read", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId }) });
+          await loadChatUnread().catch(() => {});
+        } catch (error) {
+          console.warn("Đánh dấu đã đọc Chat AI thất bại:", error?.error || error?.message || error);
+        }
+      }
+      let notifPollStarted = false;
+      function startNotificationPolling() {
+        if (notifPollStarted) return;
+        notifPollStarted = true;
+        // Lưới an toàn khi tín hiệu đẩy không tới (máy kia tạo thông
+        // báo lúc render trên exe): 45 giây một lần, nhẹ cho gói free.
+        window.setInterval(() => {
+          if (!state.user) return;
+          loadNotifications().catch(() => {});
+          loadChatUnread().catch(() => {});
+        }, 45_000);
+      }
+
       function escapeHtml(str) {
         return String(str)
           .replace(/&/g, "&amp;")
@@ -9926,8 +10094,8 @@
         const willOpen = forceOpen !== undefined ? forceOpen : dropdown.style.display === "none";
         dropdown.style.display = willOpen ? "block" : "none";
         if (willOpen) {
-          localStorage.setItem(NOTIF_SEEN_KEY, String(Date.now()));
           renderNotifBell();
+          loadNotifications().catch(() => {});
         }
       }
       function renderHeaderSearchResults(query) {
@@ -10557,6 +10725,7 @@
             storageMode: $("#settingsStorageMode").value,
             saveRoot: $("#settingsSaveRoot").value,
             speechNormalize: $("#settingsSpeechNormalize") ? $("#settingsSpeechNormalize").checked : true,
+            notifSound: $("#settingsNotifSound") ? $("#settingsNotifSound").checked : true,
             productRules: $("#settingsProductRules") ? $("#settingsProductRules").value : "",
             // Màu giao diện đi cùng chuyến PUT này (kèm clientSavedAt ở
             // trên) nên hưởng chung cơ chế lưu bền + tự chữa của F1c.
@@ -13710,6 +13879,8 @@
               if (opsPanel && opsPanel.offsetParent !== null) await loadOpsStats().catch(() => {});
               toast("🔄 Muse vừa trả kết quả mới — app đã tự cập nhật.");
               updateSyncStatus();
+              loadNotifications().catch(() => {});
+              loadChatUnread().catch(() => {});
             } catch { /* lần tín hiệu sau sẽ thử lại */ }
           }, 800);
         };
@@ -13718,6 +13889,12 @@
         // cập nhật tại chỗ ở bất cứ đâu người dùng đang đứng.
         const source = new EventSource("/api/desktop/events-local");
         source.addEventListener("data-changed", scheduleRefresh);
+        // Đọc thông báo/chat ở máy khác: cập nhật badge lặng lẽ,
+        // không toast, không ding (số chỉ giảm).
+        source.addEventListener("notifications-changed", () => {
+          loadNotifications().catch(() => {});
+          loadChatUnread().catch(() => {});
+        });
       }
 
       function wireDesktopConnectButton() {
@@ -13834,9 +14011,9 @@
         catch { return defaultDeviceName(); }
       }
       // Tên người dùng tự đặt (rỗng = chưa đặt). Khi rỗng, frontend
-      // không gửi tên để backend exe tự điền hostname thật của máy —
-      // nhận diện máy bằng tên máy tính + IP LAN thay vì nhãn chung
-      // "Máy Windows (exe)" máy nào cũng giống nhau.
+      // không gửi tên để backend exe tự điền hostname thật của máy.
+      // Nhận diện máy bằng ID máy ổn định + tên, KHÔNG dùng IP WiFi
+      // (chủ app chốt 2026-12-07: IP đổi theo mạng, không có nghĩa).
       function getCustomDeviceName() {
         try { return (localStorage.getItem(DEVICE_NAME_KEY) || "").trim(); }
         catch { return ""; }
@@ -13861,7 +14038,7 @@
             body: JSON.stringify({
               deviceId: getDeviceId(),
               // Chỉ gửi tên tự đặt; chưa đặt thì để backend exe điền
-              // hostname + IP LAN thật của máy này.
+              // hostname thật của máy này.
               name: getCustomDeviceName() || undefined,
               platform: devicePlatform(),
               displayScale: scale,
@@ -13902,7 +14079,7 @@
           box.innerHTML = devices.map((d) => {
             const mine = d.id === getDeviceId();
             const name = escapeHtml(d.name || "Máy chưa đặt tên");
-            const meta = [d.platform === "exe" ? "exe" : "web", d.local_ip ? "IP " + escapeHtml(d.local_ip) : "", d.app_version ? "v" + escapeHtml(d.app_version) : "", "thấy lần cuối " + fmtSeen(d.last_seen_at)].filter(Boolean).join(" · ");
+            const meta = [d.platform === "exe" ? "exe" : "web", "ID " + escapeHtml(String(d.id || "").slice(0, 8)), d.app_version ? "v" + escapeHtml(d.app_version) : "", "thấy lần cuối " + fmtSeen(d.last_seen_at)].filter(Boolean).join(" · ");
             return `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);"><span><strong>${name}</strong>${mine ? ` <span class="pill ok">máy này</span>` : ""}<br><span class="tiny">${meta}</span></span><strong>${Number(d.display_scale) || 100}%</strong></div>`;
           }).join("");
         } catch (error) {
@@ -13920,6 +14097,16 @@
             fetch("https://aivideostudioaibackend.onrender.com/api/desktop/version").then((r) => r.json()),
           ]);
           if (!isNewerVersion(remoteInfo.version, localInfo.version)) return;
+          api("/api/notifications", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kind: "update_available",
+              title: `Có bản cập nhật mới: v${remoteInfo.version}`,
+              body: `Đang dùng v${localInfo.version}. Bấm vào thông báo này để mở banner cập nhật.`,
+              dedupeKey: `update:${remoteInfo.version}`,
+            }),
+          }).then(() => loadNotifications().catch(() => {})).catch(() => {});
           $("#desktopUpdateText").textContent = `Có bản cập nhật mới: v${remoteInfo.version} (đang dùng v${localInfo.version}).`;
           $("#desktopUpdateBanner").classList.add("show");
           $("#desktopUpdateButton").addEventListener("click", async () => {
@@ -13983,6 +14170,9 @@
           if (initialPage !== "dashboard") switchPage(initialPage, { fromHistory: true });
           checkDesktopUpdate();
           registerDevice();
+          loadNotifications().catch(() => {});
+          loadChatUnread().catch(() => {});
+          startNotificationPolling();
           initDesktopDownloadButton();
           await Promise.all([loadVoices(), loadProjects(), loadStats(), loadSettings(), loadJobs().catch(() => {})]);
         } catch (error) {
