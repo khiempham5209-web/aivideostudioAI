@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { Pool } from "pg";
@@ -195,6 +195,10 @@ export interface UserSettingsRecord {
    *  Null = never stamped. */
   client_saved_at: number | null;
   speech_normalize: number;
+  /** Tiếng "ding" khi có thông báo mới / Muse trả lời Chat AI (1 = bật,
+   *  mặc định). Cài đặt CHUNG theo tài khoản, đồng bộ mọi máy — khác tỉ lệ
+   *  hiển thị vốn riêng từng máy. */
+  notif_sound: number;
   /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
    *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
   product_rules: string | null;
@@ -507,6 +511,7 @@ db.exec(`
     nav_visible_count INTEGER,
     client_saved_at INTEGER,
     speech_normalize INTEGER NOT NULL DEFAULT 1,
+    notif_sound INTEGER NOT NULL DEFAULT 1,
     product_rules TEXT,
     theme_colors TEXT,
     created_at TEXT NOT NULL,
@@ -710,6 +715,41 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  -- Unified notifications (2026-12-07): ONE bell for every event —
+  -- Muse results (claude_requests done/failed), render terminal
+  -- states, desktop update available, sync errors. Read state is
+  -- server-side per account (read_at NULL = unread) so reading on
+  -- the laptop clears the badge on the home PC. Light metadata:
+  -- restores/merges/mirrors like devices; no secrets. dedupe_key
+  -- makes the same event create exactly one row even when two
+  -- machines observe it (id is derived from owner+dedupe_key).
+  CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    link_page TEXT,
+    link_id TEXT,
+    dedupe_key TEXT,
+    read_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  -- Chat AI read markers (2026-12-07): per account+thread "read up
+  -- to" timestamp for the Chat AI unread badge. Muse (assistant)
+  -- messages newer than the marker count as unread; opening Chat AI
+  -- advances the marker. Synced like notifications so the badge
+  -- clears on every machine.
+  CREATE TABLE IF NOT EXISTS chat_read_markers (
+    owner_email TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    last_read_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_email, thread_id)
+  );
+
   CREATE TABLE IF NOT EXISTS page_views (
     id TEXT PRIMARY KEY,
     path TEXT NOT NULL,
@@ -876,6 +916,7 @@ for (const statement of [
   "ALTER TABLE render_jobs ADD COLUMN local_saved INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE render_jobs ADD COLUMN trashed_at TEXT",
   "ALTER TABLE devices ADD COLUMN local_ip TEXT",
+  "ALTER TABLE user_settings ADD COLUMN notif_sound INTEGER NOT NULL DEFAULT 1",
 ]) {
   try {
     db.exec(statement);
@@ -890,6 +931,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_timeline_clips_project_id ON timeline_clips(project_id);
   CREATE INDEX IF NOT EXISTS idx_products_owner_email ON products(owner_email);
   CREATE INDEX IF NOT EXISTS idx_products_item_id ON products(item_id);
+  CREATE INDEX IF NOT EXISTS idx_notifications_owner ON notifications(owner_email, read_at, created_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(owner_email, dedupe_key) WHERE dedupe_key IS NOT NULL;
 `);
 
 type DbRow = Record<string, string | number | null>;
@@ -1070,6 +1113,7 @@ async function initPostgresMirror() {
         nav_visible_count INTEGER,
         client_saved_at BIGINT,
         speech_normalize INTEGER NOT NULL DEFAULT 1,
+        notif_sound INTEGER NOT NULL DEFAULT 1,
         product_rules TEXT,
         theme_colors TEXT,
         created_at TEXT NOT NULL,
@@ -1339,6 +1383,36 @@ async function initPostgresMirror() {
     },
     { label: "devices.local_ip", sql: `ALTER TABLE devices ADD COLUMN IF NOT EXISTS local_ip TEXT` },
     {
+      // Unified notifications: light metadata, merged/restored on
+      // purpose so read state follows the account across machines.
+      label: "notifications",
+      sql: `CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        owner_email TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT,
+        link_page TEXT,
+        link_id TEXT,
+        dedupe_key TEXT,
+        read_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    { label: "idx_notifications_owner", sql: `CREATE INDEX IF NOT EXISTS idx_notifications_owner ON notifications(owner_email, read_at, created_at)` },
+    { label: "idx_notifications_dedupe", sql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(owner_email, dedupe_key) WHERE dedupe_key IS NOT NULL` },
+    {
+      label: "chat_read_markers",
+      sql: `CREATE TABLE IF NOT EXISTS chat_read_markers (
+        owner_email TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        last_read_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (owner_email, thread_id)
+      )`,
+    },
+    {
       label: "page_views",
       sql: `CREATE TABLE IF NOT EXISTS page_views (
         id TEXT PRIMARY KEY,
@@ -1412,6 +1486,7 @@ async function initPostgresMirror() {
     { label: "render_jobs.audio_path", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS audio_path TEXT` },
     { label: "users.google_refresh_token", sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_refresh_token TEXT` },
     { label: "user_settings.speech_normalize", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_normalize INTEGER NOT NULL DEFAULT 1` },
+    { label: "user_settings.notif_sound", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS notif_sound INTEGER NOT NULL DEFAULT 1` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
@@ -1621,7 +1696,7 @@ export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices"] as const;
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers"] as const;
   // Per-table restore results. A table is only replaced locally when its
   // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
   // start right after a redeploy) must keep the local rows untouched —
@@ -1655,7 +1730,7 @@ export async function loadPostgresIntoSqlite() {
   // reinserted, and one bad table never takes the others down.
   // (PRAGMA foreign_keys is never enabled in this app, so per-table
   // replace order cannot cascade; parents-first order kept anyway.)
-  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices"] as const;
+  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers"] as const;
   const failedTables: string[] = [];
   db.exec("BEGIN");
   try {
@@ -1763,6 +1838,10 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
     // merged on purpose so every machine sees the others; it carries
     // no auth material (unlike device_tokens, which stays unmerged).
     "devices",
+    // notifications + chat read markers: read state must follow the
+    // account — reading on one machine clears badges on the others.
+    "notifications",
+    "chat_read_markers",
   ] as const;
   const fetched: Array<{ table: string; rows: DbRow[] }> = [];
   const fetchFailures: string[] = [];
@@ -2478,6 +2557,237 @@ export function listDevices(ownerEmail: string): DeviceRecord[] {
   return db.prepare("SELECT * FROM devices WHERE owner_email = ? ORDER BY last_seen_at DESC").all(ownerEmail) as DeviceRecord[];
 }
 
+export interface NotificationRecord {
+  id: string;
+  owner_email: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  link_page: string | null;
+  link_id: string | null;
+  dedupe_key: string | null;
+  read_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const NOTIFICATION_HISTORY_CAP = 100;
+
+/**
+ * Create one notification (unread unless readAt is given — seeding
+ * historical events passes readAt so they land as read history, never
+ * as a surprise badge). Dedupe: when dedupeKey is set the row id is
+ * derived from owner+dedupeKey, so the same event observed on two
+ * machines (or re-seeded) produces the SAME row — INSERT OR IGNORE
+ * locally, mirror upsert by id in Postgres. Returns the row, or null
+ * when it already existed.
+ */
+export function createNotification(data: {
+  ownerEmail: string;
+  kind: string;
+  title: string;
+  body?: string | null;
+  linkPage?: string | null;
+  linkId?: string | null;
+  dedupeKey?: string | null;
+  readAt?: string | null;
+  createdAt?: string;
+}): NotificationRecord | null {
+  const created = data.createdAt ?? nowIso();
+  const dedupeKey = data.dedupeKey?.trim() ? data.dedupeKey.trim().slice(0, 200) : null;
+  const record: NotificationRecord = {
+    id: dedupeKey
+      ? `notif_${createHash("sha256").update(`${data.ownerEmail}\n${dedupeKey}`).digest("hex").slice(0, 32)}`
+      : id("notif"),
+    owner_email: data.ownerEmail,
+    kind: data.kind.slice(0, 60),
+    title: data.title.slice(0, 300),
+    body: data.body ? data.body.slice(0, 1000) : null,
+    link_page: data.linkPage ?? null,
+    link_id: data.linkId ?? null,
+    dedupe_key: dedupeKey,
+    read_at: data.readAt ?? null,
+    created_at: created,
+    updated_at: created,
+  };
+  const result = db.prepare(`
+    INSERT OR IGNORE INTO notifications (id, owner_email, kind, title, body, link_page, link_id, dedupe_key, read_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(record.id, record.owner_email, record.kind, record.title, record.body, record.link_page, record.link_id, record.dedupe_key, record.read_at, record.created_at, record.updated_at);
+  if (!result.changes) return null;
+  mirrorUpsert("notifications", record as unknown as DbRow, "id");
+  pruneNotifications(data.ownerEmail);
+  return record;
+}
+
+/** History cap: keep the newest 100 read rows per account; unread
+ *  rows are never pruned (a badge must not silently lose its items).
+ *  Deletes mirror to Postgres so a redeploy can't resurrect them. */
+function pruneNotifications(ownerEmail: string) {
+  const stale = db.prepare(`
+    SELECT id FROM notifications
+    WHERE owner_email = ? AND read_at IS NOT NULL
+    ORDER BY created_at DESC
+    LIMIT -1 OFFSET ?
+  `).all(ownerEmail, NOTIFICATION_HISTORY_CAP) as Array<{ id: string }>;
+  if (!stale.length) return;
+  const del = db.prepare("DELETE FROM notifications WHERE id = ?");
+  for (const row of stale) {
+    del.run(row.id);
+    void pgExec("DELETE FROM notifications WHERE id = $1", [row.id]);
+  }
+}
+
+/** Unread first, then read; newest first inside each group. */
+export function listNotifications(ownerEmail: string, limit = NOTIFICATION_HISTORY_CAP): NotificationRecord[] {
+  return db.prepare(`
+    SELECT * FROM notifications WHERE owner_email = ?
+    ORDER BY (read_at IS NULL) DESC, created_at DESC
+    LIMIT ?
+  `).all(ownerEmail, limit) as NotificationRecord[];
+}
+
+export function countUnreadNotifications(ownerEmail: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE owner_email = ? AND read_at IS NULL").get(ownerEmail) as { n: number };
+  return Number(row.n) || 0;
+}
+
+export function markNotificationRead(ownerEmail: string, notificationId: string): NotificationRecord | undefined {
+  const current = db.prepare("SELECT * FROM notifications WHERE id = ? AND owner_email = ?").get(notificationId, ownerEmail) as NotificationRecord | undefined;
+  if (!current) return undefined;
+  if (current.read_at) return current;
+  const now = nowIso();
+  db.prepare("UPDATE notifications SET read_at = ?, updated_at = ? WHERE id = ?").run(now, now, notificationId);
+  const updated = { ...current, read_at: now, updated_at: now };
+  mirrorUpsert("notifications", updated as unknown as DbRow, "id");
+  return updated;
+}
+
+export function markAllNotificationsRead(ownerEmail: string): number {
+  const unread = db.prepare("SELECT * FROM notifications WHERE owner_email = ? AND read_at IS NULL").all(ownerEmail) as NotificationRecord[];
+  if (!unread.length) return 0;
+  const now = nowIso();
+  db.prepare("UPDATE notifications SET read_at = ?, updated_at = ? WHERE owner_email = ? AND read_at IS NULL").run(now, now, ownerEmail);
+  for (const row of unread) {
+    mirrorUpsert("notifications", { ...row, read_at: now, updated_at: now } as unknown as DbRow, "id");
+  }
+  return unread.length;
+}
+
+/**
+ * One-time migration into the unified bell: recent terminal render
+ * jobs and finished Muse requests become READ history (the old bell
+ * showed render jobs only, with a localStorage last-seen badge of
+ * e.g. 28 — those must not reappear as unread). Idempotent via
+ * dedupe keys; safe to call on every list.
+ */
+export function seedNotificationHistory(ownerEmail: string) {
+  // Seed once per account (flag row in site_settings): without this,
+  // pruned seed rows would be re-inserted on every list call.
+  const flagKey = `notif_seeded:${ownerEmail}`;
+  const flag = db.prepare("SELECT value FROM site_settings WHERE key = ?").get(flagKey) as { value: string } | undefined;
+  if (flag) return;
+  db.prepare("INSERT OR REPLACE INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)").run(flagKey, nowIso(), nowIso());
+  const jobs = db.prepare(`
+    SELECT render_jobs.id, render_jobs.project_id, render_jobs.status, render_jobs.error_message,
+           render_jobs.finished_at, render_jobs.updated_at, projects.title AS project_title
+    FROM render_jobs JOIN projects ON projects.id = render_jobs.project_id
+    WHERE projects.owner_email = ? AND render_jobs.status IN ('completed', 'failed', 'cancelled')
+    ORDER BY render_jobs.updated_at DESC LIMIT 50
+  `).all(ownerEmail) as Array<{ id: string; project_id: string; status: string; error_message: string | null; finished_at: string | null; updated_at: string; project_title: string }>;
+  for (const job of jobs) {
+    const at = job.finished_at || job.updated_at;
+    createNotification({
+      ownerEmail,
+      kind: `render_${job.status}`,
+      title: job.status === "completed" ? `Render xong: ${job.project_title}` : job.status === "failed" ? `Render lỗi: ${job.project_title}` : `Render đã hủy: ${job.project_title}`,
+      body: job.status === "failed" ? job.error_message : null,
+      linkPage: "project",
+      linkId: job.project_id,
+      dedupeKey: `render:${job.id}:${job.status}`,
+      readAt: at,
+      createdAt: at,
+    });
+  }
+  const requests = db.prepare(`
+    SELECT * FROM claude_requests
+    WHERE owner_email = ? AND status IN ('done', 'failed')
+    ORDER BY updated_at DESC LIMIT 50
+  `).all(ownerEmail) as ClaudeRequestRecord[];
+  for (const request of requests) {
+    const meta = claudeRequestNotificationMeta(request);
+    createNotification({
+      ownerEmail,
+      kind: `claude_${request.kind}`,
+      title: meta.title,
+      body: request.result_note,
+      linkPage: meta.linkPage,
+      linkId: meta.linkId,
+      dedupeKey: `claude:${request.id}:${request.status}`,
+      readAt: request.updated_at,
+      createdAt: request.updated_at,
+    });
+  }
+}
+
+/** Title + click target for a finished Muse request, by kind. */
+function claudeRequestNotificationMeta(request: ClaudeRequestRecord): { title: string; linkPage: string; linkId: string | null } {
+  const failed = request.status === "failed";
+  let projectId: string | null = null;
+  try {
+    const payload = JSON.parse(request.payload_json) as Record<string, unknown>;
+    if (typeof payload.projectId === "string" && payload.projectId) projectId = payload.projectId;
+  } catch {
+    // Payload không phải JSON — thông báo vẫn tạo, chỉ không gắn dự án.
+  }
+  switch (request.kind) {
+    case "channel_reload":
+      return { title: failed ? "Muse check kênh thất bại" : "Muse đã cập nhật số liệu kênh", linkPage: "channels", linkId: null };
+    case "product_search":
+      return { title: failed ? "Muse tìm sản phẩm thất bại" : "Muse đã tìm xong sản phẩm — chờ duyệt vào kho", linkPage: "products", linkId: null };
+    case "aff_script":
+      return { title: failed ? "Muse viết kịch bản AFF thất bại" : "Muse đã viết xong kịch bản AFF", linkPage: projectId ? "project" : "aff-projects", linkId: projectId };
+    case "story_production":
+      return { title: failed ? "Muse sản xuất Story thất bại" : "Muse đã làm xong phần Story được giao", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
+    case "story_key":
+      return { title: failed ? "Muse viết kịch bản Story thất bại" : "Muse đã viết xong kịch bản Story", linkPage: "products", linkId: null };
+    default:
+      return { title: failed ? "Yêu cầu gửi Muse thất bại" : "Muse đã trả kết quả", linkPage: "dashboard", linkId: null };
+  }
+}
+
+export interface ChatReadMarkerRecord {
+  owner_email: string;
+  thread_id: string;
+  last_read_at: string;
+  updated_at: string;
+}
+
+export function listChatReadMarkers(ownerEmail: string): ChatReadMarkerRecord[] {
+  return db.prepare("SELECT * FROM chat_read_markers WHERE owner_email = ?").all(ownerEmail) as ChatReadMarkerRecord[];
+}
+
+export function setChatReadMarker(ownerEmail: string, threadId: string, lastReadAt: string): ChatReadMarkerRecord {
+  const existing = db.prepare("SELECT * FROM chat_read_markers WHERE owner_email = ? AND thread_id = ?").get(ownerEmail, threadId) as ChatReadMarkerRecord | undefined;
+  // Markers only move forward — a stale machine must not resurrect
+  // already-read messages as unread.
+  if (existing && existing.last_read_at >= lastReadAt) return existing;
+  const record: ChatReadMarkerRecord = {
+    owner_email: ownerEmail,
+    thread_id: threadId,
+    last_read_at: lastReadAt,
+    updated_at: nowIso(),
+  };
+  db.prepare(`
+    INSERT INTO chat_read_markers (owner_email, thread_id, last_read_at, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(owner_email, thread_id) DO UPDATE SET last_read_at = excluded.last_read_at, updated_at = excluded.updated_at
+  `).run(record.owner_email, record.thread_id, record.last_read_at, record.updated_at);
+  mirrorUpsert("chat_read_markers", record as unknown as DbRow, "owner_email, thread_id");
+  return record;
+}
+
+
 export interface StatsCacheRecord {
   owner_email: string;
   range_key: string;
@@ -2578,6 +2888,25 @@ export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRe
   db.prepare("UPDATE claude_requests SET status = ?, result_note = ?, updated_at = ? WHERE id = ?")
     .run(updated.status, updated.result_note, updated.updated_at, requestId);
   mirrorUpsert("claude_requests", updated as unknown as DbRow, "id");
+  // Unified bell: a request reaching done/failed notifies the owner
+  // exactly once (dedupe key), whichever path completed it — bridge
+  // complete, channel snapshot, story row, script delivery.
+  if (current.status === "pending" && (updated.status === "done" || updated.status === "failed")) {
+    try {
+      const meta = claudeRequestNotificationMeta(updated);
+      createNotification({
+        ownerEmail: updated.owner_email,
+        kind: `claude_${updated.kind}`,
+        title: meta.title,
+        body: updated.result_note,
+        linkPage: meta.linkPage,
+        linkId: meta.linkId,
+        dedupeKey: `claude:${updated.id}:${updated.status}`,
+      });
+    } catch (error) {
+      console.error("Notification create failed (claude request):", error instanceof Error ? error.message : String(error));
+    }
+  }
   return updated;
 }
 
@@ -3409,6 +3738,28 @@ export function updateRenderJob(jobId: string, data: Partial<Omit<RenderJobRecor
   );
   const updated = getRenderJob(jobId);
   if (updated) mirrorUpsert("render_jobs", updated as unknown as DbRow, "id");
+  // Unified bell: render reaching a terminal state notifies once.
+  // Transition-only, so progress updates / trash / local_saved writes
+  // on an already-finished job never re-notify.
+  const terminal = ["completed", "failed", "cancelled"];
+  if (updated && terminal.includes(updated.status) && !terminal.includes(current.status)) {
+    try {
+      const project = db.prepare("SELECT owner_email, title FROM projects WHERE id = ?").get(updated.project_id) as { owner_email: string; title: string } | undefined;
+      if (project?.owner_email) {
+        createNotification({
+          ownerEmail: project.owner_email,
+          kind: `render_${updated.status}`,
+          title: updated.status === "completed" ? `Render xong: ${project.title}` : updated.status === "failed" ? `Render lỗi: ${project.title}` : `Render đã hủy: ${project.title}`,
+          body: updated.status === "failed" ? updated.error_message : null,
+          linkPage: "project",
+          linkId: updated.project_id,
+          dedupeKey: `render:${updated.id}:${updated.status}`,
+        });
+      }
+    } catch (error) {
+      console.error("Notification create failed (render job):", error instanceof Error ? error.message : String(error));
+    }
+  }
 }
 
 export function createVideoGenJob(data: { projectId: string; sceneId?: string | null; clipId?: string | null; prompt: string }): VideoGenJobRecord {
@@ -3817,12 +4168,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "product_rules" | "theme_colors">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "product_rules" | "theme_colors">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, product_rules = ?, theme_colors = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, product_rules = ?, theme_colors = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -3838,6 +4189,7 @@ export function updateUserSettings(
     data.nav_visible_count === undefined ? (current.nav_visible_count ?? null) : data.nav_visible_count,
     data.client_saved_at === undefined ? (current.client_saved_at ?? null) : data.client_saved_at,
     data.speech_normalize ?? current.speech_normalize ?? 1,
+    data.notif_sound ?? current.notif_sound ?? 1,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     nowIso(),
