@@ -19,7 +19,16 @@
       try {
         var avsScale = Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5;
         avsScale = Math.max(80, Math.min(125, avsScale));
-        if (avsScale !== 100) document.documentElement.style.zoom = String(avsScale / 100);
+        if (avsScale !== 100) {
+          document.documentElement.style.zoom = String(avsScale / 100);
+          // Zoom một mình chỉ co hình ảnh: layout vẫn rộng bằng viewport
+          // CSS nên ở 90% còn dải trống phải/dưới. Đánh dấu + biến tỉ lệ
+          // để CSS bù kích thước shell (calc(100vw / scale)) — nội dung
+          // giãn ra lấp đầy cửa sổ, không thụt vào. Xem block
+          // html[data-avs-scaled] trong <style>.
+          document.documentElement.dataset.avsScaled = "1";
+          document.documentElement.style.setProperty("--avs-scale", String(avsScale / 100));
+        }
       } catch (e) {}
     </script>
     <style>
@@ -424,6 +433,30 @@
       .main {
         min-width: 0;
         padding: 20px;
+      }
+
+      /* Tỉ lệ hiển thị riêng từng máy (zoom trên <html>, script ở <head>
+         + slider Cài đặt → Giao diện): zoom co/giãn hình ảnh nhưng
+         layout viewport không đổi, nên shell phải tự bù kích thước
+         ngược lại — rộng/cao calc(100vw|vh / scale) trong hệ tọa độ đã
+         zoom thì hình ảnh cuối cùng lấp đúng cửa sổ và nội dung reflow
+         theo (90% = nhiều chỗ hơn, 125% = ít chỗ hơn), không còn dải
+         trống phải/dưới. Chỉ áp khi scale ≠ 100% (data-avs-scaled);
+         100% giữ nguyên layout gốc. Phần tử position:fixed (modal,
+         toast, login, boot) neo theo viewport nên không cần bù. */
+      html[data-avs-scaled] body {
+        width: calc(100vw / var(--avs-scale, 1));
+        max-width: none;
+        min-height: calc(100vh / var(--avs-scale, 1));
+      }
+      html[data-avs-scaled] .app {
+        width: calc(100vw / var(--avs-scale, 1));
+        max-width: none;
+        min-height: calc(100vh / var(--avs-scale, 1));
+      }
+      html[data-avs-scaled] .sidebar {
+        height: calc(100vh / var(--avs-scale, 1));
+        min-height: calc(100vh / var(--avs-scale, 1));
       }
 
       .topbar {
@@ -3769,7 +3802,7 @@
               <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
             </div>
             <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
-            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="80" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Ví dụ: PC nhà 27 inch / Laptop 14 inch"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
+            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="80" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính + IP LAN tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
@@ -3786,6 +3819,15 @@
           const applyDisplayScale = (v) => {
             const pct = clampDisplayScale(v);
             document.documentElement.style.zoom = pct === 100 ? "" : String(pct / 100);
+            // Bù kích thước shell (xem html[data-avs-scaled] trong CSS):
+            // không có bước này zoom chỉ co hình, để lại dải trống.
+            if (pct === 100) {
+              delete document.documentElement.dataset.avsScaled;
+              document.documentElement.style.removeProperty("--avs-scale");
+            } else {
+              document.documentElement.dataset.avsScaled = "1";
+              document.documentElement.style.setProperty("--avs-scale", String(pct / 100));
+            }
             const range = $("#displayScaleRange"); if (range) range.value = String(pct);
             const val = $("#displayScaleValue"); if (val) val.textContent = pct + "%";
             const note = $("#displayScaleNote");
@@ -13728,6 +13770,14 @@
         try { return (localStorage.getItem(DEVICE_NAME_KEY) || "").trim() || defaultDeviceName(); }
         catch { return defaultDeviceName(); }
       }
+      // Tên người dùng tự đặt (rỗng = chưa đặt). Khi rỗng, frontend
+      // không gửi tên để backend exe tự điền hostname thật của máy —
+      // nhận diện máy bằng tên máy tính + IP LAN thay vì nhãn chung
+      // "Máy Windows (exe)" máy nào cũng giống nhau.
+      function getCustomDeviceName() {
+        try { return (localStorage.getItem(DEVICE_NAME_KEY) || "").trim(); }
+        catch { return ""; }
+      }
       function devicePlatform() {
         return isDesktopExe() ? "exe" : "web";
       }
@@ -13747,7 +13797,9 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               deviceId: getDeviceId(),
-              name: getDeviceName(),
+              // Chỉ gửi tên tự đặt; chưa đặt thì để backend exe điền
+              // hostname + IP LAN thật của máy này.
+              name: getCustomDeviceName() || undefined,
               platform: devicePlatform(),
               displayScale: scale,
               appVersion: deviceAppVersion,
@@ -13770,7 +13822,7 @@
         const box = $("#deviceRegistryList");
         if (!box) return;
         const nameInput = $("#deviceNameInput");
-        if (nameInput && document.activeElement !== nameInput) nameInput.value = getDeviceName();
+        if (nameInput && document.activeElement !== nameInput) nameInput.value = getCustomDeviceName();
         try {
           const data = await api("/api/devices");
           const devices = Array.isArray(data.devices) ? data.devices : [];
@@ -13787,7 +13839,7 @@
           box.innerHTML = devices.map((d) => {
             const mine = d.id === getDeviceId();
             const name = escapeHtml(d.name || "Máy chưa đặt tên");
-            const meta = [d.platform === "exe" ? "exe" : "web", d.app_version ? "v" + escapeHtml(d.app_version) : "", "thấy lần cuối " + fmtSeen(d.last_seen_at)].filter(Boolean).join(" · ");
+            const meta = [d.platform === "exe" ? "exe" : "web", d.local_ip ? "IP " + escapeHtml(d.local_ip) : "", d.app_version ? "v" + escapeHtml(d.app_version) : "", "thấy lần cuối " + fmtSeen(d.last_seen_at)].filter(Boolean).join(" · ");
             return `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);"><span><strong>${name}</strong>${mine ? ` <span class="pill ok">máy này</span>` : ""}<br><span class="tiny">${meta}</span></span><strong>${Number(d.display_scale) || 100}%</strong></div>`;
           }).join("");
         } catch (error) {
