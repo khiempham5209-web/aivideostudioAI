@@ -878,6 +878,15 @@ function effectiveStatus(voice: VoiceOption): VoiceStatus {
   if (voice.provider === "supertonic") {
     return isSupertonicInstalled() ? voice.status : "needs-server";
   }
+  // The minan clone reference is not in git/installer — a machine only
+  // has it after the home-PC upload + server sync (see minan voice sync
+  // in api.ts). Report needs-server until the file is really here so
+  // the UI never offers a voice that will fail at synthesis time. The
+  // check is per-call, so a freshly downloaded file is picked up
+  // without reinstalling (vieneu-synth.py reads it per synthesis).
+  if (voice.id === "vieneu-minan-admin") {
+    return existsSync(join(process.cwd(), "assets", "voices", "minan_admin.wav")) ? voice.status : "needs-server";
+  }
   return voice.status;
 }
 
