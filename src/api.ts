@@ -3573,11 +3573,12 @@ function tiktokRedirectUri(req: IncomingMessage): string {
   const fromEnv = (process.env.TIKTOK_REDIRECT_URI ?? "").trim();
   if (fromEnv) return fromEnv;
   const host = String(req.headers.host ?? "").toLowerCase();
-  if (host === "hukiai258.com" || host === "www.hukiai258.com") {
-    return "https://www.hukiai258.com/api/tiktok/callback";
+  if (host.startsWith("localhost") || host.startsWith("127.0.0.1")) {
+    return `http://${host}/api/tiktok/callback`;
   }
-  const proto = host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https";
-  return `${proto}://${host}/api/tiktok/callback`;
+  // Behind the Vercel rewrite the Host header is the Render origin,
+  // so always canonicalize production to the registered www URI.
+  return "https://www.hukiai258.com/api/tiktok/callback";
 }
 
 function escapeHtmlText(value: string): string {
