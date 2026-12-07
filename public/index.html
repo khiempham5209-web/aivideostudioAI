@@ -3034,6 +3034,18 @@
               <select id="voicePageProjectSelect"><option value="">Chưa chọn dự án</option></select>
             </div>
           </div>
+          <div class="panel" id="minanVoicePanel" style="margin-bottom:16px;">
+            <div class="panel-head"><h3>🎙️ Giọng clone minan_admin</h3></div>
+            <div class="panel-body field-stack">
+              <p class="tiny" id="minanVoiceStatus">Đang kiểm tra giọng minan_admin trên máy này và trên server…</p>
+              <div class="top-actions">
+                <button class="btn" id="minanVoicePushButton" type="button" style="display:none;">⬆️ Đẩy giọng từ máy này lên server</button>
+                <button class="btn primary" id="minanVoicePullButton" type="button" style="display:none;">⬇️ Tải giọng về máy này</button>
+                <button class="btn" id="minanVoiceRefreshButton" type="button">Làm mới trạng thái</button>
+              </div>
+              <p class="tiny" id="minanVoiceActionStatus"></p>
+            </div>
+          </div>
           <div class="panel" id="approveContentPanel" style="display:none;margin-bottom:16px;">
             <div class="panel-head"><h3>Dự án từ hàng đợi Nội dung</h3></div>
             <div class="panel-body field-stack">
@@ -4845,7 +4857,7 @@
         if (page === "music") renderMusicLibrary();
         if (page === "assets") renderAssetLibrary();
         if (page === "ai-prompt") apInit();
-        if (page === "voice") refreshVoicePageStatus().catch(showError);
+        if (page === "voice") { refreshVoicePageStatus().catch(showError); loadMinanVoiceStatus().catch(() => {}); }
         if (page === "project-explorer") { loadJobs().then(renderProjectExplorer).catch(showError); renderProjectExplorer(); }
         if (page === "products") { loadProducts().catch(showError); loadContentQueue().catch(() => {}); renderRequestPendingLine("product_search").catch(() => {}); renderRequestPendingLine("story_key").catch(() => {}); }
         if (page === "channels") loadChannels().catch(showError);
@@ -9454,6 +9466,57 @@
         renderVoiceOutputs();
         renderTimelineScenes((state.scenes || []).map((s, i) => ({ ...s, label: `Scene ${i + 1}` })));
       }
+
+      // Giọng clone minan_admin: file mẫu chỉ có trên PC nhà, đồng bộ qua
+      // server (R2 riêng) để máy mới tự có giọng. Trạng thái luôn hiện rõ
+      // cả hai phía; lỗi hiện nguyên văn, không nuốt.
+      function formatMinanBytes(n) {
+        if (!n && n !== 0) return "";
+        return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)} MB` : `${Math.round(n / 1024)} KB`;
+      }
+      async function loadMinanVoiceStatus() {
+        const statusEl = $("#minanVoiceStatus");
+        if (!statusEl) return;
+        try {
+          const s = await api("/api/voices/minan/status");
+          const localText = s.local?.exists
+            ? `✅ Đã có trên máy này (${formatMinanBytes(s.local.size)})`
+            : "❌ Chưa có trên máy này";
+          const serverText = s.server?.exists
+            ? `✅ Server đã có bản đẩy lên (${formatMinanBytes(s.server.size)}${s.server.deviceName ? `, từ máy ${s.server.deviceName}` : ""}${s.server.uploadedAt ? `, ${new Date(s.server.uploadedAt).toLocaleString("vi-VN")}` : ""})`
+            : "❌ Server chưa có bản đẩy lên — hãy mở app trên PC nhà (máy có file giọng) và bấm nút đẩy lên";
+          statusEl.textContent = `Giọng minan_admin — Máy này: ${localText} · Server: ${serverText}`;
+          const pushBtn = $("#minanVoicePushButton");
+          const pullBtn = $("#minanVoicePullButton");
+          if (pushBtn) pushBtn.style.display = s.isLocalBackend && s.local?.exists ? "" : "none";
+          if (pullBtn) pullBtn.style.display = s.isLocalBackend && !s.local?.exists && s.server?.exists ? "" : "none";
+        } catch (error) {
+          statusEl.textContent = `Không kiểm tra được trạng thái giọng minan_admin: ${error?.error || error?.message || "lỗi không rõ"}`;
+        }
+      }
+      async function runMinanVoiceAction(button, url, busyText, doneText) {
+        const actionEl = $("#minanVoiceActionStatus");
+        button.disabled = true;
+        if (actionEl) actionEl.textContent = busyText;
+        try {
+          await api(url, { method: "POST" });
+          if (actionEl) actionEl.textContent = doneText;
+          toast(doneText);
+          await loadMinanVoiceStatus();
+          await loadVoices().catch(() => {});
+        } catch (error) {
+          const message = error?.error || error?.message || "lỗi không rõ";
+          if (actionEl) actionEl.textContent = `❌ Thất bại: ${message}`;
+          toast(`Giọng minan_admin: ${message}`);
+        } finally {
+          button.disabled = false;
+        }
+      }
+      $("#minanVoicePushButton")?.addEventListener("click", (e) =>
+        runMinanVoiceAction(e.currentTarget, "/api/voices/minan/push-local", "Đang đẩy giọng từ máy này lên server…", "✅ Đã đẩy giọng minan_admin lên server — máy khác mở app sẽ tự tải về."));
+      $("#minanVoicePullButton")?.addEventListener("click", (e) =>
+        runMinanVoiceAction(e.currentTarget, "/api/voices/minan/pull-local", "Đang tải giọng từ server về máy này…", "✅ Đã tải giọng minan_admin về máy này — dùng được ngay, không cần cài lại."));
+      $("#minanVoiceRefreshButton")?.addEventListener("click", () => loadMinanVoiceStatus());
 
       async function refreshVoicePageStatus() {
         if (!state.activeProjectId) {
