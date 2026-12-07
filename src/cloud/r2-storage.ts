@@ -75,6 +75,17 @@ export async function downloadR2ToFile(uri: string, targetPath: string) {
   return targetPath;
 }
 
+export async function downloadR2Buffer(uri: string): Promise<Buffer> {
+  const { bucket, key } = parseR2Uri(uri);
+  const result = await client().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+  if (!result.Body) throw new Error(`R2 object has no body: ${uri}`);
+  const chunks: Buffer[] = [];
+  for await (const chunk of result.Body as Readable) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function signedR2Url(uri: string, expiresIn = 900) {
   const { bucket, key } = parseR2Uri(uri);
   return getSignedUrl(client(), new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn });
