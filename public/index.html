@@ -14313,7 +14313,7 @@
             }
           }
           const scale = Math.max(50, Math.min(125, Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5));
-          await api("/api/devices/register", {
+          const registered = await api("/api/devices/register", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -14324,8 +14324,17 @@
               platform: devicePlatform(),
               displayScale: scale,
               appVersion: deviceAppVersion,
+              // Web: localStorage theo từng domain nên id tự sinh mỗi
+              // domain một khác — server gộp web thành MỘT dòng duy
+              // nhất theo tài khoản, nhãn trình duyệt chỉ để hiển thị.
+              browserIdentity: isDesktopExe() ? undefined : defaultDeviceName(),
             }),
           });
+          // Nhận id chuẩn server trả về (web: id gộp theo tài khoản)
+          // để nhãn "máy này" đúng ở mọi domain; exe giữ id máy thật.
+          if (!isDesktopExe() && registered?.device?.id) {
+            try { localStorage.setItem(DEVICE_ID_KEY, String(registered.device.id)); } catch {}
+          }
           return true;
         } catch (error) {
           // Offline/server lỗi: tỉ lệ hiển thị vẫn chạy cục bộ, chỉ sổ
