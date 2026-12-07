@@ -1193,19 +1193,13 @@ async function initPostgresMirror() {
         speed_mode TEXT NOT NULL DEFAULT 'constant',
         voice_fx TEXT NOT NULL DEFAULT 'none',
         eq_preset TEXT NOT NULL DEFAULT 'none',
-        freeze INTEGER NOT NULL DEFAULT 0,
+        "freeze" INTEGER NOT NULL DEFAULT 0,
         duck INTEGER NOT NULL DEFAULT 0,
         volume_from DOUBLE PRECISION NOT NULL DEFAULT -1,
         volume_to DOUBLE PRECISION NOT NULL DEFAULT -1,
         blend_mode TEXT NOT NULL DEFAULT 'normal',
         sub_stroke_width DOUBLE PRECISION NOT NULL DEFAULT 0,
         sub_stroke_color TEXT NOT NULL DEFAULT '#000000',
-    duck INTEGER NOT NULL DEFAULT 0,
-    volume_from REAL NOT NULL DEFAULT -1,
-    volume_to REAL NOT NULL DEFAULT -1,
-    blend_mode TEXT NOT NULL DEFAULT 'normal',
-    sub_stroke_width REAL NOT NULL DEFAULT 0,
-    sub_stroke_color TEXT NOT NULL DEFAULT '#000000',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1401,7 +1395,7 @@ async function initPostgresMirror() {
     { label: "timeline_clips.speed_mode", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS speed_mode TEXT NOT NULL DEFAULT 'constant'` },
     { label: "timeline_clips.voice_fx", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS voice_fx TEXT NOT NULL DEFAULT 'none'` },
     { label: "timeline_clips.eq_preset", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS eq_preset TEXT NOT NULL DEFAULT 'none'` },
-    { label: "timeline_clips.freeze", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS freeze INTEGER NOT NULL DEFAULT 0` },
+    { label: "timeline_clips.freeze", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS "freeze" INTEGER NOT NULL DEFAULT 0` },
     { label: "timeline_clips.duck", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS duck INTEGER NOT NULL DEFAULT 0` },
     { label: "timeline_clips.volume_from", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS volume_from DOUBLE PRECISION NOT NULL DEFAULT -1` },
     { label: "timeline_clips.volume_to", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS volume_to DOUBLE PRECISION NOT NULL DEFAULT -1` },
@@ -1516,9 +1510,13 @@ function mirrorUpsert(table: string, row: DbRow, conflictKey: string) {
   const cols = Object.keys(row);
   const params = cols.map((col) => row[col]);
   const placeholders = cols.map((_, index) => `$${index + 1}`).join(", ");
-  const updates = cols.filter((col) => col !== conflictKey).map((col) => `${col} = EXCLUDED.${col}`).join(", ");
+  // Quote every identifier: column names like timeline_clips.freeze are
+  // reserved words in Postgres and fail unquoted.
+  const q = (name: string) => `"${name.replace(/"/g, '""')}"`;
+  const conflictCols = conflictKey.split(",").map((c) => q(c.trim())).join(", ");
+  const updates = cols.filter((col) => col !== conflictKey).map((col) => `${q(col)} = EXCLUDED.${q(col)}`).join(", ");
   void pgExec(
-    `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT (${conflictKey}) DO UPDATE SET ${updates}`,
+    `INSERT INTO ${table} (${cols.map(q).join(", ")}) VALUES (${placeholders}) ON CONFLICT (${conflictCols}) DO UPDATE SET ${updates}`,
     params,
   );
 }
@@ -1634,15 +1632,25 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
   try {
     for (const { table, rows } of fetched) {
       if (!rows.length) continue;
+      // Per-table SAVEPOINT: one table's failure must never roll back the
+      // others. Root cause of the 2026-12-07 outage: channel_snapshots has
+      // no updated_at column, so preparing the timestamp check below threw,
+      // the single transaction rolled back ALL five tables, and exe-filed
+      // claude_requests sitting in Postgres never reached the web backend —
+      // silently, because call sites swallow merge errors.
+      db.exec(`SAVEPOINT merge_${table}`);
+      try {
       const cols = Object.keys(rows[0]);
-      const selectLocal = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`);
+      const localCols = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+      const hasUpdatedAt = localCols.includes("updated_at") && cols.includes("updated_at");
+      const selectLocal = hasUpdatedAt ? db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`) : null;
       const upsert = db.prepare(
         `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
       );
       for (const row of rows) {
         const id = row.id;
         if (id === undefined || id === null) continue;
-        const local = selectLocal.get(id) as { updated_at?: unknown } | undefined;
+        const local = selectLocal ? (selectLocal.get(id) as { updated_at?: unknown } | undefined) : undefined;
         if (local && row.updated_at != null && local.updated_at != null && String(local.updated_at) > String(row.updated_at)) continue;
         const rowCols = Object.keys(row);
         if (rowCols.length === cols.length && rowCols.every((col, i) => col === cols[i])) {
@@ -1652,6 +1660,19 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
             `INSERT OR REPLACE INTO ${table} (${rowCols.join(", ")}) VALUES (${rowCols.map(() => "?").join(", ")})`,
           ).run(...rowCols.map((col) => row[col]));
         }
+      }
+      db.exec(`RELEASE merge_${table}`);
+      } catch (error) {
+        try {
+          db.exec(`ROLLBACK TO merge_${table}`);
+          db.exec(`RELEASE merge_${table}`);
+        } catch {
+          // Savepoint already gone — the loud log below is what matters.
+        }
+        console.error(
+          `Bridge merge: table "${table}" FAILED and was rolled back (other tables still merged). ` +
+            `Cause: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     db.exec("COMMIT");
