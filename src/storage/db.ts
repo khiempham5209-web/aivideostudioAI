@@ -206,6 +206,12 @@ export interface UserSettingsRecord {
    *  saved custom palette colors) set from Cài đặt → Giao diện. Null = the
    *  client has never saved custom colors (built-in defaults apply). */
   theme_colors: string | null;
+  /** Client prefs JSON: mọi setting giao diện/lựa chọn trước đây chỉ nằm
+   *  localStorage (nguồn xử lý, cỡ trang, mặc định form tạo, AI Prompt,
+   *  mẫu clip, tùy chọn Edit...) — đồng bộ theo tài khoản để đổi domain/
+   *  máy vẫn nguyên setting. Ngoại lệ duy nhất: tỉ lệ hiển thị riêng
+   *  từng máy (avs_display_scale) KHÔNG vào đây. */
+  client_prefs: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -514,6 +520,7 @@ db.exec(`
     notif_sound INTEGER NOT NULL DEFAULT 1,
     product_rules TEXT,
     theme_colors TEXT,
+    client_prefs TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(email) REFERENCES users(email)
@@ -942,6 +949,7 @@ for (const statement of [
   "ALTER TABLE render_jobs ADD COLUMN trashed_at TEXT",
   "ALTER TABLE devices ADD COLUMN local_ip TEXT",
   "ALTER TABLE user_settings ADD COLUMN notif_sound INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE user_settings ADD COLUMN client_prefs TEXT",
 ]) {
   try {
     db.exec(statement);
@@ -1141,6 +1149,7 @@ async function initPostgresMirror() {
         notif_sound INTEGER NOT NULL DEFAULT 1,
         product_rules TEXT,
         theme_colors TEXT,
+        client_prefs TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1532,6 +1541,7 @@ async function initPostgresMirror() {
     { label: "users.google_refresh_token", sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS google_refresh_token TEXT` },
     { label: "user_settings.speech_normalize", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_normalize INTEGER NOT NULL DEFAULT 1` },
     { label: "user_settings.notif_sound", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS notif_sound INTEGER NOT NULL DEFAULT 1` },
+    { label: "user_settings.client_prefs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS client_prefs TEXT` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
@@ -4283,12 +4293,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "product_rules" | "theme_colors">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "product_rules" | "theme_colors" | "client_prefs">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, product_rules = ?, theme_colors = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -4307,6 +4317,7 @@ export function updateUserSettings(
     data.notif_sound ?? current.notif_sound ?? 1,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
+    data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
     nowIso(),
     email,
   );
