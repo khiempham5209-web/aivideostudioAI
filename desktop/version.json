@@ -1,5 +1,5 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Man hinh khoi dong dung icon K.AI moi. Cap nhat chi thay phan code, vai giay."
+  "notes": "Sua loi server bi do (Cai dat ket kiem tra, Chat khong ket noi). Chan mo app 2 lan. Thong ke kenh: bieu do moc + khoang ngay tuy chon. Form AFF: toc do giong + uoc luong thoi luong kich ban. Chong gui trung yeu cau Muse."
 }
