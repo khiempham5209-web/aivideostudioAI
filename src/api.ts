@@ -3605,7 +3605,7 @@ function tiktokResultPage(title: string, message: string, ok: boolean): string {
 h1{font-size:20px;margin:0 0 12px}p{line-height:1.6;margin:0 0 18px;color:#d8cbb2}
 a.btn{display:inline-block;background:#e8b34b;color:#1c1508;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:10px}</style></head>
 <body><div class="card"><h1>${ok ? "✅" : "⚠️"} ${escapeHtmlText(title)}</h1><p>${escapeHtmlText(message)}</p>
-<a class="btn" href="/#channels">Về Quản lý kênh</a></div></body></html>`;
+<a class="btn" href="/minan/app_studio#channels">Về Quản lý kênh</a></div></body></html>`;
 }
 
 interface TikTokTokenResponse {
