@@ -6702,7 +6702,7 @@
       // "Dự án gần đây" (Trang chủ): gradient cards (owner chose cards
       // over table 2026-12-07) with bright readable text, type + date,
       // latest 8 first, "Xem thêm" reveals 8 more each click.
-      const recentCardState = { shown: 8, pageSize: 8 };
+      const recentCardState = { shown: 20, pageSize: 20 };
       function renderRecentProjects() {
         const box = $("#recentProjects");
         const more = $("#recentProjectsMore");
@@ -6739,11 +6739,11 @@
           more.innerHTML = `
             <span class="tiny">Đang hiện ${Math.min(recentCardState.shown, sorted.length)}/${sorted.length} dự án</span>
             <label class="tiny" style="display:inline-flex;gap:6px;align-items:center;">Hiện:
-              <select id="recentCardSize">${[8, 16, 24, 48].map((n) => `<option value="${n}" ${n === recentCardState.pageSize ? "selected" : ""}>${n} thẻ</option>`).join("")}</select>
+              <select id="recentCardSize">${[8, 16, 20, 24, 48, 100].map((n) => `<option value="${n}" ${n === recentCardState.pageSize ? "selected" : ""}>${n} thẻ</option>`).join("")}</select>
             </label>
             ${remaining > 0 ? `<button type="button" class="btn" id="recentShowMore">Xem thêm (${remaining} dự án nữa)</button>` : ""}`;
           more.querySelector("#recentCardSize")?.addEventListener("change", (e) => {
-            recentCardState.pageSize = Number(e.target.value) || 8;
+            recentCardState.pageSize = Number(e.target.value) || 20;
             recentCardState.shown = recentCardState.pageSize;
             renderRecentProjects();
           });
