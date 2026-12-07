@@ -7,6 +7,14 @@
     {
       "source": "/health",
       "destination": "https://aivideostudioaibackend.onrender.com/health"
+    },
+    {
+      "source": "/terms",
+      "destination": "https://aivideostudioaibackend.onrender.com/terms"
+    },
+    {
+      "source": "/privacy",
+      "destination": "https://aivideostudioaibackend.onrender.com/privacy"
     }
   ]
 }
