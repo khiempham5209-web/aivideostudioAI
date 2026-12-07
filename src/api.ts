@@ -3439,6 +3439,28 @@ async function handleListChannelSnapshots(req: IncomingMessage, res: ServerRespo
 // ---- Device registry (2026-12-07): server knows which machines the
 // account runs on and each machine's declared display scale. Scale
 // applies locally per machine; these endpoints are visibility only.
+
+/**
+ * First non-internal IPv4 of this machine, preferring private LAN
+ * ranges (192.168/10/172.16-31) and skipping link-local APIPA
+ * (169.254.x.x). Only meaningful on the exe's local backend, where
+ * "this machine" is the owner's PC/laptop; returns null when no
+ * LAN address exists (offline, web backend) — never a fake IP.
+ */
+function detectLocalLanIp(): string | null {
+  const candidates: string[] = [];
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family !== "IPv4" || entry.internal) continue;
+      if (entry.address.startsWith("169.254.")) continue;
+      candidates.push(entry.address);
+    }
+  }
+  const isPrivate = (ip: string) =>
+    ip.startsWith("192.168.") || ip.startsWith("10.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  return candidates.find(isPrivate) ?? candidates[0] ?? null;
+}
+
 async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -3456,15 +3478,25 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
     const text = typeof v === "string" ? v.trim().slice(0, max) : "";
     return text || null;
   };
+  // Machine identity: when this request lands on the exe's local
+  // backend (platform "exe" and not the Render web backend), the
+  // backend itself knows the machine — real hostname and LAN IP —
+  // so the registry identifies PC vs laptop at a glance. Web
+  // registrations get neither (no fake IP; platform/browser label
+  // is shown instead). A client-sent localIp is never trusted.
+  const platform = clean(body.platform, 40);
+  const isLocalExeBackend = platform === "exe" && !DISABLE_WEB_RENDER;
+  const localIp = isLocalExeBackend ? detectLocalLanIp() : null;
   try {
     const device = upsertDevice({
       deviceId,
       ownerEmail: user.email,
-      // On the desktop exe the local backend knows the real hostname
-      // (DEVICE_NAME in .env.local); prefer it over a generic label.
-      name: clean(body.name, 80) ?? clean(process.env.DEVICE_NAME, 80),
-      platform: clean(body.platform, 40),
+      // Owner-set name wins; otherwise the exe backend fills the real
+      // hostname (DEVICE_NAME in .env.local, else os.hostname()).
+      name: clean(body.name, 80) ?? (isLocalExeBackend ? clean(process.env.DEVICE_NAME, 80) ?? clean(os.hostname(), 80) : null),
+      platform,
       displayScale,
+      localIp,
       appVersion: clean(body.appVersion, 40),
     });
     sendJson(res, 200, { ok: true, device });
