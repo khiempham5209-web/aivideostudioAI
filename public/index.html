@@ -8,6 +8,20 @@
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
     <meta name="theme-color" content="#042f2e" />
+    <script>
+      // Tỉ lệ hiển thị riêng từng máy (PC 27" = 100%, laptop 14" nhỏ hơn):
+      // khai báo lưu localStorage key "avs_display_scale" (80-125, bước 5)
+      // trên chính máy/trình duyệt này — áp cục bộ, server chỉ ghi sổ
+      // đăng ký máy (bảng devices) để biết máy nào để tỉ lệ bao nhiêu.
+      // Cài đè
+      // version exe mới vẫn giữ. Áp ngay tại <head> trước CSS để không
+      // nháy khung hình 100% rồi mới co. Slider ở Cài đặt → Giao diện.
+      try {
+        var avsScale = Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5;
+        avsScale = Math.max(80, Math.min(125, avsScale));
+        if (avsScale !== 100) document.documentElement.style.zoom = String(avsScale / 100);
+      } catch (e) {}
+    </script>
     <style>
       :root {
         color-scheme: dark;
@@ -3755,11 +3769,42 @@
               <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
             </div>
             <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
+            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="80" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Ví dụ: PC nhà 27 inch / Laptop 14 inch"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
             <div><label>Dung lượng đám mây (R2)</label><p class="tiny">Dung lượng đám mây → mở tại Công cụ nâng cao ▸ <button class="btn" id="openStorageManagerLink" type="button" style="padding:2px 10px;">Quản lý dung lượng</button></p></div>
           `);
+          // Tỉ lệ hiển thị riêng từng máy: lưu ngay vào localStorage
+          // "avs_display_scale" khi kéo (không chờ nút Lưu cài đặt, và
+          // tuyệt đối không đi vào payload /api/settings — máy khác
+          // không bị ảnh hưởng). Áp bằng CSS zoom trên <html>; script
+          // sớm ở <head> đọc lại key này mỗi lần mở app.
+          const DISPLAY_SCALE_KEY = "avs_display_scale";
+          const clampDisplayScale = (v) => Math.max(80, Math.min(125, Math.round((Number(v) || 100) / 5) * 5));
+          const readDisplayScale = () => { try { return clampDisplayScale(localStorage.getItem(DISPLAY_SCALE_KEY)); } catch { return 100; } };
+          const applyDisplayScale = (v) => {
+            const pct = clampDisplayScale(v);
+            document.documentElement.style.zoom = pct === 100 ? "" : String(pct / 100);
+            const range = $("#displayScaleRange"); if (range) range.value = String(pct);
+            const val = $("#displayScaleValue"); if (val) val.textContent = pct + "%";
+            const note = $("#displayScaleNote");
+            if (note) note.textContent = "Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: " + pct + "%.";
+            return pct;
+          };
+          const saveDisplayScale = (v) => {
+            const pct = applyDisplayScale(v);
+            try { localStorage.setItem(DISPLAY_SCALE_KEY, String(pct)); } catch {}
+            // Báo sổ đăng ký máy trên server (debounce khi kéo thanh trượt).
+            if (typeof registerDeviceDebounced === "function") registerDeviceDebounced();
+          };
+          applyDisplayScale(readDisplayScale());
+          $("#displayScaleRange")?.addEventListener("input", (e) => saveDisplayScale(e.target.value));
+          $("#displayScaleReset")?.addEventListener("click", () => saveDisplayScale(100));
+          $("#deviceNameInput")?.addEventListener("change", (e) => {
+            try { localStorage.setItem("avs_device_name", e.target.value.trim().slice(0, 80)); } catch {}
+            if (typeof registerDevice === "function") registerDevice().then(() => renderDeviceRegistry());
+          });
           $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = "/api/auth/google/drive"; });
           // Màu giao diện: swatch rows open the shared palette picker and
           // live-preview via applyThemeColors; persistence happens in the
@@ -10349,6 +10394,7 @@
         if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
         await loadSettings().catch(showError);
         $("#settingsModal").classList.add("show");
+        renderDeviceRegistry();
       });
       $("#closeSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
       $("#cancelSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
@@ -13649,6 +13695,107 @@
         }
       }
 
+      // ---- Sổ đăng ký máy (device registry): server biết tài khoản đang
+      // dùng trên máy nào và tỉ lệ hiển thị khai báo của từng máy. Tỉ lệ
+      // vẫn áp cục bộ (localStorage avs_display_scale); đăng ký chỉ để
+      // nhìn thấy. Id máy ổn định trong localStorage avs_device_id,
+      // tên máy sửa được (avs_device_name), mặc định suy từ nền tảng.
+      const DEVICE_ID_KEY = "avs_device_id";
+      const DEVICE_NAME_KEY = "avs_device_name";
+      function getDeviceId() {
+        try {
+          let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+          if (!deviceId) {
+            deviceId = (crypto.randomUUID ? crypto.randomUUID() : "dev-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
+            localStorage.setItem(DEVICE_ID_KEY, deviceId);
+          }
+          return deviceId;
+        } catch {
+          return "dev-unknown";
+        }
+      }
+      function isDesktopExe() {
+        return ["localhost", "127.0.0.1"].includes(location.hostname);
+      }
+      function defaultDeviceName() {
+        if (isDesktopExe()) return "Máy Windows (exe)";
+        const ua = navigator.userAgent || "";
+        const browser = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Trình duyệt";
+        const os = /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "macOS" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : "Web";
+        return browser + " — " + os;
+      }
+      function getDeviceName() {
+        try { return (localStorage.getItem(DEVICE_NAME_KEY) || "").trim() || defaultDeviceName(); }
+        catch { return defaultDeviceName(); }
+      }
+      function devicePlatform() {
+        return isDesktopExe() ? "exe" : "web";
+      }
+      let deviceAppVersion = null;
+      async function registerDevice() {
+        try {
+          if (deviceAppVersion === null) {
+            deviceAppVersion = "web";
+            if (isDesktopExe()) {
+              const info = await fetch("/api/desktop/version").then((r) => r.json()).catch(() => null);
+              if (info && info.version) deviceAppVersion = String(info.version);
+            }
+          }
+          const scale = Math.max(80, Math.min(125, Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5));
+          await api("/api/devices/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              deviceId: getDeviceId(),
+              name: getDeviceName(),
+              platform: devicePlatform(),
+              displayScale: scale,
+              appVersion: deviceAppVersion,
+            }),
+          });
+          return true;
+        } catch (error) {
+          // Offline/server lỗi: tỉ lệ hiển thị vẫn chạy cục bộ, chỉ sổ
+          // đăng ký chưa cập nhật — ghi log rõ, không chặn người dùng.
+          console.warn("Đăng ký máy lên server thất bại (tỉ lệ hiển thị vẫn áp cục bộ):", error?.error || error?.message || error);
+          return false;
+        }
+      }
+      let registerDeviceTimer = null;
+      function registerDeviceDebounced() {
+        window.clearTimeout(registerDeviceTimer);
+        registerDeviceTimer = window.setTimeout(() => { registerDevice(); }, 800);
+      }
+      async function renderDeviceRegistry() {
+        const box = $("#deviceRegistryList");
+        if (!box) return;
+        const nameInput = $("#deviceNameInput");
+        if (nameInput && document.activeElement !== nameInput) nameInput.value = getDeviceName();
+        try {
+          const data = await api("/api/devices");
+          const devices = Array.isArray(data.devices) ? data.devices : [];
+          if (!devices.length) {
+            box.innerHTML = `<p class="tiny">Chưa có máy nào đăng ký.</p>`;
+            return;
+          }
+          const fmtSeen = (iso) => {
+            const d = new Date(iso);
+            if (Number.isNaN(d.getTime())) return "";
+            const pad = (n) => String(n).padStart(2, "0");
+            return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+          };
+          box.innerHTML = devices.map((d) => {
+            const mine = d.id === getDeviceId();
+            const name = escapeHtml(d.name || "Máy chưa đặt tên");
+            const meta = [d.platform === "exe" ? "exe" : "web", d.app_version ? "v" + escapeHtml(d.app_version) : "", "thấy lần cuối " + fmtSeen(d.last_seen_at)].filter(Boolean).join(" · ");
+            return `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);"><span><strong>${name}</strong>${mine ? ` <span class="pill ok">máy này</span>` : ""}<br><span class="tiny">${meta}</span></span><strong>${Number(d.display_scale) || 100}%</strong></div>`;
+          }).join("");
+        } catch (error) {
+          box.innerHTML = `<p class="tiny">Không tải được sổ đăng ký máy từ server (tỉ lệ hiển thị trên máy này vẫn áp bình thường).</p>`;
+          console.warn("Tải sổ đăng ký máy thất bại:", error?.error || error?.message || error);
+        }
+      }
+
       async function checkDesktopUpdate() {
         const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
         if (!isLocal) return;
@@ -13720,6 +13867,7 @@
           history.replaceState({ page: initialPage }, "", `#${initialPage}`);
           if (initialPage !== "dashboard") switchPage(initialPage, { fromHistory: true });
           checkDesktopUpdate();
+          registerDevice();
           initDesktopDownloadButton();
           await Promise.all([loadVoices(), loadProjects(), loadStats(), loadSettings(), loadJobs().catch(() => {})]);
         } catch (error) {
