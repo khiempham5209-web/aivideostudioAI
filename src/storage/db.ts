@@ -2640,6 +2640,26 @@ export interface DeviceRecord {
  * different account moves to that account (same physical machine,
  * account switch) instead of leaking the previous owner's list.
  */
+/** Canonical id of the single web row per account. Web localStorage
+ *  is per-origin, so every domain (www / iota / onrender) used to mint
+ *  a fresh avs_device_id and spawn another "machine" in the registry
+ *  on each login. The registry exists mainly for exe machines; web
+ *  collapses to ONE row per account regardless of origin/browser. */
+function canonicalWebDeviceId(ownerEmail: string): string {
+  return `web-${createHash("sha256").update(`${ownerEmail.toLowerCase()}\nweb`).digest("hex").slice(0, 32)}`;
+}
+
+/** Delete device rows locally and mirror the delete to Postgres.
+ *  Fire-and-forget like mirrorUpsert; if the mirror delete is lost,
+ *  the next register/list cleanup removes the resurrected row again. */
+function deleteDeviceRows(ids: string[]): void {
+  if (!ids.length) return;
+  const placeholders = ids.map(() => "?").join(", ");
+  db.prepare(`DELETE FROM devices WHERE id IN (${placeholders})`).run(...ids);
+  const pgPlaceholders = ids.map((_, i) => `$${i + 1}`).join(", ");
+  void pgExec(`DELETE FROM devices WHERE id IN (${pgPlaceholders})`, ids);
+}
+
 export function upsertDevice(data: {
   deviceId: string;
   ownerEmail: string;
@@ -2648,15 +2668,43 @@ export function upsertDevice(data: {
   displayScale: number;
   localIp?: string | null;
   appVersion?: string | null;
+  /** Web only: "Chrome — Windows"-style label used when no custom
+   *  name was ever set; never spawns a separate row. */
+  browserIdentity?: string | null;
 }): DeviceRecord {
   const now = nowIso();
-  const existing = db.prepare("SELECT * FROM devices WHERE id = ?").get(data.deviceId) as DeviceRecord | undefined;
+  const isWeb = data.platform === "web";
+  // Web: ignore the per-origin client id entirely and always write
+  // the account's single canonical web row. Exe machines keep their
+  // own stable machine id, one row per physical machine.
+  const deviceId = isWeb ? canonicalWebDeviceId(data.ownerEmail) : data.deviceId;
+  let existing = db.prepare("SELECT * FROM devices WHERE id = ?").get(deviceId) as DeviceRecord | undefined;
+  if (isWeb) {
+    // Merge/clean legacy duplicate web rows (one per origin from
+    // before this fix): keep the earliest created_at for continuity,
+    // inherit the newest row's name when this register omits one,
+    // delete every other web row of the account.
+    const webRows = db.prepare(
+      "SELECT * FROM devices WHERE owner_email = ? AND platform = 'web' ORDER BY last_seen_at DESC",
+    ).all(data.ownerEmail) as DeviceRecord[];
+    if (webRows.length) {
+      const newest = webRows[0];
+      const earliestCreated = webRows.reduce((min, r) => (r.created_at < min ? r.created_at : min), webRows[0].created_at);
+      existing = {
+        ...(existing ?? newest),
+        name: existing?.name ?? newest.name,
+        created_at: earliestCreated,
+      };
+      deleteDeviceRows(webRows.filter((r) => r.id !== deviceId).map((r) => r.id));
+    }
+  }
   const record: DeviceRecord = {
-    id: data.deviceId,
+    id: deviceId,
     owner_email: data.ownerEmail,
     // Keep a previously declared name when a refresh omits it, so a
-    // boot-time register never blanks the label the owner set.
-    name: data.name ?? existing?.name ?? null,
+    // boot-time register never blanks the label the owner set. Web
+    // falls back to the browser identity label, then plain "Web".
+    name: data.name ?? existing?.name ?? (isWeb ? data.browserIdentity ?? "Web" : null),
     platform: data.platform ?? existing?.platform ?? null,
     display_scale: data.displayScale,
     // Keep last known LAN IP when a refresh can't determine one
@@ -2679,7 +2727,18 @@ export function upsertDevice(data: {
 }
 
 export function listDevices(ownerEmail: string): DeviceRecord[] {
-  return db.prepare("SELECT * FROM devices WHERE owner_email = ? ORDER BY last_seen_at DESC").all(ownerEmail) as DeviceRecord[];
+  const rows = db.prepare("SELECT * FROM devices WHERE owner_email = ? ORDER BY last_seen_at DESC").all(ownerEmail) as DeviceRecord[];
+  // Self-heal legacy duplicate web rows even when the list is viewed
+  // from the exe (no web register to trigger the merge): keep the
+  // canonical row when present, else the newest web row, delete the
+  // rest. Exe rows are never touched.
+  const webRows = rows.filter((r) => r.platform === "web");
+  if (webRows.length <= 1) return rows;
+  const canonicalId = canonicalWebDeviceId(ownerEmail);
+  const keep = webRows.find((r) => r.id === canonicalId) ?? webRows[0];
+  const dropIds = webRows.filter((r) => r.id !== keep.id).map((r) => r.id);
+  deleteDeviceRows(dropIds);
+  return rows.filter((r) => !dropIds.includes(r.id));
 }
 
 export interface NotificationRecord {
