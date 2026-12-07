@@ -408,16 +408,6 @@ const DB_PATH = resolve("data", "app.db");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
-// node:sqlite turns foreign-key enforcement ON by default (Node 26 in the
-// desktop base pack). The whole data layer assumes it is OFF: the startup
-// Postgres restore replaces tables parent-first (DELETE FROM users/projects
-// while sessions/scenes/tracks still point at them) and the bridge merge
-// upserts child rows whose parent may not be local yet. With enforcement on,
-// those replaces failed with "FOREIGN KEY constraint failed" on every boot of
-// any machine with existing data, leaving users/user_settings/projects/
-// timeline_tracks/sessions stale. Child cleanup is done explicitly
-// (deleteProject etc.), so referential integrity doesn't rely on SQLite.
-db.exec("PRAGMA foreign_keys = OFF");
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
@@ -688,6 +678,25 @@ db.exec(`
     payload TEXT NOT NULL,
     computed_at TEXT NOT NULL,
     PRIMARY KEY (owner_email, range_key)
+  );
+
+  -- Device registry (2026-12-07): the server knows which machines the
+  -- account runs on and each machine's declared display scale (PC 27"
+  -- 100%, laptop 14" smaller). Scale itself applies locally per machine
+  -- (localStorage avs_display_scale); this table is visibility only.
+  -- It is light metadata, so it merges/restores like the other metadata
+  -- tables — unlike auth tables (users/local_auth/device_tokens/
+  -- sessions), which stay unmerged on purpose. No secrets here.
+  CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    name TEXT,
+    platform TEXT,
+    display_scale INTEGER NOT NULL DEFAULT 100,
+    app_version TEXT,
+    last_seen_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS page_views (
@@ -1300,6 +1309,22 @@ async function initPostgresMirror() {
       )`,
     },
     {
+      // Device registry: light metadata (machine name + declared display
+      // scale), merged/restored on purpose — not auth material.
+      label: "devices",
+      sql: `CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY,
+        owner_email TEXT NOT NULL,
+        name TEXT,
+        platform TEXT,
+        display_scale INTEGER NOT NULL DEFAULT 100,
+        app_version TEXT,
+        last_seen_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    {
       label: "page_views",
       sql: `CREATE TABLE IF NOT EXISTS page_views (
         id TEXT PRIMARY KEY,
@@ -1582,7 +1607,7 @@ export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices"] as const;
   // Per-table restore results. A table is only replaced locally when its
   // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
   // start right after a redeploy) must keep the local rows untouched —
@@ -1616,7 +1641,7 @@ export async function loadPostgresIntoSqlite() {
   // reinserted, and one bad table never takes the others down.
   // (PRAGMA foreign_keys is never enabled in this app, so per-table
   // replace order cannot cascade; parents-first order kept anyway.)
-  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
+  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices"] as const;
   const failedTables: string[] = [];
   db.exec("BEGIN");
   try {
@@ -1720,6 +1745,10 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
     "render_jobs",
     "video_gen_jobs",
     "user_settings",
+    // devices: machine registry metadata (name + display scale) —
+    // merged on purpose so every machine sees the others; it carries
+    // no auth material (unlike device_tokens, which stays unmerged).
+    "devices",
   ] as const;
   const fetched: Array<{ table: string; rows: DbRow[] }> = [];
   const fetchFailures: string[] = [];
@@ -2368,6 +2397,66 @@ export function listChannelSnapshots(ownerEmail: string, platform?: string): Cha
     return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? AND platform = ? ORDER BY created_at DESC").all(ownerEmail, platform) as ChannelSnapshotRecord[];
   }
   return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? ORDER BY created_at DESC").all(ownerEmail) as ChannelSnapshotRecord[];
+}
+
+export interface DeviceRecord {
+  id: string;
+  owner_email: string;
+  name: string | null;
+  platform: string | null;
+  display_scale: number;
+  app_version: string | null;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Register/refresh one machine in the device registry. The frontend
+ * generates a stable device id per machine/browser (localStorage
+ * avs_device_id) and reports its declared display scale on boot and on
+ * scale change; the scale still applies locally, this row only makes
+ * "which machine, what scale, last seen when" visible everywhere.
+ * Owner is part of the row: a device id re-registered under a
+ * different account moves to that account (same physical machine,
+ * account switch) instead of leaking the previous owner's list.
+ */
+export function upsertDevice(data: {
+  deviceId: string;
+  ownerEmail: string;
+  name?: string | null;
+  platform?: string | null;
+  displayScale: number;
+  appVersion?: string | null;
+}): DeviceRecord {
+  const now = nowIso();
+  const existing = db.prepare("SELECT * FROM devices WHERE id = ?").get(data.deviceId) as DeviceRecord | undefined;
+  const record: DeviceRecord = {
+    id: data.deviceId,
+    owner_email: data.ownerEmail,
+    // Keep a previously declared name when a refresh omits it, so a
+    // boot-time register never blanks the label the owner set.
+    name: data.name ?? existing?.name ?? null,
+    platform: data.platform ?? existing?.platform ?? null,
+    display_scale: data.displayScale,
+    app_version: data.appVersion ?? existing?.app_version ?? null,
+    last_seen_at: now,
+    created_at: existing?.created_at ?? now,
+    updated_at: now,
+  };
+  db.prepare(`
+    INSERT INTO devices (id, owner_email, name, platform, display_scale, app_version, last_seen_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET owner_email=excluded.owner_email, name=excluded.name, platform=excluded.platform,
+      display_scale=excluded.display_scale, app_version=excluded.app_version, last_seen_at=excluded.last_seen_at,
+      updated_at=excluded.updated_at
+  `).run(record.id, record.owner_email, record.name, record.platform, record.display_scale, record.app_version, record.last_seen_at, record.created_at, record.updated_at);
+  mirrorUpsert("devices", record as unknown as DbRow, "id");
+  return record;
+}
+
+export function listDevices(ownerEmail: string): DeviceRecord[] {
+  return db.prepare("SELECT * FROM devices WHERE owner_email = ? ORDER BY last_seen_at DESC").all(ownerEmail) as DeviceRecord[];
 }
 
 export interface StatsCacheRecord {
