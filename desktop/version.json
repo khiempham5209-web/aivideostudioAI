@@ -1,5 +1,5 @@
 {
-  "version": "1.2.3",
+  "version": "1.2.4",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Sua loi server bi do (Cai dat ket kiem tra, Chat khong ket noi). Chan mo app 2 lan. Thong ke kenh: bieu do moc + khoang ngay tuy chon. Form AFF: toc do giong + uoc luong thoi luong kich ban. Chong gui trung yeu cau Muse."
+  "notes": "Sua lenh tu exe khong toi Muse. Dong bo on dinh hon: timeout Postgres, khoi phuc tung bang, gop 11 bang (timeline, render job...). .env.local ghi an toan + ban sao luu. Giao dien: bang Du an cua toi co tim kiem/loc/phan trang, thanh tren ghim + gio dong bo, tong sang diu, nut Reload cloud."
 }
