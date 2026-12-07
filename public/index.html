@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#042f2e" />
     <script>
       // Tỉ lệ hiển thị riêng từng máy (PC 27" = 100%, laptop 14" nhỏ hơn):
-      // khai báo lưu localStorage key "avs_display_scale" (80-125, bước 5)
+      // khai báo lưu localStorage key "avs_display_scale" (50-125, bước 5)
       // trên chính máy/trình duyệt này — áp cục bộ, server chỉ ghi sổ
       // đăng ký máy (bảng devices) để biết máy nào để tỉ lệ bao nhiêu.
       // Cài đè
@@ -18,7 +18,7 @@
       // nháy khung hình 100% rồi mới co. Slider ở Cài đặt → Giao diện.
       try {
         var avsScale = Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5;
-        avsScale = Math.max(80, Math.min(125, avsScale));
+        avsScale = Math.max(50, Math.min(125, avsScale));
         if (avsScale !== 100) {
           document.documentElement.style.zoom = String(avsScale / 100);
           // Zoom một mình chỉ co hình ảnh: layout vẫn rộng bằng viewport
@@ -3802,7 +3802,7 @@
               <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
             </div>
             <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
-            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="80" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính + IP LAN tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
+            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính + IP LAN tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
@@ -3814,7 +3814,7 @@
           // không bị ảnh hưởng). Áp bằng CSS zoom trên <html>; script
           // sớm ở <head> đọc lại key này mỗi lần mở app.
           const DISPLAY_SCALE_KEY = "avs_display_scale";
-          const clampDisplayScale = (v) => Math.max(80, Math.min(125, Math.round((Number(v) || 100) / 5) * 5));
+          const clampDisplayScale = (v) => Math.max(50, Math.min(125, Math.round((Number(v) || 100) / 5) * 5));
           const readDisplayScale = () => { try { return clampDisplayScale(localStorage.getItem(DISPLAY_SCALE_KEY)); } catch { return 100; } };
           const applyDisplayScale = (v) => {
             const pct = clampDisplayScale(v);
@@ -13791,7 +13791,7 @@
               if (info && info.version) deviceAppVersion = String(info.version);
             }
           }
-          const scale = Math.max(80, Math.min(125, Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5));
+          const scale = Math.max(50, Math.min(125, Math.round((Number(localStorage.getItem("avs_display_scale")) || 100) / 5) * 5));
           await api("/api/devices/register", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
