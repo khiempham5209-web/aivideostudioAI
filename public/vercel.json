@@ -19,6 +19,10 @@
     {
       "source": "/tiktokgm2NCuGgTIN5JRPZVTeIfsOAcS1ZOZZI.txt",
       "destination": "https://raw.githubusercontent.com/khiempham5209-web/aivideostudioAI/main/public/tiktokgm2NCuGgTIN5JRPZVTeIfsOAcS1ZOZZI.txt"
+    },
+    {
+      "source": "/minan/app_studio",
+      "destination": "https://aivideostudioaibackend.onrender.com/"
     }
   ]
 }
