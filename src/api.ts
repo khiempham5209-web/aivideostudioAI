@@ -132,6 +132,12 @@ import {
   transferProductProgress,
   createChannelSnapshot,
   listChannelSnapshots,
+  getTikTokConnection,
+  upsertTikTokConnection,
+  patchTikTokConnection,
+  deleteTikTokConnection,
+  deleteSiteSetting,
+  type TikTokConnectionRecord,
   upsertDevice,
   listDevices,
   getStatsCache,
@@ -3447,6 +3453,527 @@ async function handleListChannelSnapshots(req: IncomingMessage, res: ServerRespo
   sendJson(res, 200, { ok: true, snapshots: listChannelSnapshots(user.email, platform) });
 }
 
+// ---- Public Terms / Privacy pages (2026-12-07) ----
+// Served without auth at /terms and /privacy: TikTok app review
+// requires verified Terms of Service + Privacy Policy URLs, and the
+// app footer links here. Content describes the real data use of
+// AI Video Studio / Hukiai, including the TikTok API integration.
+
+function legalPage(title: string, updated: string, bodyHtml: string): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtmlText(title)} — AI Video Studio (Hukiai)</title>
+<meta name="description" content="${escapeHtmlText(title)} for AI Video Studio, the creator tool at hukiai258.com.">
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#faf6ec;color:#2b2118;margin:0;line-height:1.65}
+main{max-width:820px;margin:0 auto;padding:40px 24px 64px}
+header{border-bottom:2px solid #e8b34b;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:28px;margin:0 0 6px}h2{font-size:19px;margin:28px 0 8px}h3{font-size:16px;margin:20px 0 6px}
+.muted{color:#7a6a55;font-size:14px}ul{padding-left:22px}li{margin:4px 0}
+footer{border-top:1px solid #e3d5ba;margin-top:40px;padding-top:16px;font-size:14px}
+a{color:#9a6b14}
+</style></head>
+<body><main>
+<header><h1>${escapeHtmlText(title)}</h1>
+<p class="muted">AI Video Studio (Hukiai) · https://www.hukiai258.com · Last updated / Cập nhật lần cuối: ${escapeHtmlText(updated)}</p></header>
+${bodyHtml}
+<footer><a href="/">AI Video Studio</a> · <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></footer>
+</main></body></html>`;
+}
+
+const LEGAL_UPDATED = "7 December 2026";
+
+function termsPageHtml(): string {
+  return legalPage("Terms of Service", LEGAL_UPDATED, `
+<h2>1. The service</h2>
+<p>AI Video Studio (Hukiai) is a creator tool that helps content creators plan, produce and manage short product and story videos, and track the performance of their own channels. It is available as a web app at hukiai258.com and as a companion desktop application. By using the service you agree to these terms.</p>
+<h2>2. Your account</h2>
+<p>You sign in with your own account and are responsible for activity under it. The service is intended for managing your own channels and content. You must only connect accounts and channels that you own or are authorized to manage.</p>
+<h2>3. Connected platforms (including TikTok)</h2>
+<p>You may optionally connect your TikTok account through TikTok Login Kit. When you do, you authorize AI Video Studio to read, on your behalf and only for display inside your own account:</p>
+<ul>
+<li>your basic profile information (open ID, display name, avatar);</li>
+<li>your channel statistics (follower count, following count, total likes, video count);</li>
+<li>the list of your public videos and their view counts.</li>
+</ul>
+<p>AI Video Studio does not post, edit or delete TikTok content on your behalf. Publishing always remains a manual action by you on TikTok itself. You can disconnect TikTok at any time inside the app, which deletes the stored access tokens, and you can also revoke access from your TikTok account settings.</p>
+<h2>4. Your content</h2>
+<p>Videos, scripts, images and other material you create or upload remain yours. You are responsible for ensuring your content complies with applicable law and with the policies of any platform you publish to, including TikTok's Community Guidelines and Terms of Service.</p>
+<h2>5. Acceptable use</h2>
+<p>You agree not to misuse the service, including attempting to access other users' data, circumventing platform rules or rate limits, or using the service for spam, fraud or deceptive content.</p>
+<h2>6. Availability and changes</h2>
+<p>The service is provided "as is" without warranties. Features may change or be discontinued. Channel statistics are shown as reported by the connected platform at the time of reading and may differ from figures shown elsewhere.</p>
+<h2>7. Contact</h2>
+<p>Questions about these terms: contact us through <a href="https://www.hukiai258.com">www.hukiai258.com</a>.</p>
+<h2>Điều khoản sử dụng (tóm tắt tiếng Việt)</h2>
+<p>AI Video Studio (Hukiai) là công cụ hỗ trợ nhà sáng tạo lên kế hoạch, sản xuất video ngắn và theo dõi số liệu kênh của chính mình. Khi bạn kết nối TikTok qua Login Kit, ứng dụng chỉ đọc thông tin hồ sơ cơ bản, số liệu tổng của kênh (follow, like, số video) và danh sách video công khai kèm lượt xem để hiển thị trong tài khoản của bạn. Ứng dụng không tự đăng, sửa hay xóa nội dung TikTok thay bạn; việc đăng video luôn do bạn tự làm. Bạn có thể ngắt kết nối TikTok bất cứ lúc nào trong ứng dụng. Nội dung bạn tạo thuộc về bạn và bạn chịu trách nhiệm tuân thủ pháp luật cùng chính sách của nền tảng nơi bạn đăng.</p>`);
+}
+
+function privacyPageHtml(): string {
+  return legalPage("Privacy Policy", LEGAL_UPDATED, `
+<h2>1. What we collect</h2>
+<p>AI Video Studio (Hukiai) collects only the data needed to run your creator workspace:</p>
+<ul>
+<li><strong>Account data:</strong> your sign-in identity (name, email, avatar) from your login provider.</li>
+<li><strong>Your workspace data:</strong> projects, scripts, product information, settings and channel statistics snapshots that you create or request.</li>
+<li><strong>TikTok data (only if you connect TikTok):</strong> your TikTok open ID, display name and avatar; channel statistics (follower count, following count, total likes, video count); and your public video list with view counts. This data is read through the official TikTok API with the permissions you grant (user.info.basic, user.info.stats, video.list) and is used solely to show your channel totals and trends inside your own account.</li>
+</ul>
+<h2>2. How TikTok data is stored and protected</h2>
+<p>TikTok access and refresh tokens are stored server-side only, are never sent to your browser, and are never shared with third parties. Channel statistics snapshots derived from the TikTok API are stored in your account history so you can see growth over time, each labeled with its source ("TikTok API").</p>
+<h2>3. What we do not do</h2>
+<ul>
+<li>We do not sell your data or TikTok data.</li>
+<li>We do not post, edit or delete TikTok content on your behalf.</li>
+<li>We do not read private TikTok content; the video list permission covers public videos only.</li>
+<li>We do not use TikTok data for advertising or for any purpose other than displaying your own channel statistics to you.</li>
+</ul>
+<h2>4. Retention and deletion</h2>
+<p>Workspace data is kept while your account is active. Disconnecting TikTok inside the app immediately deletes the stored TikTok tokens. To delete your account data, including channel statistics snapshots, contact us through the website and we will delete it. You can also revoke the app's access at any time in your TikTok account settings, after which no further TikTok data is read.</p>
+<h2>5. Third-party services</h2>
+<p>The service runs on standard cloud infrastructure (hosting, database and file storage providers) that process data on our behalf solely to operate the app. When you connect TikTok, TikTok's own Privacy Policy also applies to TikTok's processing of your data.</p>
+<h2>6. Contact</h2>
+<p>Privacy questions or data deletion requests: contact us through <a href="https://www.hukiai258.com">www.hukiai258.com</a>.</p>
+<h2>Chính sách quyền riêng tư (tóm tắt tiếng Việt)</h2>
+<p>AI Video Studio (Hukiai) chỉ thu thập dữ liệu cần thiết để vận hành không gian làm việc của bạn: thông tin đăng nhập, dự án/kịch bản/cài đặt của bạn, và — chỉ khi bạn chủ động kết nối TikTok — thông tin hồ sơ cơ bản, số liệu tổng của kênh (follow, like, số video) cùng danh sách video công khai kèm lượt xem, đọc qua API chính thức của TikTok để hiển thị trong tài khoản của bạn. Token TikTok được lưu phía máy chủ, không gửi xuống trình duyệt, không chia sẻ cho bên thứ ba, không bán dữ liệu, không tự đăng/sửa/xóa nội dung TikTok. Ngắt kết nối TikTok trong ứng dụng sẽ xóa token ngay; bạn cũng có thể thu hồi quyền trong cài đặt TikTok hoặc liên hệ qua website để yêu cầu xóa dữ liệu.</p>`);
+}
+
+// ---- TikTok API integration (2026-12-07) ----
+// Official-API path for Quản lý kênh, alongside the Chrome/manual
+// paths (which stay). Login Kit scopes: user.info.basic (default),
+// user.info.stats, video.list. Client key/secret live ONLY in server
+// env (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET on Render) — never
+// hardcoded, never logged, never sent to the frontend or the exe.
+// OAuth tokens are stored server-side per owner (tiktok_connections)
+// and likewise never leave the backend.
+
+const TIKTOK_SCOPES = "user.info.basic,user.info.stats,video.list";
+const TIKTOK_AUTHORIZE_URL = "https://www.tiktok.com/v2/auth/authorize/";
+const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
+const TIKTOK_REVOKE_URL = "https://open.tiktokapis.com/v2/oauth/revoke/";
+const TIKTOK_USER_INFO_URL = "https://open.tiktokapis.com/v2/user/info/";
+const TIKTOK_VIDEO_LIST_URL = "https://open.tiktokapis.com/v2/video/list/";
+
+function tiktokClientKey(): string {
+  return (process.env.TIKTOK_CLIENT_KEY ?? "").trim();
+}
+
+function tiktokClientSecret(): string {
+  return (process.env.TIKTOK_CLIENT_SECRET ?? "").trim();
+}
+
+function isTikTokConfigured(): boolean {
+  return Boolean(tiktokClientKey() && tiktokClientSecret());
+}
+
+/** Redirect URI registered in the TikTok app. Env wins; the public
+ *  domain canonicalizes to www (the bare domain redirects, which
+ *  TikTok rejects as a redirect_uri mismatch); anything else uses
+ *  the request origin so local testing still works. */
+function tiktokRedirectUri(req: IncomingMessage): string {
+  const fromEnv = (process.env.TIKTOK_REDIRECT_URI ?? "").trim();
+  if (fromEnv) return fromEnv;
+  const host = String(req.headers.host ?? "").toLowerCase();
+  if (host === "hukiai258.com" || host === "www.hukiai258.com") {
+    return "https://www.hukiai258.com/api/tiktok/callback";
+  }
+  const proto = host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https";
+  return `${proto}://${host}/api/tiktok/callback`;
+}
+
+function escapeHtmlText(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function sendHtml(res: ServerResponse, statusCode: number, html: string) {
+  res.writeHead(statusCode, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+    "Cache-Control": "no-store",
+  });
+  res.end(html);
+}
+
+/** Small standalone page for browser-navigation endpoints (OAuth
+ *  connect/callback land here, not in the SPA). */
+function tiktokResultPage(title: string, message: string, ok: boolean): string {
+  return `<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtmlText(title)} — AI Video Studio</title>
+<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#14100c;color:#f3ead9;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px;box-sizing:border-box}
+.card{max-width:520px;background:#211a13;border:1px solid #3a2f22;border-radius:16px;padding:28px}
+h1{font-size:20px;margin:0 0 12px}p{line-height:1.6;margin:0 0 18px;color:#d8cbb2}
+a.btn{display:inline-block;background:#e8b34b;color:#1c1508;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:10px}</style></head>
+<body><div class="card"><h1>${ok ? "✅" : "⚠️"} ${escapeHtmlText(title)}</h1><p>${escapeHtmlText(message)}</p>
+<a class="btn" href="/#channels">Về Quản lý kênh</a></div></body></html>`;
+}
+
+interface TikTokTokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  open_id?: string;
+  scope?: string;
+  expires_in?: number;
+  refresh_expires_in?: number;
+  token_type?: string;
+  error?: string;
+  error_description?: string;
+  log_id?: string;
+}
+
+/** POST form to a TikTok OAuth endpoint. Errors surface TikTok's
+ *  error_description only — request bodies (which carry the client
+ *  secret / tokens) are never logged. */
+async function tiktokOAuthPost(url: string, form: Record<string, string>): Promise<TikTokTokenResponse> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "Cache-Control": "no-cache" },
+    body: new URLSearchParams(form).toString(),
+  });
+  const data = (await response.json().catch(() => ({}))) as TikTokTokenResponse;
+  if (!response.ok || data.error) {
+    throw new Error(`TikTok OAuth lỗi (${response.status}): ${data.error_description || data.error || "không rõ nguyên nhân"}`);
+  }
+  return data;
+}
+
+interface TikTokApiEnvelope<T> {
+  data?: T;
+  error?: { code?: string; message?: string; log_id?: string };
+}
+
+async function tiktokApiFetch<T>(url: string, accessToken: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const response = await fetch(url, {
+    method: init?.method ?? "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const envelope = (await response.json().catch(() => ({}))) as TikTokApiEnvelope<T>;
+  const code = envelope.error?.code;
+  if (!response.ok || (code && code !== "ok")) {
+    throw new Error(`TikTok API lỗi (${response.status}${code ? ` ${code}` : ""}): ${envelope.error?.message || "không rõ nguyên nhân"}`);
+  }
+  return (envelope.data ?? {}) as T;
+}
+
+function tiktokConnectionFromTokens(
+  ownerEmail: string,
+  tokens: TikTokTokenResponse,
+  previous?: TikTokConnectionRecord,
+): TikTokConnectionRecord {
+  if (!tokens.access_token) throw new Error("TikTok không trả access_token");
+  const now = Date.now();
+  return {
+    owner_email: ownerEmail,
+    open_id: tokens.open_id ?? previous?.open_id ?? null,
+    display_name: previous?.display_name ?? null,
+    avatar_url: previous?.avatar_url ?? null,
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token ?? previous?.refresh_token ?? null,
+    scope: tokens.scope ?? previous?.scope ?? null,
+    access_expires_at: tokens.expires_in ? new Date(now + tokens.expires_in * 1000).toISOString() : previous?.access_expires_at ?? null,
+    refresh_expires_at: tokens.refresh_expires_in ? new Date(now + tokens.refresh_expires_in * 1000).toISOString() : previous?.refresh_expires_at ?? null,
+    connected_at: previous?.connected_at ?? new Date(now).toISOString(),
+    last_sync_at: previous?.last_sync_at ?? null,
+    last_error: null,
+    updated_at: new Date(now).toISOString(),
+  };
+}
+
+/** Return a connection whose access token is still valid, refreshing
+ *  first when it is expired (or within 5 minutes of expiry). Refresh
+ *  needs the client secret, which lives on the web server only: on
+ *  the exe an expired token fails with a clear message instead of a
+ *  silent wrong number. */
+async function ensureFreshTikTokConnection(ownerEmail: string): Promise<TikTokConnectionRecord> {
+  const connection = getTikTokConnection(ownerEmail);
+  if (!connection) throw new Error("Chưa kết nối TikTok — bấm \"Kết nối TikTok\" trước.");
+  const expiresAt = connection.access_expires_at ? Date.parse(connection.access_expires_at) : NaN;
+  if (Number.isFinite(expiresAt) && expiresAt - Date.now() > 5 * 60 * 1000) return connection;
+  if (!connection.refresh_token) {
+    throw new Error("Token TikTok đã hết hạn và không có refresh token — hãy kết nối lại TikTok.");
+  }
+  if (!isTikTokConfigured()) {
+    throw new Error("Token TikTok đã hết hạn. Máy này không giữ khóa bí mật TikTok nên không tự làm mới được — mở bản web (hukiai258.com) bấm \"Cập nhật qua API\" một lần, hoặc kết nối lại TikTok.");
+  }
+  const tokens = await tiktokOAuthPost(TIKTOK_TOKEN_URL, {
+    client_key: tiktokClientKey(),
+    client_secret: tiktokClientSecret(),
+    grant_type: "refresh_token",
+    refresh_token: connection.refresh_token,
+  });
+  return upsertTikTokConnection(tiktokConnectionFromTokens(ownerEmail, tokens, connection));
+}
+
+interface TikTokUserInfo {
+  user?: {
+    open_id?: string;
+    display_name?: string;
+    avatar_url?: string;
+    follower_count?: number;
+    following_count?: number;
+    likes_count?: number;
+    video_count?: number;
+  };
+}
+
+async function fetchTikTokUserInfo(accessToken: string): Promise<NonNullable<TikTokUserInfo["user"]>> {
+  const fields = "open_id,display_name,avatar_url,follower_count,following_count,likes_count,video_count";
+  const data = await tiktokApiFetch<TikTokUserInfo>(`${TIKTOK_USER_INFO_URL}?fields=${fields}`, accessToken);
+  if (!data.user) throw new Error("TikTok API không trả thông tin người dùng");
+  return data.user;
+}
+
+/** Sum view_count over the account's PUBLIC videos (video.list).
+ *  Private/friends-only videos are not returned by the API, so this
+ *  total is public views — labeled as such in the UI note. Paginates
+ *  with cursor, capped so a huge catalog can't hang the request. */
+async function fetchTikTokPublicViews(accessToken: string): Promise<{ totalViews: number; videosCounted: number; truncated: boolean }> {
+  let totalViews = 0;
+  let videosCounted = 0;
+  let cursor: number | undefined;
+  let truncated = false;
+  for (let page = 0; page < 10; page += 1) {
+    const data = await tiktokApiFetch<{ videos?: Array<{ view_count?: number }>; cursor?: number; has_more?: boolean }>(
+      `${TIKTOK_VIDEO_LIST_URL}?fields=id,view_count`,
+      accessToken,
+      { method: "POST", body: { max_count: 20, ...(cursor !== undefined ? { cursor } : {}) } },
+    );
+    for (const video of data.videos ?? []) {
+      totalViews += Number(video.view_count) || 0;
+      videosCounted += 1;
+    }
+    if (!data.has_more) break;
+    cursor = data.cursor;
+    if (page === 9) truncated = true;
+  }
+  return { totalViews, videosCounted, truncated };
+}
+
+/** Fetch stats through the official API and record one snapshot
+ *  (source "TikTok API") + notification. Shared by the manual
+ *  "Cập nhật qua API" button and the first sync right after OAuth. */
+async function syncTikTokStats(ownerEmail: string) {
+  const connection = await ensureFreshTikTokConnection(ownerEmail);
+  try {
+    const user = await fetchTikTokUserInfo(connection.access_token);
+    let views: { totalViews: number; videosCounted: number; truncated: boolean } | null = null;
+    let viewsError: string | null = null;
+    try {
+      views = await fetchTikTokPublicViews(connection.access_token);
+    } catch (error) {
+      // Stats still land without views; the gap is reported, not hidden.
+      viewsError = error instanceof Error ? error.message : String(error);
+      console.error("TikTok video.list failed (snapshot kept without total views):", viewsError);
+    }
+    const snapshot = createChannelSnapshot({
+      ownerEmail,
+      platform: "tiktok",
+      channelName: user.display_name ?? connection.display_name,
+      followers: typeof user.follower_count === "number" ? user.follower_count : null,
+      videoCount: typeof user.video_count === "number" ? user.video_count : null,
+      totalLikes: typeof user.likes_count === "number" ? user.likes_count : null,
+      totalViews: views ? views.totalViews : null,
+      source: "TikTok API",
+    });
+    patchTikTokConnection(ownerEmail, {
+      display_name: user.display_name ?? connection.display_name,
+      avatar_url: user.avatar_url ?? connection.avatar_url,
+      open_id: user.open_id ?? connection.open_id,
+      last_sync_at: new Date().toISOString(),
+      last_error: viewsError ? `Không lấy được tổng view video công khai: ${viewsError}` : null,
+    });
+    const created = createNotification({
+      ownerEmail,
+      kind: "tiktok_api_sync",
+      title: "Đã cập nhật số liệu kênh qua TikTok API",
+      body: `Follow ${snapshot.followers ?? "—"} · Video ${snapshot.video_count ?? "—"} · Like ${snapshot.total_likes ?? "—"} · View công khai ${snapshot.total_views ?? "—"}`,
+      linkPage: "channels",
+      dedupeKey: `tiktok_api_sync:${snapshot.id}`,
+    });
+    if (created) emitNotificationsChanged();
+    emitDesktopDataChanged();
+    return { snapshot, views, viewsError };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    patchTikTokConnection(ownerEmail, { last_error: message });
+    throw error;
+  }
+}
+
+async function handleTikTokStatus(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const connection = getTikTokConnection(user.email);
+  sendJson(res, 200, {
+    ok: true,
+    configured: isTikTokConfigured(),
+    connected: Boolean(connection),
+    // Display metadata only — tokens never leave the backend.
+    displayName: connection?.display_name ?? null,
+    avatarUrl: connection?.avatar_url ?? null,
+    scope: connection?.scope ?? null,
+    connectedAt: connection?.connected_at ?? null,
+    lastSyncAt: connection?.last_sync_at ?? null,
+    lastError: connection?.last_error ?? null,
+    accessExpiresAt: connection?.access_expires_at ?? null,
+  });
+}
+
+async function handleTikTokConnect(req: IncomingMessage, res: ServerResponse) {
+  const user = currentUser(req);
+  if (!user) {
+    redirect(res, "/api/auth/google/start");
+    return;
+  }
+  if (!isTikTokConfigured()) {
+    sendHtml(res, 503, tiktokResultPage(
+      "Chưa cấu hình khóa TikTok trên server",
+      "Server chưa có TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET nên chưa kết nối TikTok API được. Thêm hai biến môi trường này trên Render rồi thử lại. Trong lúc chờ, bạn vẫn dùng Reload data qua Chrome hoặc nhập tay như cũ.",
+      false,
+    ));
+    return;
+  }
+  const state = randomBytes(24).toString("base64url");
+  const redirectUri = tiktokRedirectUri(req);
+  await setSiteSetting(`tiktok_oauth_state:${state}`, JSON.stringify({
+    ownerEmail: user.email,
+    redirectUri,
+    createdAt: new Date().toISOString(),
+  }));
+  const authorize = new URL(TIKTOK_AUTHORIZE_URL);
+  authorize.searchParams.set("client_key", tiktokClientKey());
+  authorize.searchParams.set("scope", TIKTOK_SCOPES);
+  authorize.searchParams.set("response_type", "code");
+  authorize.searchParams.set("redirect_uri", redirectUri);
+  authorize.searchParams.set("state", state);
+  redirect(res, authorize.toString());
+}
+
+async function handleTikTokCallback(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const fail = (message: string) => sendHtml(res, 400, tiktokResultPage("Kết nối TikTok chưa thành công", message, false));
+  const errorParam = url.searchParams.get("error");
+  if (errorParam) {
+    fail(`TikTok trả lỗi: ${url.searchParams.get("error_description") || errorParam}. Bạn chưa cấp quyền hoặc đã hủy — bấm "Kết nối TikTok" để thử lại.`);
+    return;
+  }
+  const code = url.searchParams.get("code") ?? "";
+  const state = url.searchParams.get("state") ?? "";
+  if (!code || !state) {
+    fail("Thiếu mã xác thực từ TikTok. Hãy bắt đầu lại từ nút \"Kết nối TikTok\" trong Quản lý kênh.");
+    return;
+  }
+  const stateKey = `tiktok_oauth_state:${state}`;
+  const stored = await getSiteSetting(stateKey).catch(() => null);
+  // One-time use: consume the state whatever happens next.
+  await deleteSiteSetting(stateKey).catch(() => {});
+  let parsed: { ownerEmail?: string; redirectUri?: string; createdAt?: string } | null = null;
+  try {
+    parsed = stored ? JSON.parse(stored) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed?.ownerEmail || !parsed.redirectUri) {
+    fail("Phiên kết nối không hợp lệ hoặc đã hết hạn (state không khớp). Hãy bấm \"Kết nối TikTok\" để bắt đầu lại.");
+    return;
+  }
+  if (parsed.createdAt && Date.now() - Date.parse(parsed.createdAt) > 15 * 60 * 1000) {
+    fail("Phiên kết nối đã quá 15 phút. Hãy bấm \"Kết nối TikTok\" để bắt đầu lại.");
+    return;
+  }
+  const user = currentUser(req);
+  if (user && user.email !== parsed.ownerEmail) {
+    fail("Tài khoản đang đăng nhập không khớp tài khoản đã bắt đầu kết nối TikTok.");
+    return;
+  }
+  if (!isTikTokConfigured()) {
+    sendHtml(res, 503, tiktokResultPage(
+      "Chưa cấu hình khóa TikTok trên server",
+      "Server chưa có TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET nên không đổi mã xác thực lấy token được.",
+      false,
+    ));
+    return;
+  }
+  try {
+    const tokens = await tiktokOAuthPost(TIKTOK_TOKEN_URL, {
+      client_key: tiktokClientKey(),
+      client_secret: tiktokClientSecret(),
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: parsed.redirectUri,
+    });
+    upsertTikTokConnection(tiktokConnectionFromTokens(parsed.ownerEmail, tokens, getTikTokConnection(parsed.ownerEmail)));
+    emitDesktopDataChanged();
+    // First sync right away so Quản lý kênh shows API numbers and the
+    // demo/review flow ends with visible data. A sync failure does
+    // not undo the connection — it is recorded as last_error.
+    let syncNote = "";
+    try {
+      const { snapshot } = await syncTikTokStats(parsed.ownerEmail);
+      syncNote = ` Số liệu mới nhất đã ghi: Follow ${snapshot.followers ?? "—"}, Like ${snapshot.total_likes ?? "—"}, ${snapshot.video_count ?? "—"} video (nguồn: TikTok API).`;
+    } catch (error) {
+      console.error("TikTok first sync after connect failed:", error instanceof Error ? error.message : String(error));
+      syncNote = " Kết nối đã lưu nhưng lần lấy số đầu tiên chưa thành công — vào Quản lý kênh bấm \"Cập nhật qua API\" để thử lại.";
+    }
+    sendHtml(res, 200, tiktokResultPage("Đã kết nối TikTok", `Tài khoản TikTok đã được kết nối với AI Video Studio.${syncNote}`, true));
+  } catch (error) {
+    console.error("TikTok OAuth callback failed:", error instanceof Error ? error.message : String(error));
+    fail(error instanceof Error ? error.message : "Đổi mã xác thực lấy token thất bại.");
+  }
+}
+
+async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  if (!getTikTokConnection(user.email)) {
+    sendJson(res, 409, { error: "Chưa kết nối TikTok — bấm \"Kết nối TikTok\" trước." });
+    return;
+  }
+  try {
+    const { snapshot, views, viewsError } = await syncTikTokStats(user.email);
+    sendJson(res, 200, {
+      ok: true,
+      snapshot,
+      publicVideosCounted: views?.videosCounted ?? null,
+      viewsTruncated: views?.truncated ?? false,
+      viewsError,
+    });
+  } catch (error) {
+    console.error("TikTok stats refresh failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 502, { error: error instanceof Error ? error.message : "Lấy số liệu qua TikTok API thất bại" });
+  }
+}
+
+async function handleTikTokDisconnect(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const connection = getTikTokConnection(user.email);
+  if (!connection) {
+    sendJson(res, 200, { ok: true, disconnected: false });
+    return;
+  }
+  // Best-effort revoke at TikTok; local deletion happens regardless
+  // so the owner can always cut the connection from this side.
+  if (isTikTokConfigured()) {
+    try {
+      await tiktokOAuthPost(TIKTOK_REVOKE_URL, {
+        client_key: tiktokClientKey(),
+        client_secret: tiktokClientSecret(),
+        access_token: connection.access_token,
+      });
+    } catch (error) {
+      console.error("TikTok token revoke failed (deleting local connection anyway):", error instanceof Error ? error.message : String(error));
+    }
+  }
+  deleteTikTokConnection(user.email);
+  emitDesktopDataChanged();
+  sendJson(res, 200, { ok: true, disconnected: true });
+}
+
 // ---- Device registry (2026-12-07): server knows which machines the
 // account runs on and each machine's declared display scale. Scale
 // applies locally per machine; these endpoints are visibility only.
@@ -5927,6 +6454,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
+    // Public legal pages (no auth): TikTok app review requires
+    // verified Terms/Privacy URLs; app footer links here too.
+    if (req.method === "GET" && (url.pathname === "/terms" || url.pathname === "/terms/")) {
+      sendHtml(res, 200, termsPageHtml());
+      return;
+    }
+    if (req.method === "GET" && (url.pathname === "/privacy" || url.pathname === "/privacy/")) {
+      sendHtml(res, 200, privacyPageHtml());
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/health") {
       // Sync state is part of health: a backend that answers HTTP while
       // its Postgres mirroring/merge is broken must not look "ok" — that
@@ -6922,6 +7460,26 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "POST" && url.pathname === "/api/channels/snapshots") {
       await handleCreateChannelSnapshot(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/tiktok/status") {
+      await handleTikTokStatus(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/tiktok/connect") {
+      await handleTikTokConnect(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/tiktok/callback") {
+      await handleTikTokCallback(req, res, url);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/tiktok/refresh-stats") {
+      await handleTikTokRefreshStats(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/tiktok/disconnect") {
+      await handleTikTokDisconnect(req, res);
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/devices/register") {
