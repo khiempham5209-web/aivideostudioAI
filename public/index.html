@@ -3741,6 +3741,121 @@
       const ASPECT_PX = { "16:9": "1920×1080", "9:16": "1080×1920", "1:1": "1080×1080" };
       const $ = (s) => document.querySelector(s);
       const $$ = (s) => Array.from(document.querySelectorAll(s));
+      // ===== Client prefs: MỌI setting/lựa chọn giao diện đồng bộ theo
+      // tài khoản (user_settings.client_prefs) để đổi domain/máy/exe vẫn
+      // nguyên setting, không phải dò lại từng cái. localStorage chỉ là
+      // cache áp ngay khi mở (trước cả đăng nhập xong) + nguồn di trú
+      // một lần từ các key cũ. Ngoại lệ duy nhất theo chốt của chủ:
+      // tỉ lệ hiển thị avs_display_scale + id/tên máy ở lại local.
+      const CLIENT_PREFS_KEY = "avs_client_prefs_v1";
+      let clientPrefs = {};
+      let clientPrefsSavedAt = 0;
+      try {
+        const cached = JSON.parse(localStorage.getItem(CLIENT_PREFS_KEY) || "null");
+        if (cached && typeof cached === "object") {
+          clientPrefs = cached.prefs && typeof cached.prefs === "object" ? cached.prefs : {};
+          clientPrefsSavedAt = Number(cached.savedAt) || 0;
+        }
+      } catch {}
+      function prefGet(path, fallback) {
+        let cur = clientPrefs;
+        for (const k of path.split(".")) { if (!cur || typeof cur !== "object") return fallback; cur = cur[k]; }
+        return cur === undefined ? fallback : cur;
+      }
+      let clientPrefsSyncTimer = 0;
+      function prefCacheWrite() {
+        try { localStorage.setItem(CLIENT_PREFS_KEY, JSON.stringify({ savedAt: clientPrefsSavedAt, prefs: clientPrefs })); } catch {}
+      }
+      function prefSyncToServer() {
+        clearTimeout(clientPrefsSyncTimer);
+        clientPrefsSyncTimer = setTimeout(async () => {
+          try {
+            await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ clientPrefs: JSON.stringify({ savedAt: clientPrefsSavedAt, prefs: clientPrefs }), clientSavedAt: clientPrefsSavedAt }) });
+          } catch (e) { console.error("Đồng bộ setting lên tài khoản thất bại (sẽ thử lại lần đổi sau):", e); }
+        }, 600);
+      }
+      function prefSet(path, value) {
+        const keys = path.split(".");
+        let cur = clientPrefs;
+        for (const k of keys.slice(0, -1)) { if (!cur[k] || typeof cur[k] !== "object") cur[k] = {}; cur = cur[k]; }
+        if (value === undefined) delete cur[keys[keys.length - 1]];
+        else cur[keys[keys.length - 1]] = value;
+        clientPrefsSavedAt = Date.now();
+        prefCacheWrite();
+        prefSyncToServer();
+      }
+      // Di trú một lần: gom các key localStorage cũ (domain cũ/exe) vào
+      // prefs để lần đăng nhập đầu sau cập nhật tự đẩy lên tài khoản.
+      (function harvestLegacyPrefs() {
+        if (Object.keys(clientPrefs).length) return;
+        const legacy = {};
+        try {
+          const proc = localStorage.getItem("avs_processing_source");
+          if (proc) legacy.processingSource = proc;
+          const slots = JSON.parse(localStorage.getItem("avs_picked_project_slots_v1") || "null");
+          if (Array.isArray(slots)) legacy.pickedSlots = slots;
+          const tl = {};
+          if (localStorage.getItem("tl-ripple-insert") !== null) tl.ripple = localStorage.getItem("tl-ripple-insert") === "1";
+          if (localStorage.getItem("tl-snap") !== null) tl.snap = localStorage.getItem("tl-snap") !== "0";
+          if (localStorage.getItem("pv-grid") !== null) tl.grid = localStorage.getItem("pv-grid") === "1";
+          if (localStorage.getItem("pv-safe") !== null) tl.safe = localStorage.getItem("pv-safe") === "1";
+          const markers = {};
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith("tl-markers:")) { try { markers[k.slice(11)] = JSON.parse(localStorage.getItem(k) || "[]"); } catch {} }
+          }
+          if (Object.keys(markers).length) tl.markers = markers;
+          if (Object.keys(tl).length) legacy.timeline = tl;
+          const ap = {};
+          ["apCharacter", "apStyle", "apVoiceId"].forEach((k) => { const v = localStorage.getItem("aiPrompt_" + k); if (v !== null) ap[k] = v; });
+          if (Object.keys(ap).length) legacy.aiPrompt = ap;
+          const tpl = JSON.parse(localStorage.getItem("my-clip-templates") || "null");
+          if (Array.isArray(tpl) && tpl.length) legacy.myClipTemplates = tpl;
+        } catch {}
+        if (Object.keys(legacy).length) {
+          clientPrefs = legacy;
+          clientPrefsSavedAt = Date.now();
+          prefCacheWrite();
+          // Đẩy lên sau khi đăng nhập (loadSettings cũng chữa server nếu
+          // bản local mới hơn); gọi sync luôn, chưa đăng nhập thì lỗi
+          // được log và lần đổi setting sau sẽ gửi lại toàn bộ.
+          prefSyncToServer();
+        }
+      })();
+      // Áp prefs từ server (loadSettings gọi): newest-wins theo savedAt.
+      // Trả true nếu đã nhận bản server (caller áp lại UI), false nếu
+      // bản local mới hơn và đã PUT chữa server.
+      function adoptServerClientPrefs(raw) {
+        let server = null;
+        try { server = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : null; } catch {}
+        const serverSavedAt = server ? Number(server.savedAt) || 0 : 0;
+        if (clientPrefsSavedAt > serverSavedAt && Object.keys(clientPrefs).length) {
+          prefSyncToServer();
+          return false;
+        }
+        if (server && server.prefs && typeof server.prefs === "object") {
+          clientPrefs = server.prefs;
+          clientPrefsSavedAt = serverSavedAt;
+          prefCacheWrite();
+          // Ghi ngược các key legacy để mọi đoạn code cũ đọc localStorage
+          // cũng thấy đúng giá trị ngay.
+          try {
+            if (clientPrefs.processingSource) localStorage.setItem("avs_processing_source", clientPrefs.processingSource);
+            if (Array.isArray(clientPrefs.pickedSlots)) localStorage.setItem("avs_picked_project_slots_v1", JSON.stringify(clientPrefs.pickedSlots));
+            const tl = clientPrefs.timeline || {};
+            if (tl.ripple !== undefined) localStorage.setItem("tl-ripple-insert", tl.ripple ? "1" : "0");
+            if (tl.snap !== undefined) localStorage.setItem("tl-snap", tl.snap ? "1" : "0");
+            if (tl.grid !== undefined) localStorage.setItem("pv-grid", tl.grid ? "1" : "0");
+            if (tl.safe !== undefined) localStorage.setItem("pv-safe", tl.safe ? "1" : "0");
+            Object.entries(tl.markers || {}).forEach(([pid, m]) => localStorage.setItem("tl-markers:" + pid, JSON.stringify(m)));
+            Object.entries(clientPrefs.aiPrompt || {}).forEach(([k, v]) => localStorage.setItem("aiPrompt_" + k, v));
+            if (Array.isArray(clientPrefs.myClipTemplates)) localStorage.setItem("my-clip-templates", JSON.stringify(clientPrefs.myClipTemplates));
+          } catch {}
+          return true;
+        }
+        return false;
+      }
       // Range-slider fill: keep the --p CSS var (accent fill up to the
       // thumb) in sync for every slider — static ones, ones created
       // later by renders (MutationObserver), and while dragging.
@@ -4097,7 +4212,8 @@
           claude_api: { label: "Claude", empty: "Kênh Claude — cần API key Anthropic (chưa cài trong app) và tính năng chat được nối thì mới hoạt động." },
         };
         function getProcessingSource() {
-          try { const v = localStorage.getItem(PROC_SOURCE_KEY); return PROC_SOURCES[v] ? v : "claude_code"; } catch { return "claude_code"; }
+          const v = prefGet("processingSource", null) || (() => { try { return localStorage.getItem(PROC_SOURCE_KEY); } catch { return null; } })();
+          return PROC_SOURCES[v] ? v : "claude_code";
         }
         function renderProcessingSource() {
           const v = getProcessingSource();
@@ -4116,6 +4232,7 @@
         function setProcessingSource(v) {
           if (!PROC_SOURCES[v]) return;
           try { localStorage.setItem(PROC_SOURCE_KEY, v); } catch {}
+          prefSet("processingSource", v);
           renderProcessingSource();
           // Re-gate the live chat: only claude_code may go live, and only
           // while the Chat AI page is open (chatAiApplySource guards that).
@@ -6496,6 +6613,7 @@
       }
 
       function savePickedSlots() {
+        prefSet("pickedSlots", state.pickedProjectSlots);
         try {
           localStorage.setItem(PICKED_SLOTS_KEY, JSON.stringify(state.pickedProjectSlots));
         } catch {
@@ -6708,6 +6826,50 @@
         }
       }
 
+      // Mặc định form tạo dự án đồng bộ theo tài khoản (client_prefs):
+      // mode, độ dài AFF/content, tốc độ voice AFF, nền tảng, tỉ lệ,
+      // phong cách theo mode, nguồn AI theo mode, ngôn ngữ.
+      function captureCreateDefaults() {
+        const mode = activeMode();
+        const prev = prefGet("createDefaults", {}) || {};
+        prefSet("createDefaults", {
+          ...prev,
+          mode,
+          affDuration: affiliateDurationSecValue(),
+          affSpeed: affiliateVoiceSpeedValue(),
+          platform: $("#platformPicker .active")?.dataset.platform || "generic",
+          contentDuration: $("#durationPicker .active")?.dataset.sec || "120",
+          contentDurationCustom: $("#durationCustomSec")?.value || "",
+          ratio: $("#ratioPicker .active")?.textContent.trim() || "9:16",
+          style: { ...(prev.style || {}), [mode]: $("#style")?.value || "" },
+          provider: { ...(prev.provider || {}), [mode]: activeAiProvider() },
+          language: $("#language")?.value || "Tiếng Việt",
+        });
+      }
+      function applyCreateDefaults() {
+        const d = prefGet("createDefaults", null);
+        if (!d) return;
+        const mode = d.mode === "affiliate" ? "affiliate" : "content";
+        setCreateMode(mode);
+        if (d.affDuration && $("#affiliateDurationSec")) $("#affiliateDurationSec").value = d.affDuration;
+        if (d.affSpeed) $$("#affiliateVoiceSpeedChips button").forEach((b) => b.classList.toggle("active", Number(b.dataset.speed) === Number(d.affSpeed)));
+        if (d.platform) $$("#platformPicker button").forEach((b) => b.classList.toggle("active", b.dataset.platform === d.platform));
+        if (d.contentDuration) $$("#durationPicker button").forEach((b) => b.classList.toggle("active", b.dataset.sec === String(d.contentDuration)));
+        if ($("#durationCustomSec")) {
+          $("#durationCustomSec").value = d.contentDurationCustom || "";
+          $("#durationCustomSec").style.display = String(d.contentDuration) === "custom" ? "block" : "none";
+        }
+        if ($("#durationAutoHint")) $("#durationAutoHint").style.display = String(d.contentDuration) === "auto" ? "block" : "none";
+        if (d.ratio) $$("#ratioPicker button").forEach((b) => b.classList.toggle("active", b.textContent.trim() === d.ratio));
+        const styleVal = d.style && d.style[mode];
+        if (styleVal && $("#style") && Array.from($("#style").options).some((o) => o.value === styleVal)) $("#style").value = styleVal;
+        const providerVal = d.provider && d.provider[mode];
+        if (providerVal) $$("#aiProviderPicker button").forEach((b) => b.classList.toggle("active", b.dataset.provider === providerVal));
+        if (d.language && $("#language")) $("#language").value = d.language;
+        updateAffiliateDurationHint();
+        updateCreatePreview();
+      }
+      window.applyCreateDefaults = applyCreateDefaults;
       function activeAiProvider() {
         const active = $("#aiProviderPicker .active");
         return active ? active.dataset.provider : "gemini";
@@ -6899,7 +7061,7 @@
       // "Dự án gần đây" (Trang chủ): gradient cards (owner chose cards
       // over table 2026-12-07) with bright readable text, type + date,
       // latest 8 first, "Xem thêm" reveals 8 more each click.
-      const recentCardState = { shown: 20, pageSize: 20 };
+      const recentCardState = { shown: prefGet("pageSizes.recent", 20), pageSize: prefGet("pageSizes.recent", 20) };
       function renderRecentProjects() {
         const box = $("#recentProjects");
         const more = $("#recentProjectsMore");
@@ -6941,6 +7103,7 @@
             ${remaining > 0 ? `<button type="button" class="btn" id="recentShowMore">Xem thêm (${remaining} dự án nữa)</button>` : ""}`;
           more.querySelector("#recentCardSize")?.addEventListener("change", (e) => {
             recentCardState.pageSize = Number(e.target.value) || 20;
+            prefSet("pageSizes.recent", recentCardState.pageSize);
             recentCardState.shown = recentCardState.pageSize;
             renderRecentProjects();
           });
@@ -6954,7 +7117,7 @@
       // "Dự án của tôi" compact table state (owner-approved mockup
       // 2026-12-07): search + status chips + pagination with page-size
       // selector 10/25/50/100/200 (default 10), same as Quản lý AFF/Story.
-      const projectTableState = { query: "", filter: "all", page: 1, pageSize: 10 };
+      const projectTableState = { query: "", filter: "all", page: 1, pageSize: prefGet("pageSizes.projects", 10) };
       function projectTableBucket(project) {
         if (project.status === "draft") return "draft";
         if (project.status === "completed") return "completed";
@@ -7017,6 +7180,7 @@
           pager.querySelector("#projectPagerNext")?.addEventListener("click", () => { projectTableState.page += 1; renderProjects(); });
           pager.querySelector("#projectPagerSize")?.addEventListener("change", (e) => {
             projectTableState.pageSize = Number(e.target.value) || 10;
+            prefSet("pageSizes.projects", projectTableState.pageSize);
             projectTableState.page = 1;
             renderProjects();
           });
@@ -7960,6 +8124,8 @@
 
       function timelineMarkers() {
         if (!state.activeProjectId) return [];
+        const fromPrefs = prefGet("timeline.markers." + state.activeProjectId, null);
+        if (Array.isArray(fromPrefs)) return fromPrefs;
         try { return JSON.parse(localStorage.getItem(`tl-markers:${state.activeProjectId}`) || "[]"); } catch { return []; }
       }
 
@@ -7971,6 +8137,7 @@
         if (near >= 0) { markers.splice(near, 1); toast("Đã xóa marker tại playhead."); }
         else { markers.push(t); markers.sort((a, b) => a - b); toast(`Đã đánh dấu tại ${formatTimecode(t)} (bấm M lần nữa để xóa).`); }
         localStorage.setItem(`tl-markers:${state.activeProjectId}`, JSON.stringify(markers));
+        prefSet("timeline.markers." + state.activeProjectId, markers);
         renderTimelineV3($("#timelineV3Root"));
       }
 
@@ -8982,6 +9149,7 @@
           rippleBtn.addEventListener("click", () => {
             const on = localStorage.getItem("tl-ripple-insert") !== "1";
             localStorage.setItem("tl-ripple-insert", on ? "1" : "0");
+            prefSet("timeline.ripple", on);
             rippleBtn.classList.toggle("active", on);
             rippleBtn.classList.toggle("primary", on);
             toast(on ? "Đã bật Chèn đẩy: thêm clip vào giữa sẽ đẩy phần sau sang phải." : "Đã tắt Chèn đẩy.");
@@ -8999,6 +9167,7 @@
           snapBtn.addEventListener("click", () => {
             state.snapEnabled = state.snapEnabled === false;
             localStorage.setItem("tl-snap", state.snapEnabled ? "1" : "0");
+            prefSet("timeline.snap", state.snapEnabled);
             snapBtn.classList.toggle("active", state.snapEnabled);
           });
         }
@@ -9398,6 +9567,30 @@
       async function loadSettings() {
         const data = await api("/api/settings");
         state.settings = data.settings;
+        // Client prefs theo tài khoản: nhận bản server (newest-wins) rồi
+        // áp lại mọi UI phụ thuộc — đổi domain/máy vẫn nguyên setting.
+        if (adoptServerClientPrefs(data.settings.client_prefs)) {
+          window.renderProcessingSource?.();
+          recentCardState.pageSize = prefGet("pageSizes.recent", 20);
+          recentCardState.shown = recentCardState.pageSize;
+          projectTableState.pageSize = prefGet("pageSizes.projects", 10);
+          if (typeof productionUi !== "undefined") {
+            productionUi.affiliate.pageSize = prefGet("pageSizes.aff", 10);
+            productionUi.content.pageSize = prefGet("pageSizes.story", 10);
+          }
+          state.pickedProjectSlots = null;
+          ensurePickedSlots();
+          renderAllProjectPickers();
+          window.applyCreateDefaults?.();
+          const voicePrefs = prefGet("voice", {}) || {};
+          if (voicePrefs.speed && $("#speed")) $("#speed").value = voicePrefs.speed;
+          if (voicePrefs.pitch !== undefined && $("#pitch")) $("#pitch").value = voicePrefs.pitch;
+          if (voicePrefs.volume !== undefined && $("#volume")) $("#volume").value = voicePrefs.volume;
+          updateVoiceSliderLabels();
+          state.previewFit = prefGet("timeline.previewFit", state.previewFit);
+          renderRecentProjects();
+          renderProjects();
+        }
         $("#settingsCredits").value = String(data.settings.credits ?? 0);
         if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
         if ($("#settingsNotifSound")) $("#settingsNotifSound").checked = data.settings.notif_sound !== 0;
@@ -9484,9 +9677,9 @@
 
         updateAdhocVoiceUsingLabel();
       }
-      $("#speed")?.addEventListener("input", () => { updateVoiceSliderLabels(); updateScriptDurationEstimate(); });
-      $("#pitch")?.addEventListener("input", updateVoiceSliderLabels);
-      $("#volume")?.addEventListener("input", updateVoiceSliderLabels);
+      $("#speed")?.addEventListener("input", () => { updateVoiceSliderLabels(); updateScriptDurationEstimate(); prefSet("voice.speed", Number($("#speed").value)); });
+      $("#pitch")?.addEventListener("input", () => { updateVoiceSliderLabels(); prefSet("voice.pitch", Number($("#pitch").value)); });
+      $("#volume")?.addEventListener("input", () => { updateVoiceSliderLabels(); prefSet("voice.volume", Number($("#volume").value)); });
       $("#voiceFilterToggleButton")?.addEventListener("click", () => {
         const row = $("#voiceFilterRow");
         const isHidden = row.style.display === "none";
@@ -10267,6 +10460,7 @@
         }
         if (group.id === "modePicker") setCreateMode(e.target.dataset.mode);
         if (group.id === "outputsFilter") renderOutputs();
+        if (["modePicker", "durationPicker", "ratioPicker", "platformPicker", "aiProviderPicker"].includes(group.id)) captureCreateDefaults();
         updateCreatePreview();
       }));
       $("#affiliateDurationChips")?.addEventListener("click", (e) => {
@@ -10274,19 +10468,26 @@
         const input = $("#affiliateDurationSec");
         if (input) input.value = e.target.dataset.sec;
         updateAffiliateDurationHint();
+        captureCreateDefaults();
       });
       $("#affiliateDurationSec")?.addEventListener("input", () => {
         updateAffiliateDurationHint();
+        captureCreateDefaults();
         updateCreatePreview();
       });
+      $("#durationCustomSec")?.addEventListener("input", captureCreateDefaults);
+      $("#style")?.addEventListener("change", captureCreateDefaults);
+      $("#language")?.addEventListener("change", captureCreateDefaults);
       $("#affiliateVoiceSpeedChips")?.addEventListener("click", (e) => {
         if (e.target.tagName !== "BUTTON") return;
         $$("#affiliateVoiceSpeedChips button").forEach((b) => b.classList.toggle("active", b === e.target));
         // Đồng bộ thanh tốc độ màn Giọng đọc để lúc tạo voice khớp lựa chọn.
         if ($("#speed")) { $("#speed").value = e.target.dataset.speed; updateVoiceSliderLabels(); }
         updateAffiliateVoiceSpeedHint();
+        captureCreateDefaults();
       });
       updateAffiliateDurationHint();
+      applyCreateDefaults();
       $("#createProductSelect")?.addEventListener("change", () => {
         $("#conceptWizardList").style.display = "none";
         $("#conceptWizardList").innerHTML = "";
@@ -12254,8 +12455,8 @@
         { key: "error", label: "⚠️ Lỗi" },
       ];
       const productionUi = {
-        affiliate: { filter: "all", search: "", page: 1, pageSize: 10, selectedId: null, projects: [], containerSelector: "#affProjectList" },
-        content: { filter: "all", search: "", page: 1, pageSize: 10, selectedId: null, projects: [], containerSelector: "#storyProjectList" },
+        affiliate: { filter: "all", search: "", page: 1, pageSize: prefGet("pageSizes.aff", 10), selectedId: null, projects: [], containerSelector: "#affProjectList" },
+        content: { filter: "all", search: "", page: 1, pageSize: prefGet("pageSizes.story", 10), selectedId: null, projects: [], containerSelector: "#storyProjectList" },
       };
       // Số dự án mỗi trang do người dùng chọn ngay cạnh thông tin phân
       // trang (mặc định 10) — state riêng theo từng trang AFF / Story.
@@ -12457,6 +12658,7 @@
         if (pageSizeSelect) pageSizeSelect.addEventListener("change", () => {
           const parsed = parseInt(pageSizeSelect.value, 10);
           ui.pageSize = PRODUCTION_PAGE_SIZE_OPTIONS.includes(parsed) ? parsed : 10;
+          prefSet(kind === "affiliate" ? "pageSizes.aff" : "pageSizes.story", ui.pageSize);
           ui.page = 1;
           paintProductionList(kind);
         });
@@ -12558,7 +12760,7 @@
       }
 
       /* ---------- Mục 5: Vận hành — Tổng quan nhanh (Trang chủ) + Vận hành tổng hợp (Thống kê) ---------- */
-      let opsRange = "week";
+      let opsRange = prefGet("statsRange", "week");
       // Khoảng tùy chọn (từ ngày → đến ngày) ở góc phải trên Thống kê; khi
       // đang dùng thì 4 nút Ngày/Tuần/Tháng/Năm tắt trạng thái chọn và MỌI
       // số trong kỳ + biểu đồ kênh cùng lọc theo khoảng này.
@@ -12982,6 +13184,7 @@
       $("#storyProjectsRefresh")?.addEventListener("click", () => loadProductionProjects().catch(showError));
       $("#opsRangePicker")?.querySelectorAll("[data-range]").forEach((btn) => btn.addEventListener("click", () => {
         opsRange = btn.dataset.range;
+        prefSet("statsRange", opsRange);
         opsCustom = null;
         const fd = $("#opsFromDate"), td = $("#opsToDate");
         if (fd) fd.value = "";
@@ -13771,16 +13974,17 @@
       if (gridBtn) {
         state.showGrid = localStorage.getItem("pv-grid") === "1";
         gridBtn.classList.toggle("primary", state.showGrid);
-        gridBtn.addEventListener("click", () => { state.showGrid = !state.showGrid; localStorage.setItem("pv-grid", state.showGrid ? "1" : "0"); gridBtn.classList.toggle("primary", state.showGrid); renderProgramPreviewAtPlayhead(); });
+        gridBtn.addEventListener("click", () => { state.showGrid = !state.showGrid; localStorage.setItem("pv-grid", state.showGrid ? "1" : "0"); prefSet("timeline.grid", state.showGrid); gridBtn.classList.toggle("primary", state.showGrid); renderProgramPreviewAtPlayhead(); });
       }
       const safeBtn = $("#previewSafeToggle");
       if (safeBtn) {
         state.showSafeZones = localStorage.getItem("pv-safe") === "1";
         safeBtn.classList.toggle("primary", state.showSafeZones);
-        safeBtn.addEventListener("click", () => { state.showSafeZones = !state.showSafeZones; localStorage.setItem("pv-safe", state.showSafeZones ? "1" : "0"); safeBtn.classList.toggle("primary", state.showSafeZones); renderProgramPreviewAtPlayhead(); });
+        safeBtn.addEventListener("click", () => { state.showSafeZones = !state.showSafeZones; localStorage.setItem("pv-safe", state.showSafeZones ? "1" : "0"); prefSet("timeline.safe", state.showSafeZones); safeBtn.classList.toggle("primary", state.showSafeZones); renderProgramPreviewAtPlayhead(); });
       }
       $("#previewFitButton")?.addEventListener("click", () => {
         state.previewFit = state.previewFit === "contain" ? "cover" : "contain";
+        prefSet("timeline.previewFit", state.previewFit);
         toast(state.previewFit === "contain" ? "Hiện đủ khung hình (Fit)" : "Lấp đầy khung hình (Fill)");
         renderProgramPreviewAtPlayhead();
       });
@@ -14274,16 +14478,16 @@
         Object.keys(AP_DEFAULTS).forEach((key) => {
           const el = $("#" + key);
           if (!el) return;
-          const saved = localStorage.getItem("aiPrompt_" + key);
-          el.value = saved !== null ? saved : AP_DEFAULTS[key];
+          const saved = prefGet("aiPrompt." + key, null) ?? localStorage.getItem("aiPrompt_" + key);
+          el.value = saved !== null && saved !== undefined ? saved : AP_DEFAULTS[key];
         });
       }
       function apSaveLock(key) {
         const el = $("#" + key);
-        if (el) localStorage.setItem("aiPrompt_" + key, el.value);
+        if (el) { localStorage.setItem("aiPrompt_" + key, el.value); prefSet("aiPrompt." + key, el.value); }
       }
       function apResetLocks() {
-        Object.keys(AP_DEFAULTS).forEach((key) => localStorage.removeItem("aiPrompt_" + key));
+        Object.keys(AP_DEFAULTS).forEach((key) => { localStorage.removeItem("aiPrompt_" + key); prefSet("aiPrompt." + key, undefined); });
         apLoadLocks();
         apBuildPrompt();
       }
@@ -14407,7 +14611,7 @@ A believable, high-retention product advertisement shot that can be edited direc
       function renderAiPromptVoices() {
         const select = $("#apVoiceId");
         if (!select) return;
-        const current = select.value || localStorage.getItem("aiPrompt_apVoiceId") || "";
+        const current = select.value || prefGet("aiPrompt.apVoiceId", "") || localStorage.getItem("aiPrompt_apVoiceId") || "";
         select.innerHTML = '<option value="">— Chọn giọng —</option>' +
           (state.voices || []).map((v) => {
             const l = `${v.label} - ${label(v.gender)} - ${label(v.region)} - ${label(v.tone)}`;
@@ -14430,6 +14634,7 @@ A believable, high-retention product advertisement shot that can be edited direc
         });
         $("#apVoiceId")?.addEventListener("change", () => {
           localStorage.setItem("aiPrompt_apVoiceId", $("#apVoiceId").value);
+          prefSet("aiPrompt.apVoiceId", $("#apVoiceId").value);
           apBuildPrompt();
         });
         $("#apSceneId")?.addEventListener("change", () => apApplyScene($("#apSceneId").value));
@@ -14670,7 +14875,7 @@ A believable, high-retention product advertisement shot that can be edited direc
           toast(`Đã tạo dự án mẫu "${tpl.name}" — thêm video/voice của bạn vào là xong.`);
         } catch (error) { showError(error); }
       }
-      function myClipTemplates() { try { return JSON.parse(localStorage.getItem("my-clip-templates") || "[]"); } catch { return []; } }
+      function myClipTemplates() { const fromPrefs = prefGet("myClipTemplates", null); if (Array.isArray(fromPrefs)) return fromPrefs; try { return JSON.parse(localStorage.getItem("my-clip-templates") || "[]"); } catch { return []; } }
       function clipStyleFields(clip) {
         return { animation: clip.animation || "none", brightness: clip.brightness ?? 100, contrast: clip.contrast ?? 100, saturation: clip.saturation ?? 100, temperature: clip.temperature ?? 0, fadeIn: clip.fade_in ?? 0, fadeOut: clip.fade_out ?? 0, flip: clip.flip || "none", reverse: clip.reverse ?? 0, bgBlur: clip.bg_blur ?? 0, normalize: clip.normalize ?? 0, denoise: clip.denoise ?? 0, speed: clip.speed ?? 1, scale: clip.scale ?? 100, subFontSize: clip.sub_font_size ?? 18, subColor: clip.sub_color || "#ffffff", subFontFamily: clip.sub_font_family || "Segoe UI, Arial, sans-serif" };
       }
@@ -14682,6 +14887,7 @@ A believable, high-retention product advertisement shot that can be edited direc
         const list = myClipTemplates();
         list.push({ id: String(Date.now()), name: name.trim() || "Mẫu của tôi", fields: clipStyleFields(clip) });
         localStorage.setItem("my-clip-templates", JSON.stringify(list));
+        prefSet("myClipTemplates", list);
         renderTemplateLibrary();
         toast("Đã lưu mẫu — chọn clip khác rồi bấm Áp dụng để dùng lại định dạng này.");
       }
@@ -14697,7 +14903,9 @@ A believable, high-retention product advertisement shot that can be edited direc
         } catch (error) { showError(error); }
       }
       function deleteMyTemplate(id) {
-        localStorage.setItem("my-clip-templates", JSON.stringify(myClipTemplates().filter((t) => t.id !== id)));
+        const remainingTemplates = myClipTemplates().filter((t) => t.id !== id);
+        localStorage.setItem("my-clip-templates", JSON.stringify(remainingTemplates));
+        prefSet("myClipTemplates", remainingTemplates);
         renderTemplateLibrary();
       }
       async function karaokeSplitSubtitles() {
