@@ -20,7 +20,7 @@ import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
 import { fetchShopeeGallery, deriveShopeeItemId } from "./assets/shopee-gallery.js";
-import { deleteR2Object, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2UploadUrl, signedR2Url, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
+import { deleteR2Object, downloadR2Buffer, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2UploadUrl, signedR2Url, uploadBufferToR2, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
 import {
   computeExpiresAt,
   decideSweepAction,
@@ -3515,6 +3515,291 @@ async function handleListDevices(req: IncomingMessage, res: ServerResponse) {
   sendJson(res, 200, { ok: true, devices: listDevices(user.email) });
 }
 
+// ---- minan_admin voice sync (2026-12-07) ----
+// The owner's cloned-voice reference (assets/voices/minan_admin.wav) is
+// deliberately NOT in git and NOT in the installer built on a machine
+// that lacks it — it only ever existed on his home PC. Owner-approved
+// fix: the file lives once in his private R2 bucket (key below, a few
+// MB against the 10GB free tier; unclassified by the storage sweeper,
+// which only ever flags orphans for manual confirm — never auto-delete),
+// uploaded from the home PC through the Voice page button, and every
+// other machine downloads it automatically (boot check + manual button).
+// Metadata (size/sha256/who/when) rides site_settings, whose reads are
+// live-Postgres-first, so exe and web agree without a new table. Only
+// this one file syncs this way; settings/data are untouched. A local
+// file is NEVER overwritten silently — pull refuses when one exists.
+
+const MINAN_VOICE_R2_KEY = "voices/minan_admin.wav";
+const MINAN_VOICE_META_KEY = "minan_voice_meta";
+const MINAN_VOICE_MAX_BYTES = 50 * 1024 * 1024;
+const MINAN_VOICE_LOCAL_PATH = resolve("assets", "voices", "minan_admin.wav");
+
+interface MinanVoiceMeta {
+  size: number;
+  sha256: string;
+  uploadedAt: string;
+  uploadedByEmail: string;
+  deviceName: string | null;
+}
+
+function isWavBuffer(buffer: Buffer): boolean {
+  return buffer.length >= 44
+    && buffer.toString("ascii", 0, 4) === "RIFF"
+    && buffer.toString("ascii", 8, 12) === "WAVE";
+}
+
+function sha256Hex(buffer: Buffer): string {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
+async function readMinanVoiceMeta(): Promise<MinanVoiceMeta | null> {
+  const raw = await getSiteSetting(MINAN_VOICE_META_KEY).catch((error) => {
+    console.error("minan voice meta read failed:", error instanceof Error ? error.message : String(error));
+    return null;
+  });
+  if (!raw) return null;
+  try {
+    const meta = JSON.parse(raw) as MinanVoiceMeta;
+    return meta && typeof meta.sha256 === "string" && typeof meta.size === "number" ? meta : null;
+  } catch {
+    console.error("minan voice meta is corrupt JSON, ignoring");
+    return null;
+  }
+}
+
+/** Session user, or a desktop instance presenting its device token
+ *  (same credential as config sync / push channel) — lets an exe whose
+ *  local R2 config is missing still push/pull through production. */
+function minanVoiceAuth(req: IncomingMessage, url: URL): { email: string } | null {
+  const user = currentUser(req);
+  if (user) return { email: user.email };
+  const auth = req.headers.authorization ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7) : url.searchParams.get("token") ?? "";
+  const email = token ? getDeviceTokenEmail(token) : null;
+  return email && isAllowedEmail(email) ? { email } : null;
+}
+
+async function storeMinanVoice(buffer: Buffer, email: string, deviceName: string | null): Promise<MinanVoiceMeta> {
+  if (!isR2Configured()) throw new Error("R2 chưa được cấu hình trên server này");
+  await uploadBufferToR2(buffer, MINAN_VOICE_R2_KEY, "audio/wav");
+  const meta: MinanVoiceMeta = {
+    size: buffer.length,
+    sha256: sha256Hex(buffer),
+    uploadedAt: new Date().toISOString(),
+    uploadedByEmail: email,
+    deviceName,
+  };
+  await setSiteSetting(MINAN_VOICE_META_KEY, JSON.stringify(meta));
+  return meta;
+}
+
+async function minanVoiceStatus(email: string) {
+  const meta = await readMinanVoiceMeta();
+  const serverMeta = meta && meta.uploadedByEmail === email ? meta : null;
+  let localSize: number | null = null;
+  try {
+    const info = await stat(MINAN_VOICE_LOCAL_PATH);
+    if (info.isFile()) localSize = info.size;
+  } catch {
+    localSize = null;
+  }
+  return {
+    ok: true,
+    isLocalBackend: !IS_PRODUCTION,
+    local: { exists: localSize !== null, size: localSize },
+    server: serverMeta
+      ? { exists: true, size: serverMeta.size, sha256: serverMeta.sha256, uploadedAt: serverMeta.uploadedAt, deviceName: serverMeta.deviceName }
+      : { exists: false, size: null, sha256: null, uploadedAt: null, deviceName: null },
+  };
+}
+
+async function handleMinanVoiceStatus(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const auth = minanVoiceAuth(req, url);
+  if (!auth) {
+    sendJson(res, 401, { error: "Authentication required" });
+    return;
+  }
+  sendJson(res, 200, await minanVoiceStatus(auth.email));
+}
+
+/** Raw-wav upload to the server copy (production, or any backend with
+ *  R2 configured). The Voice-page button normally goes through
+ *  push-local instead, so the browser never handles the raw file. */
+async function handleMinanVoiceUpload(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const auth = minanVoiceAuth(req, url);
+  if (!auth) {
+    sendJson(res, 401, { error: "Authentication required" });
+    return;
+  }
+  try {
+    const buffer = await readRawBody(req, MINAN_VOICE_MAX_BYTES);
+    if (!isWavBuffer(buffer)) {
+      sendJson(res, 400, { error: "File gửi lên không phải WAV hợp lệ (thiếu RIFF/WAVE header)" });
+      return;
+    }
+    const deviceName = String(req.headers["x-device-name"] ?? "").trim().slice(0, 80) || null;
+    const meta = await storeMinanVoice(buffer, auth.email, deviceName);
+    console.log(`minan voice uploaded by ${auth.email} from ${deviceName ?? "unknown device"} (${meta.size} bytes)`);
+    sendJson(res, 200, { ok: true, server: { exists: true, ...meta } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("minan voice upload failed:", message);
+    sendJson(res, message.includes("too large") ? 413 : 500, { error: `Đẩy giọng lên server thất bại: ${message}` });
+  }
+}
+
+async function handleMinanVoiceDownload(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const auth = minanVoiceAuth(req, url);
+  if (!auth) {
+    sendJson(res, 401, { error: "Authentication required" });
+    return;
+  }
+  const meta = await readMinanVoiceMeta();
+  if (!meta || meta.uploadedByEmail !== auth.email) {
+    sendJson(res, 404, { error: "Server chưa có bản giọng minan_admin nào được đẩy lên" });
+    return;
+  }
+  try {
+    const buffer = await downloadR2Buffer(r2Uri(MINAN_VOICE_R2_KEY));
+    res.writeHead(200, {
+      "Content-Type": "audio/wav",
+      "Content-Length": buffer.length,
+      "Content-Disposition": 'attachment; filename="minan_admin.wav"',
+      "Cache-Control": "private, no-store",
+      "X-Voice-Sha256": meta.sha256,
+    });
+    res.end(buffer);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("minan voice download failed:", message);
+    sendJson(res, 500, { error: `Tải giọng từ server thất bại: ${message}` });
+  }
+}
+
+/** Exe-only: push THIS machine's local file up. Direct to R2 when this
+ *  backend has the synced R2 config; otherwise forwards the raw file to
+ *  production with the device token. */
+async function handleMinanVoicePushLocal(req: IncomingMessage, res: ServerResponse) {
+  if (IS_PRODUCTION) {
+    sendJson(res, 403, { error: "Chỉ dùng được trên bản exe/local — hãy mở app trên máy có file giọng" });
+    return;
+  }
+  const user = requireUser(req, res);
+  if (!user) return;
+  let buffer: Buffer;
+  try {
+    buffer = await readFile(MINAN_VOICE_LOCAL_PATH);
+  } catch {
+    sendJson(res, 404, { error: "Máy này chưa có file assets/voices/minan_admin.wav để đẩy lên" });
+    return;
+  }
+  if (buffer.length > MINAN_VOICE_MAX_BYTES || !isWavBuffer(buffer)) {
+    sendJson(res, 400, { error: "File giọng trên máy này không hợp lệ (không phải WAV hoặc quá 50MB)" });
+    return;
+  }
+  const deviceName = process.env.DEVICE_NAME || os.hostname();
+  try {
+    if (isR2Configured()) {
+      const meta = await storeMinanVoice(buffer, user.email, deviceName);
+      sendJson(res, 200, { ok: true, via: "r2-direct", server: { exists: true, ...meta } });
+      return;
+    }
+    const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+    if (!token) throw new Error("Máy này chưa có cấu hình R2 và chưa kết nối server (thiếu device token)");
+    const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/voices/minan/upload`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "audio/wav", "X-Device-Name": deviceName },
+      body: new Uint8Array(buffer),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
+    sendJson(res, 200, { ok: true, via: "production", ...data });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("minan voice push-local failed:", message);
+    sendJson(res, 500, { error: `Đẩy giọng từ máy này lên server thất bại: ${message}` });
+  }
+}
+
+/** Download the server copy onto this machine. Refuses to overwrite an
+ *  existing local file; verifies sha256 against the recorded metadata;
+ *  writes atomically (temp + rename) so a crash never leaves a
+ *  truncated reference voice behind. */
+async function pullMinanVoiceToLocal(email: string): Promise<{ size: number; sha256: string }> {
+  if (existsSync(MINAN_VOICE_LOCAL_PATH)) {
+    throw Object.assign(new Error("Máy này đã có file giọng minan_admin — không ghi đè"), { statusCode: 409 });
+  }
+  const meta = await readMinanVoiceMeta();
+  if (!meta || meta.uploadedByEmail !== email) {
+    throw Object.assign(new Error("Server chưa có bản giọng minan_admin nào được đẩy lên"), { statusCode: 404 });
+  }
+  let buffer: Buffer;
+  if (isR2Configured()) {
+    buffer = await downloadR2Buffer(r2Uri(MINAN_VOICE_R2_KEY));
+  } else {
+    const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+    if (!token) throw new Error("Máy này chưa có cấu hình R2 và chưa kết nối server (thiếu device token)");
+    const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/voices/minan/download`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!resp.ok) {
+      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new Error(String(data.error ?? `HTTP ${resp.status}`));
+    }
+    buffer = Buffer.from(await resp.arrayBuffer());
+  }
+  if (!isWavBuffer(buffer)) throw new Error("File tải về không phải WAV hợp lệ — đã hủy, không ghi vào máy");
+  const sha256 = sha256Hex(buffer);
+  if (sha256 !== meta.sha256 || buffer.length !== meta.size) {
+    throw new Error("File tải về không khớp sha256 đã ghi trên server — đã hủy, không ghi vào máy");
+  }
+  await mkdir(resolve("assets", "voices"), { recursive: true });
+  const tmpPath = `${MINAN_VOICE_LOCAL_PATH}.tmp`;
+  await writeFile(tmpPath, buffer);
+  await rename(tmpPath, MINAN_VOICE_LOCAL_PATH);
+  return { size: buffer.length, sha256 };
+}
+
+async function handleMinanVoicePullLocal(req: IncomingMessage, res: ServerResponse) {
+  if (IS_PRODUCTION) {
+    sendJson(res, 403, { error: "Chỉ dùng được trên bản exe/local" });
+    return;
+  }
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const result = await pullMinanVoiceToLocal(user.email);
+    console.log(`minan voice downloaded to this machine (${result.size} bytes)`);
+    sendJson(res, 200, { ok: true, ...result, status: await minanVoiceStatus(user.email) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
+    console.error("minan voice pull-local failed:", message);
+    sendJson(res, statusCode, { error: message });
+  }
+}
+
+/** Boot check (exe only): a machine without the voice file pulls the
+ *  server copy on its own — no button press needed after tonight's
+ *  upload from the home PC. Loud in the log either way; a missing
+ *  server copy is a normal state until the first upload. */
+async function ensureMinanVoiceLocalOnBoot() {
+  if (IS_PRODUCTION || existsSync(MINAN_VOICE_LOCAL_PATH)) return;
+  try {
+    const meta = await readMinanVoiceMeta();
+    if (!meta) {
+      console.log("minan voice: no local file and server has no uploaded copy yet — upload it from the home PC (Voice page).");
+      return;
+    }
+    const result = await pullMinanVoiceToLocal(meta.uploadedByEmail);
+    console.log(`minan voice: downloaded server copy to this machine (${result.size} bytes, sha256 verified).`);
+  } catch (error) {
+    console.error("minan voice boot download failed:", error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -6460,6 +6745,26 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       await handleListDevices(req, res);
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/voices/minan/status") {
+      await handleMinanVoiceStatus(req, res, url);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/voices/minan/upload") {
+      await handleMinanVoiceUpload(req, res, url);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/voices/minan/download") {
+      await handleMinanVoiceDownload(req, res, url);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/voices/minan/push-local") {
+      await handleMinanVoicePushLocal(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/voices/minan/pull-local") {
+      await handleMinanVoicePullLocal(req, res);
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/api/claude-requests") {
       await handleListClaudeRequests(req, res, url);
       return;
@@ -7537,4 +7842,8 @@ createServer((req, res) => {
   // Desktop instances only (no-op on production): hold the push line to
   // the web backend so Muse's results flow back in on their own.
   startDesktopEventsConsumer();
+  // Desktop instances only (no-op on production / when the file is
+  // already here): pull the owner's minan_admin clone reference from
+  // the server copy so a fresh machine can synthesize with it.
+  void ensureMinanVoiceLocalOnBoot();
 });
