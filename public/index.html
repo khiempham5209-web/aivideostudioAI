@@ -713,11 +713,6 @@
         grid-template-columns: minmax(0, 1.25fr) minmax(360px, 0.75fr);
       }
 
-      .recent-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-      }
-
-      .project-thumb,
       .media-thumb,
       .preview-frame {
         position: relative;
@@ -728,11 +723,6 @@
           var(--art, linear-gradient(135deg, #334155, #111827));
       }
 
-      .project-thumb {
-        min-height: 150px;
-      }
-
-      .project-thumb::before,
       .media-thumb::before,
       .preview-frame::before {
         content: "";
@@ -742,15 +732,6 @@
           radial-gradient(circle at 24% 24%, rgba(255,255,255,0.26) 0 2px, transparent 3px),
           linear-gradient(125deg, transparent 0 44%, rgba(255,255,255,0.16) 45% 46%, transparent 47%);
         opacity: 0.45;
-      }
-
-      .project-thumb footer {
-        position: absolute;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        padding: 12px;
-        background: linear-gradient(transparent, rgba(0, 0, 0, 0.76));
       }
 
       .workspace-grid {
@@ -797,6 +778,8 @@
         color: var(--on-accent);
       }
       .project-pager { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+      #recentProjects, #projectList { overflow-x: auto; }
+      .project-table td:nth-child(2), .project-table td:nth-child(3) { white-space: nowrap; }
       .project-pager select { width: auto; }
 
       /* Sticky topbar fix (desktop/exe only): .main/.page overflow-x:hidden
@@ -1757,7 +1740,6 @@
         .export-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-        .recent-grid,
         .media-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
@@ -1923,7 +1905,6 @@
           margin-top: 8px;
           font-size: 22px;
         }
-        .recent-grid,
         .media-grid,
         .quality {
           grid-template-columns: 1fr;
@@ -2764,7 +2745,8 @@
                 <div><h3>Dự án gần đây</h3><p class="tiny">Click để mở lại project và render tiếp.</p></div>
               </div>
               <div class="panel-body">
-                <div class="grid recent-grid" id="recentProjects"></div>
+                <div id="recentProjects"></div>
+                <div class="project-pager" id="recentProjectsPager"></div>
               </div>
             </div>
           </div>
@@ -6622,24 +6604,8 @@
         } else {
           $("#creditsAi").textContent = "-";
         }
-        $("#recentProjects").innerHTML = "";
+        renderRecentProjects();
         const list = state.projects;
-        if (!list.length) {
-          $("#recentProjects").innerHTML = '<div class="empty">Chưa có dự án nào trong tài khoản Gmail này.</div>';
-        }
-        list.forEach((project, index) => {
-          const item = document.createElement("button");
-          item.className = "project-thumb";
-          item.style.setProperty("--art", art[index % art.length]);
-          item.style.position = "relative";
-          item.innerHTML = `<button type="button" class="delete-project-btn" title="Xóa dự án" style="position:absolute;top:6px;right:6px;z-index:2;width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(0,0,0,.45);color:#fca5a5;font-weight:700;cursor:pointer;">✕</button><footer><strong>${project.title || "Untitled video"}</strong><p class="tiny">${project.topic || ""}</p><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${label(project.status)}</span></footer>`;
-          if (project.id) item.addEventListener("click", () => selectProject(project));
-          item.querySelector(".delete-project-btn")?.addEventListener("click", (event) => {
-            event.stopPropagation();
-            deleteProjectRemote(project);
-          });
-          $("#recentProjects").appendChild(item);
-        });
         $("#statsRows").innerHTML = list.length
           ? list.slice(0, 5).map((p) => `<tr><td>${projectDisplayLabel(p)}</td><td>${p.status === "completed" ? "1" : "0"}</td><td>${p.output_path ? "Có file xuất" : "Chưa xuất"}</td></tr>`).join("")
           : '<tr><td colspan="3">Chưa có dữ liệu thống kê.</td></tr>';
@@ -6660,6 +6626,68 @@
             <span class="tiny">${label}</span>
           </div>`;
         }).join("")}</div>`;
+      }
+
+      // "Dự án gần đây" (Trang chủ) compact table — same pattern as
+      // "Dự án của tôi": latest first by updated_at, page-size selector
+      // 10/25/50/100/200 (default 10). Replaced the dark gradient card
+      // grid whose title/topic text was unreadable (owner, 2026-12-07).
+      const recentTableState = { page: 1, pageSize: 10 };
+      function renderRecentProjects() {
+        const box = $("#recentProjects");
+        const pager = $("#recentProjectsPager");
+        if (!box) return;
+        const sorted = [...state.projects].sort((a, b) =>
+          String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")));
+        if (!sorted.length) {
+          box.innerHTML = '<div class="empty">Chưa có dự án nào trong tài khoản Gmail này.</div>';
+          if (pager) pager.innerHTML = "";
+          return;
+        }
+        const pageSize = recentTableState.pageSize;
+        const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
+        if (recentTableState.page > pageCount) recentTableState.page = pageCount;
+        if (recentTableState.page < 1) recentTableState.page = 1;
+        const start = (recentTableState.page - 1) * pageSize;
+        const pageItems = sorted.slice(start, start + pageSize);
+        const fmtDay = (v) => {
+          if (!v) return "";
+          const d = new Date(v);
+          return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("vi-VN");
+        };
+        box.innerHTML = `<table class="project-table"><tbody>${pageItems.map((project) => `
+              <tr class="project-row" data-project-id="${escapeHtml(project.id || "")}">
+                <td><span class="project-row-name">${escapeHtml(project.title || "Untitled video")}</span>${project.topic ? `<div class="tiny">${escapeHtml(project.topic)}</div>` : ""}</td>
+                <td><span class="pill">${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span></td>
+                <td><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span></td>
+                <td class="project-row-date">${fmtDay(project.updated_at || project.created_at)}</td>
+                <td style="width:36px;text-align:right;"><button type="button" class="delete-project-btn" title="Xóa dự án" style="width:26px;height:26px;border-radius:50%;border:1px solid var(--line-2);background:transparent;color:#fca5a5;font-weight:700;cursor:pointer;">✕</button></td>
+              </tr>`).join("")}</tbody></table>`;
+        box.querySelectorAll("tr.project-row").forEach((row) => {
+          const project = state.projects.find((item) => item.id === row.dataset.projectId);
+          if (!project) return;
+          row.addEventListener("click", () => selectProject(project));
+          row.querySelector(".delete-project-btn")?.addEventListener("click", (event) => {
+            event.stopPropagation();
+            deleteProjectRemote(project);
+          });
+        });
+        if (pager) {
+          pager.innerHTML = `
+            <span class="tiny">${sorted.length} dự án · trang ${recentTableState.page}/${pageCount}</span>
+            <button type="button" class="btn" id="recentPagerPrev" ${recentTableState.page <= 1 ? "disabled" : ""}>‹ Trước</button>
+            <button type="button" class="btn" id="recentPagerNext" ${recentTableState.page >= pageCount ? "disabled" : ""}>Sau ›</button>
+            <label class="tiny" style="display:inline-flex;gap:6px;align-items:center;">Hiển thị
+              <select id="recentPagerSize">${[10, 25, 50, 100, 200].map((n) => `<option value="${n}" ${n === pageSize ? "selected" : ""}>${n}/trang</option>`).join("")}</select>
+            </label>`;
+          pager.querySelector("#recentPagerPrev")?.addEventListener("click", () => { recentTableState.page -= 1; renderRecentProjects(); });
+          pager.querySelector("#recentPagerNext")?.addEventListener("click", () => { recentTableState.page += 1; renderRecentProjects(); });
+          pager.querySelector("#recentPagerSize")?.addEventListener("change", (e) => {
+            recentTableState.pageSize = Number(e.target.value) || 10;
+            recentTableState.page = 1;
+            renderRecentProjects();
+          });
+        }
       }
 
       // "Dự án của tôi" compact table state (owner-approved mockup
