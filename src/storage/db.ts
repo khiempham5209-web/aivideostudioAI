@@ -2698,6 +2698,10 @@ export function upsertDevice(data: {
       deleteDeviceRows(webRows.filter((r) => r.id !== deviceId).map((r) => r.id));
     }
   }
+  if (!isWeb && deviceId.startsWith("exe-") && data.name) {
+    const dupes = db.prepare("SELECT id FROM devices WHERE owner_email = ? AND platform = 'exe' AND name = ? AND id != ?").all(data.ownerEmail, data.name, deviceId) as Array<{id:string}>;
+    deleteDeviceRows(dupes.map((r)=>r.id));
+  }
   const record: DeviceRecord = {
     id: deviceId,
     owner_email: data.ownerEmail,
@@ -2732,13 +2736,25 @@ export function listDevices(ownerEmail: string): DeviceRecord[] {
   // from the exe (no web register to trigger the merge): keep the
   // canonical row when present, else the newest web row, delete the
   // rest. Exe rows are never touched.
-  const webRows = rows.filter((r) => r.platform === "web");
-  if (webRows.length <= 1) return rows;
+  const exeByName = new Map<string, DeviceRecord[]>();
+  for (const r of rows.filter((x)=>x.platform==="exe" && x.name)) {
+    const arr = exeByName.get(r.name!) ?? []; arr.push(r); exeByName.set(r.name!, arr);
+  }
+  const exeDrop: string[] = [];
+  for (const arr of exeByName.values()) {
+    if (arr.length <= 1) continue;
+    const keep = arr.find((r)=>r.id.startsWith("exe-")) ?? arr[0];
+    exeDrop.push(...arr.filter((r)=>r.id!==keep.id).map((r)=>r.id));
+  }
+  if (exeDrop.length) deleteDeviceRows(exeDrop);
+  const rows2 = rows.filter((r)=>!exeDrop.includes(r.id));
+  const webRows = rows2.filter((r) => r.platform === "web");
+  if (webRows.length <= 1) return rows2;
   const canonicalId = canonicalWebDeviceId(ownerEmail);
   const keep = webRows.find((r) => r.id === canonicalId) ?? webRows[0];
   const dropIds = webRows.filter((r) => r.id !== keep.id).map((r) => r.id);
   deleteDeviceRows(dropIds);
-  return rows.filter((r) => !dropIds.includes(r.id));
+  return rows2.filter((r) => !dropIds.includes(r.id));
 }
 
 export interface NotificationRecord {
@@ -4346,7 +4362,9 @@ export function getUserSettings(email: string): UserSettingsRecord {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(email, 50 * 1024 * 1024 * 1024, 0, "Tiếng Việt", "9:16", "1080p", created, created);
   const settings = db.prepare("SELECT * FROM user_settings WHERE email = ?").get(email) as UserSettingsRecord;
-  mirrorUpsert("user_settings", settings as unknown as DbRow, "email");
+  // Do NOT mirror a freshly-created default row: on a new exe install
+  // local defaults (dark theme, no colors) would clobber the account's
+  // real settings in Postgres before the first merge pulls them down.
   return settings;
 }
 
