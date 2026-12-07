@@ -4014,6 +4014,10 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
       displayScale,
       localIp: null,
       appVersion: clean(body.appVersion, 40),
+      // Web collapses to one canonical row per account server-side
+      // (per-origin localStorage ids used to spawn a "machine" per
+      // domain); the browser identity is only its display label.
+      browserIdentity: platform === "web" ? clean(body.browserIdentity, 80) : null,
     });
     sendJson(res, 200, { ok: true, device });
   } catch (error) {
