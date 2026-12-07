@@ -143,6 +143,14 @@ import {
   getClaudeRequest,
   updateClaudeRequest,
   updateProjectParts,
+  createNotification,
+  listNotifications,
+  countUnreadNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  seedNotificationHistory,
+  listChatReadMarkers,
+  setChatReadMarker,
   DEFAULT_PRODUCT_RULES,
   type TimelineTrackType,
 } from "./storage/db.js";
@@ -1472,6 +1480,9 @@ async function handleBridgeReply(req: IncomingMessage, res: ServerResponse) {
     });
     const message = Array.isArray(rows) ? rows[0] : rows;
     if (!message) throw new Error("Empty bridge-reply response");
+    // Wake open pages (web + exe via push channel) so the Chat AI
+    // unread badge updates and the ding can sound right away.
+    emitDesktopDataChanged();
     sendJson(res, 201, { message });
   } catch {
     chatUpstreamError(res);
@@ -3440,27 +3451,6 @@ async function handleListChannelSnapshots(req: IncomingMessage, res: ServerRespo
 // account runs on and each machine's declared display scale. Scale
 // applies locally per machine; these endpoints are visibility only.
 
-/**
- * First non-internal IPv4 of this machine, preferring private LAN
- * ranges (192.168/10/172.16-31) and skipping link-local APIPA
- * (169.254.x.x). Only meaningful on the exe's local backend, where
- * "this machine" is the owner's PC/laptop; returns null when no
- * LAN address exists (offline, web backend) — never a fake IP.
- */
-function detectLocalLanIp(): string | null {
-  const candidates: string[] = [];
-  for (const entries of Object.values(os.networkInterfaces())) {
-    for (const entry of entries ?? []) {
-      if (entry.family !== "IPv4" || entry.internal) continue;
-      if (entry.address.startsWith("169.254.")) continue;
-      candidates.push(entry.address);
-    }
-  }
-  const isPrivate = (ip: string) =>
-    ip.startsWith("192.168.") || ip.startsWith("10.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
-  return candidates.find(isPrivate) ?? candidates[0] ?? null;
-}
-
 async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -3478,15 +3468,13 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
     const text = typeof v === "string" ? v.trim().slice(0, max) : "";
     return text || null;
   };
-  // Machine identity: when this request lands on the exe's local
-  // backend (platform "exe" and not the Render web backend), the
-  // backend itself knows the machine — real hostname and LAN IP —
-  // so the registry identifies PC vs laptop at a glance. Web
-  // registrations get neither (no fake IP; platform/browser label
-  // is shown instead). A client-sent localIp is never trusted.
+  // Machine identity = the stable device ID (avs_device_id) + name.
+  // Owner correction 2026-12-07: identify machines by device ID, NOT
+  // by WiFi/LAN IP — IPs change per network and mean nothing. The
+  // local_ip column stays for schema compatibility but is no longer
+  // filled or displayed.
   const platform = clean(body.platform, 40);
   const isLocalExeBackend = platform === "exe" && !DISABLE_WEB_RENDER;
-  const localIp = isLocalExeBackend ? detectLocalLanIp() : null;
   try {
     const device = upsertDevice({
       deviceId,
@@ -3496,7 +3484,7 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
       name: clean(body.name, 80) ?? (isLocalExeBackend ? clean(process.env.DEVICE_NAME, 80) ?? clean(os.hostname(), 80) : null),
       platform,
       displayScale,
-      localIp,
+      localIp: null,
       appVersion: clean(body.appVersion, 40),
     });
     sendJson(res, 200, { ok: true, device });
@@ -3514,6 +3502,171 @@ async function handleListDevices(req: IncomingMessage, res: ServerResponse) {
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   sendJson(res, 200, { ok: true, devices: listDevices(user.email) });
 }
+
+// ---- Unified notifications + Chat AI unread (2026-12-07) ----
+// One bell for Muse results, render terminal states, update
+// available and sync errors. Rows + read state live server-side per
+// account (notifications table, merged/mirrored like devices), so
+// reading on one machine clears the badge on the others. Creation
+// points: updateClaudeRequest / updateRenderJob transitions in
+// db.ts, plus client-reported events below (update check, sync
+// error) with mandatory dedupe keys.
+
+async function handleListNotifications(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  // Merge first: notifications created on the other machine (or read
+  // there) must show with correct read state immediately.
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  try {
+    seedNotificationHistory(user.email);
+    sendJson(res, 200, {
+      ok: true,
+      notifications: listNotifications(user.email),
+      unreadCount: countUnreadNotifications(user.email),
+    });
+  } catch (error) {
+    console.error("List notifications failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Không tải được thông báo" });
+  }
+}
+
+async function handleMarkNotificationRead(req: IncomingMessage, res: ServerResponse, notificationId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const updated = markNotificationRead(user.email, notificationId);
+    if (!updated) {
+      sendJson(res, 404, { error: "Không tìm thấy thông báo" });
+      return;
+    }
+    emitNotificationsChanged();
+    sendJson(res, 200, { ok: true, notification: updated, unreadCount: countUnreadNotifications(user.email) });
+  } catch (error) {
+    console.error("Mark notification read failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Không đánh dấu đã đọc được" });
+  }
+}
+
+async function handleMarkAllNotificationsRead(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const changed = markAllNotificationsRead(user.email);
+    if (changed) emitNotificationsChanged();
+    sendJson(res, 200, { ok: true, changed, unreadCount: 0 });
+  } catch (error) {
+    console.error("Mark all notifications read failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Không đánh dấu tất cả đã đọc được" });
+  }
+}
+
+/** Client-reported events only the page can observe: a newer desktop
+ *  version exists, or the sync status turned to error. Kind is
+ *  whitelisted and a dedupe key is mandatory so re-checks never spam
+ *  the bell. */
+async function handleCreateClientNotification(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const kind = typeof body.kind === "string" ? body.kind : "";
+  const allowed: Record<string, { linkPage: string }> = {
+    update_available: { linkPage: "update" },
+    sync_error: { linkPage: "dashboard" },
+  };
+  if (!allowed[kind]) {
+    sendJson(res, 400, { error: "Loại thông báo không hợp lệ" });
+    return;
+  }
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 300) : "";
+  const dedupeKey = typeof body.dedupeKey === "string" ? body.dedupeKey.trim().slice(0, 200) : "";
+  if (!title || !dedupeKey) {
+    sendJson(res, 400, { error: "Thiếu tiêu đề hoặc khóa chống trùng thông báo" });
+    return;
+  }
+  try {
+    const created = createNotification({
+      ownerEmail: user.email,
+      kind,
+      title,
+      body: typeof body.body === "string" ? body.body.slice(0, 1000) : null,
+      linkPage: allowed[kind].linkPage,
+      dedupeKey,
+    });
+    if (created) emitNotificationsChanged();
+    sendJson(res, created ? 201 : 200, { ok: true, created: Boolean(created), unreadCount: countUnreadNotifications(user.email) });
+  } catch (error) {
+    console.error("Create client notification failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Không tạo được thông báo" });
+  }
+}
+
+/** Chat AI unread count: assistant (Muse) messages newer than the
+ *  per-account+thread read marker. First ever check seeds markers
+ *  at the newest assistant message per thread — history from before
+ *  this feature must not appear as a giant unread badge. */
+async function handleChatUnread(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!isSupabaseConfigured()) {
+    sendJson(res, 200, { connected: false, unreadCount: 0, perThread: {} });
+    return;
+  }
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  try {
+    const rows = await supabaseFetch(
+      "chat_messages?select=thread_id,created_at&role=eq.assistant&order=created_at.desc&limit=500",
+    ) as Array<{ thread_id?: unknown; created_at?: unknown }> | null;
+    const messages = (Array.isArray(rows) ? rows : [])
+      .filter((r) => typeof r.thread_id === "string" && typeof r.created_at === "string")
+      .map((r) => ({ threadId: r.thread_id as string, createdAt: r.created_at as string }));
+    let markers = listChatReadMarkers(user.email);
+    if (!markers.length && messages.length) {
+      const newestByThread = new Map<string, string>();
+      for (const m of messages) {
+        if (!newestByThread.has(m.threadId)) newestByThread.set(m.threadId, m.createdAt);
+      }
+      for (const [threadId, at] of newestByThread) setChatReadMarker(user.email, threadId, at);
+      markers = listChatReadMarkers(user.email);
+    }
+    const markerByThread = new Map(markers.map((m) => [m.thread_id, m.last_read_at]));
+    const perThread: Record<string, number> = {};
+    let unreadCount = 0;
+    for (const m of messages) {
+      const marker = markerByThread.get(m.threadId);
+      // A thread with no marker yet (created after seeding): its
+      // assistant replies are genuinely unread.
+      if (!marker || m.createdAt > marker) {
+        perThread[m.threadId] = (perThread[m.threadId] ?? 0) + 1;
+        unreadCount += 1;
+      }
+    }
+    sendJson(res, 200, { connected: true, unreadCount, perThread });
+  } catch (error) {
+    console.error("Chat unread check failed:", error instanceof Error ? error.message : String(error));
+    chatUpstreamError(res);
+  }
+}
+
+async function handleChatMarkRead(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
+  if (!threadId) {
+    sendJson(res, 400, { error: "Thiếu threadId" });
+    return;
+  }
+  try {
+    const marker = setChatReadMarker(user.email, threadId, new Date().toISOString());
+    emitNotificationsChanged();
+    sendJson(res, 200, { ok: true, marker });
+  } catch (error) {
+    console.error("Chat mark-read failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Không đánh dấu đã đọc chat được" });
+  }
+}
+
 
 // ---- minan_admin voice sync (2026-12-07) ----
 // The owner's cloned-voice reference (assets/voices/minan_admin.wav) is
@@ -5500,6 +5653,28 @@ function emitDesktopDataChanged() {
   broadcastLocalDataChanged();
 }
 
+/** Read-state/badge refresh signal, separate from data-changed so
+ *  pages update badges silently (no "Muse vừa trả kết quả" toast
+ *  when the owner merely read a notification on another machine). */
+function emitNotificationsChanged() {
+  for (const clients of desktopEventClients.values()) {
+    for (const res of clients) {
+      try {
+        res.write("event: notifications-changed\ndata: {}\n\n");
+      } catch {
+        // Dead socket — removed by its close handler.
+      }
+    }
+  }
+  for (const res of localEventClients) {
+    try {
+      res.write("event: notifications-changed\ndata: {}\n\n");
+    } catch {
+      // Dead socket — removed by its close handler.
+    }
+  }
+}
+
 function broadcastLocalDataChanged() {
   for (const res of localEventClients) {
     try {
@@ -5601,6 +5776,15 @@ function startDesktopEventsConsumer() {
             if (chunk.includes("event: data-changed")) {
               await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
               broadcastLocalDataChanged();
+            } else if (chunk.includes("event: notifications-changed")) {
+              await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+              for (const res of localEventClients) {
+                try {
+                  res.write("event: notifications-changed\ndata: {}\n\n");
+                } catch {
+                  // Dead socket — removed by its close handler.
+                }
+              }
             }
             idx = buffer.indexOf("\n\n");
           }
@@ -6525,6 +6709,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         speech_normalize: typeof (body as { speechNormalize?: unknown }).speechNormalize === "boolean"
           ? ((body as { speechNormalize: boolean }).speechNormalize ? 1 : 0)
           : undefined,
+        notif_sound: typeof (body as { notifSound?: unknown }).notifSound === "boolean"
+          ? ((body as { notifSound: boolean }).notifSound ? 1 : 0)
+          : undefined,
         product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
           ? ((body as { productRules: string }).productRules.trim() || null)
           : undefined,
@@ -6763,6 +6950,31 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "POST" && url.pathname === "/api/voices/minan/pull-local") {
       await handleMinanVoicePullLocal(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/notifications") {
+      await handleListNotifications(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/notifications") {
+      await handleCreateClientNotification(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/notifications/read-all") {
+      await handleMarkAllNotificationsRead(req, res);
+      return;
+    }
+    const notifReadMatch = url.pathname.match(/^\/api\/notifications\/([^/]+)\/read$/);
+    if (req.method === "POST" && notifReadMatch) {
+      await handleMarkNotificationRead(req, res, decodeURIComponent(notifReadMatch[1]));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/chat/unread") {
+      await handleChatUnread(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/chat/mark-read") {
+      await handleChatMarkRead(req, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/claude-requests") {
