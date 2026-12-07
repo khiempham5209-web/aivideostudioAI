@@ -750,6 +750,31 @@ db.exec(`
     PRIMARY KEY (owner_email, thread_id)
   );
 
+  -- TikTok API connection (2026-12-07): OAuth tokens for the owner's
+  -- own TikTok account (Login Kit scopes user.info.basic,
+  -- user.info.stats, video.list) so Quản lý kênh can read channel
+  -- totals through the official API instead of Chrome. TOKENS ARE
+  -- SECRETS: server-side only, never sent to the frontend, never
+  -- logged. Mirrored/restored/merged like notifications so the
+  -- connection survives Render redeploys and every owner machine
+  -- sees the same connected state; the client SECRET stays in
+  -- Render env only and is never stored here or synced to the exe.
+  CREATE TABLE IF NOT EXISTS tiktok_connections (
+    owner_email TEXT PRIMARY KEY,
+    open_id TEXT,
+    display_name TEXT,
+    avatar_url TEXT,
+    access_token TEXT NOT NULL,
+    refresh_token TEXT,
+    scope TEXT,
+    access_expires_at TEXT,
+    refresh_expires_at TEXT,
+    connected_at TEXT NOT NULL,
+    last_sync_at TEXT,
+    last_error TEXT,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS page_views (
     id TEXT PRIMARY KEY,
     path TEXT NOT NULL,
@@ -1413,6 +1438,26 @@ async function initPostgresMirror() {
       )`,
     },
     {
+      // TikTok OAuth tokens (secrets, server-side only) — mirrored so
+      // the connection survives redeploys; never sent to frontend.
+      label: "tiktok_connections",
+      sql: `CREATE TABLE IF NOT EXISTS tiktok_connections (
+        owner_email TEXT PRIMARY KEY,
+        open_id TEXT,
+        display_name TEXT,
+        avatar_url TEXT,
+        access_token TEXT NOT NULL,
+        refresh_token TEXT,
+        scope TEXT,
+        access_expires_at TEXT,
+        refresh_expires_at TEXT,
+        connected_at TEXT NOT NULL,
+        last_sync_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    {
       label: "page_views",
       sql: `CREATE TABLE IF NOT EXISTS page_views (
         id TEXT PRIMARY KEY,
@@ -1696,7 +1741,7 @@ export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers"] as const;
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections"] as const;
   // Per-table restore results. A table is only replaced locally when its
   // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
   // start right after a redeploy) must keep the local rows untouched —
@@ -1730,7 +1775,7 @@ export async function loadPostgresIntoSqlite() {
   // reinserted, and one bad table never takes the others down.
   // (PRAGMA foreign_keys is never enabled in this app, so per-table
   // replace order cannot cascade; parents-first order kept anyway.)
-  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers"] as const;
+  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections"] as const;
   const failedTables: string[] = [];
   db.exec("BEGIN");
   try {
@@ -1842,6 +1887,10 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
     // account — reading on one machine clears badges on the others.
     "notifications",
     "chat_read_markers",
+    // tiktok_connections: OAuth token row (secret, server-side only)
+    // merged so every owner machine sees the same connected state and
+    // a token refreshed on the web backend reaches the exe.
+    "tiktok_connections",
   ] as const;
   const fetched: Array<{ table: string; rows: DbRow[] }> = [];
   const fetchFailures: string[] = [];
@@ -2490,6 +2539,72 @@ export function listChannelSnapshots(ownerEmail: string, platform?: string): Cha
     return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? AND platform = ? ORDER BY created_at DESC").all(ownerEmail, platform) as ChannelSnapshotRecord[];
   }
   return db.prepare("SELECT * FROM channel_snapshots WHERE owner_email = ? ORDER BY created_at DESC").all(ownerEmail) as ChannelSnapshotRecord[];
+}
+
+// ---- TikTok API connection (OAuth tokens, server-side secrets) ----
+
+export interface TikTokConnectionRecord {
+  owner_email: string;
+  open_id: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+  access_token: string;
+  refresh_token: string | null;
+  scope: string | null;
+  access_expires_at: string | null;
+  refresh_expires_at: string | null;
+  connected_at: string;
+  last_sync_at: string | null;
+  last_error: string | null;
+  updated_at: string;
+}
+
+export function getTikTokConnection(ownerEmail: string): TikTokConnectionRecord | undefined {
+  return db.prepare("SELECT * FROM tiktok_connections WHERE owner_email = ?").get(ownerEmail) as TikTokConnectionRecord | undefined;
+}
+
+export function upsertTikTokConnection(record: TikTokConnectionRecord): TikTokConnectionRecord {
+  const row = { ...record, updated_at: nowIso() };
+  db.prepare(`
+    INSERT INTO tiktok_connections (owner_email, open_id, display_name, avatar_url, access_token, refresh_token, scope, access_expires_at, refresh_expires_at, connected_at, last_sync_at, last_error, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(owner_email) DO UPDATE SET
+      open_id = excluded.open_id,
+      display_name = excluded.display_name,
+      avatar_url = excluded.avatar_url,
+      access_token = excluded.access_token,
+      refresh_token = excluded.refresh_token,
+      scope = excluded.scope,
+      access_expires_at = excluded.access_expires_at,
+      refresh_expires_at = excluded.refresh_expires_at,
+      connected_at = excluded.connected_at,
+      last_sync_at = excluded.last_sync_at,
+      last_error = excluded.last_error,
+      updated_at = excluded.updated_at
+  `).run(row.owner_email, row.open_id, row.display_name, row.avatar_url, row.access_token, row.refresh_token, row.scope, row.access_expires_at, row.refresh_expires_at, row.connected_at, row.last_sync_at, row.last_error, row.updated_at);
+  mirrorUpsert("tiktok_connections", row as unknown as DbRow, "owner_email");
+  return row;
+}
+
+/** Patch sync bookkeeping (last_sync_at / last_error / display name)
+ *  without touching tokens. */
+export function patchTikTokConnection(ownerEmail: string, patch: Partial<Pick<TikTokConnectionRecord, "display_name" | "avatar_url" | "open_id" | "last_sync_at" | "last_error">>): TikTokConnectionRecord | undefined {
+  const current = getTikTokConnection(ownerEmail);
+  if (!current) return undefined;
+  return upsertTikTokConnection({ ...current, ...patch });
+}
+
+export function deleteTikTokConnection(ownerEmail: string): boolean {
+  const result = db.prepare("DELETE FROM tiktok_connections WHERE owner_email = ?").run(ownerEmail);
+  if (result.changes) {
+    void pgExec("DELETE FROM tiktok_connections WHERE owner_email = $1", [ownerEmail]);
+  }
+  return Boolean(result.changes);
+}
+
+export async function deleteSiteSetting(key: string): Promise<void> {
+  db.prepare("DELETE FROM site_settings WHERE key = ?").run(key);
+  await pgExec("DELETE FROM site_settings WHERE key = $1", [key]);
 }
 
 export interface DeviceRecord {
