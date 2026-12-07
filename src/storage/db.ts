@@ -868,6 +868,15 @@ let pgPool = DATABASE_URL
   ? new Pool({
       connectionString: DATABASE_URL,
       ssl: DATABASE_URL.includes("localhost") ? false : { rejectUnauthorized: false },
+      // Timeouts are load-bearing, not tuning: Neon suspends idle
+      // connections, and without these a query issued on a dead connection
+      // can hang forever instead of erroring — stalling the serialized
+      // mirror-write queue (pgExec) so exe commands silently never reach
+      // Postgres, with a clean log. Every wait must be bounded.
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 30_000,
+      idleTimeoutMillis: 30_000,
+      max: 5,
     })
   : null;
 // node-postgres emits "error" on an idle client that gets dropped by the
@@ -1086,7 +1095,6 @@ async function initPostgresMirror() {
         file_path TEXT NOT NULL,
         local_path TEXT,
         proxy_path TEXT,
-    proxy_path TEXT,
         storage_class TEXT NOT NULL DEFAULT 'project_asset',
         expires_at TEXT,
         trashed_at TEXT,
@@ -1440,6 +1448,21 @@ let pgWriteSuccessCount = 0;
 let pgLastWriteError: string | null = null;
 let pgLastWriteErrorAt: string | null = null;
 let pgSchemaStepFailures: { label: string; error: string; at: string }[] = [];
+// Mirror writes attempted while no pool is configured (DATABASE_URL
+// missing) used to vanish with zero trace — "everything looks fine,
+// nothing syncs". Count them and log at most once a minute.
+let pgSkippedNoPoolCount = 0;
+let pgLastNoPoolLogAt = 0;
+// Bridge-merge health, surfaced via /health so a stuck sync is visible
+// state, not something discovered by missing commands.
+let lastMergeAt: string | null = null;
+let lastMergeOkAt: string | null = null;
+let lastMergeError: string | null = null;
+let lastMergeErrorAt: string | null = null;
+
+export function getBridgeMergeHealth() {
+  return { lastMergeAt, lastMergeOkAt, lastMergeError, lastMergeErrorAt };
+}
 
 /** Deletes specific product rows directly from Postgres by id, bypassing
  *  the normal delete path (deleteProduct only mirrors a delete to Postgres
@@ -1462,15 +1485,30 @@ export function getPgWriteHealth() {
     configured: pgPool !== null,
     successCount: pgWriteSuccessCount,
     failureCount: pgWriteFailureCount,
+    skippedNoPoolCount: pgSkippedNoPoolCount,
     lastError: pgLastWriteError,
     lastErrorAt: pgLastWriteErrorAt,
     schemaStepFailures: pgSchemaStepFailures,
+    merge: getBridgeMergeHealth(),
   };
 }
 
+const PG_WRITE_TIMEOUT_MS = 30_000;
+
 async function pgExec(sql: string, params: unknown[] = []) {
   const pool = pgPool;
-  if (!pool) return;
+  if (!pool) {
+    pgSkippedNoPoolCount++;
+    const now = Date.now();
+    if (now - pgLastNoPoolLogAt > 60_000) {
+      pgLastNoPoolLogAt = now;
+      console.warn(
+        `Postgres mirror write SKIPPED: no DATABASE_URL configured (${pgSkippedNoPoolCount} write(s) skipped so far). ` +
+          "Data is only in local SQLite and will NOT reach the server/other machines until this is fixed.",
+      );
+    }
+    return;
+  }
   pgWriteQueue = pgWriteQueue
     .then(async () => {
       // Retry transient failures before giving up: Neon cold starts and
@@ -1485,7 +1523,16 @@ async function pgExec(sql: string, params: unknown[] = []) {
       let lastError: unknown = null;
       for (let attempt = 0; attempt <= backoffsMs.length; attempt++) {
         try {
-          await pool.query(sql, params);
+          // Per-attempt timeout on top of the pool's query_timeout: the
+          // queue is serialized, so one hung query must never block every
+          // later mirror write (commands, projects, settings) forever.
+          // A timed-out attempt counts as a failure and the queue moves on.
+          await Promise.race([
+            pool.query(sql, params),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error(`Postgres mirror write timed out after ${PG_WRITE_TIMEOUT_MS}ms`)), PG_WRITE_TIMEOUT_MS),
+            ),
+          ]);
           pgWriteSuccessCount++;
           return;
         } catch (error) {
@@ -1525,7 +1572,7 @@ export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
   // Per-table restore results. A table is only replaced locally when its
   // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
   // start right after a redeploy) must keep the local rows untouched —
@@ -1547,51 +1594,92 @@ export async function loadPostgresIntoSqlite() {
       }),
     ),
   ) as Record<(typeof tables)[number], { ok: boolean; rows: DbRow[] }>;
-  const insertRows = (table: (typeof tables)[number], items: DbRow[]) => {
-    for (const row of items) {
-      const cols = Object.keys(row);
-      const placeholders = cols.map(() => "?").join(", ");
-      db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).run(...cols.map((col) => row[col]));
+  // Replace each table atomically: DELETE + INSERT inside a per-table
+  // SAVEPOINT, all within one transaction. The previous shape deleted ALL
+  // tables first and inserted afterwards with no transaction — one bad
+  // row (e.g. a Postgres column the local schema lacks, inserted
+  // verbatim) threw mid-restore after earlier tables were already
+  // deleted, leaving the local mirror gutted; the boot retry then
+  // re-deleted identically 10 times. Now: columns are filtered to the
+  // local schema, and a table whose replace fails rolls back to its
+  // previous local rows — a table is never left deleted-but-not-
+  // reinserted, and one bad table never takes the others down.
+  // (PRAGMA foreign_keys is never enabled in this app, so per-table
+  // replace order cannot cascade; parents-first order kept anyway.)
+  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
+  const failedTables: string[] = [];
+  db.exec("BEGIN");
+  try {
+    for (const table of insertOrder) {
+      if (!fetched[table].ok) continue;
+      db.exec(`SAVEPOINT restore_${table}`);
+      try {
+        const localCols = new Set(
+          (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name),
+        );
+        db.exec(`DELETE FROM ${table};`);
+        for (const row of fetched[table].rows) {
+          const cols = Object.keys(row).filter((col) => localCols.has(col));
+          if (!cols.length) continue;
+          const placeholders = cols.map(() => "?").join(", ");
+          db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).run(
+            ...cols.map((col) => row[col]),
+          );
+        }
+        db.exec(`RELEASE restore_${table}`);
+      } catch (error) {
+        try {
+          db.exec(`ROLLBACK TO restore_${table}`);
+          db.exec(`RELEASE restore_${table}`);
+        } catch {
+          // Savepoint already gone — the loud log below is what matters.
+        }
+        failedTables.push(table);
+        console.error(
+          `Postgres mirror restore: table "${table}" FAILED — previous local rows kept, other tables unaffected. ` +
+            `Cause: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
-  };
-  // Delete-then-insert per table, in the original ordering (dependants
-  // first on delete, parents first on insert), but ONLY for tables whose
-  // SELECT succeeded — failed tables keep whatever local SQLite already has.
-  const deleteOrder = ["stats_cache", "channel_snapshots", "claude_requests", "sessions", "user_settings", "timeline_clips", "timeline_tracks", "scenes", "assets", "render_jobs", "products", "projects", "local_auth", "device_tokens", "users"] as const;
-  for (const table of deleteOrder) {
-    if (!fetched[table].ok) continue;
+    db.exec("COMMIT");
+  } catch (error) {
     try {
-      db.exec(`DELETE FROM ${table};`);
-    } catch (error) {
-      console.error(`DELETE FROM ${table} failed: ${error instanceof Error ? error.message : String(error)}`);
-      throw error;
+      db.exec("ROLLBACK");
+    } catch {
+      // Nothing to roll back (e.g. BEGIN itself failed).
     }
-  }
-  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache"] as const;
-  for (const table of insertOrder) {
-    if (!fetched[table].ok) continue;
-    insertRows(table, fetched[table].rows);
+    throw error;
   }
   const skipped = tables.filter((table) => !fetched[table].ok);
   if (skipped.length) {
     console.warn(`Postgres mirror restore kept local data for ${skipped.length} table(s) whose SELECT failed: ${skipped.join(", ")}`);
   }
+  if (failedTables.length) {
+    console.error(`Postgres mirror restore kept local data for ${failedTables.length} table(s) whose replace failed: ${failedTables.join(", ")}`);
+  }
   console.log(`Postgres metadata mirror enabled (${fetched.projects.ok ? fetched.projects.rows.length : 0} projects loaded).`);
 }
 
 /**
- * Bridge-facing refresh: merge the shared tables the Muse bridge reads
- * (claude_requests, projects, products, scenes, channel_snapshots) from
- * the Postgres mirror into
- * local SQLite. Unlike the boot restore this never deletes: rows merge
- * by id, and a local row is only overwritten when the Postgres row is at
- * least as new (updated_at), so a local write whose own mirror-up is
+ * Bridge-facing refresh: merge the shared light-metadata tables from the
+ * Postgres mirror into local SQLite. Unlike the boot restore this never
+ * deletes: rows merge by primary key, and a local row is only
+ * overwritten when the Postgres row is at least as new (updated_at,
+ * where the table has one), so a local write whose own mirror-up is
  * still in flight is never clobbered by its stale copy. This is what
  * lets requests filed from the DESKTOP exe (whose backend mirrors them
  * up to Postgres) become visible to the web backend's /api/bridge/*
  * handlers immediately — previously the bridge only saw whatever the
  * last boot restore had loaded, so exe-filed requests sat invisible in
  * Postgres until the web backend happened to restart.
+ *
+ * Scope: metadata/status only. Heavy files (video/voice/image bytes)
+ * never travel through Postgres — the exe holds the full local copy,
+ * the server is the light cloud that says what exists and how far each
+ * job got, so the same account on two PCs sees the same projects,
+ * timeline, render/voice job status and settings. Auth material
+ * (users, local_auth, device_tokens, sessions) is deliberately NOT
+ * merged: each side keeps its own, boot restore handles the rest.
  */
 let mergeInFlight: Promise<void> | null = null;
 
@@ -1609,12 +1697,27 @@ export function mergeBridgeTablesFromPostgres(): Promise<void> {
 async function doMergeBridgeTablesFromPostgres(): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
-  const tables = ["claude_requests", "projects", "products", "scenes", "channel_snapshots"] as const;
+  lastMergeAt = new Date().toISOString();
+  const tables = [
+    "claude_requests",
+    "projects",
+    "products",
+    "scenes",
+    "channel_snapshots",
+    "assets",
+    "timeline_tracks",
+    "timeline_clips",
+    "render_jobs",
+    "video_gen_jobs",
+    "user_settings",
+  ] as const;
   const fetched: Array<{ table: string; rows: DbRow[] }> = [];
+  const fetchFailures: string[] = [];
   for (const table of tables) {
     try {
       fetched.push({ table, rows: (await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[] });
     } catch (error) {
+      fetchFailures.push(table);
       console.warn(
         `Bridge merge: Postgres table "${table}" unavailable — keeping local rows. ` +
           `Cause: ${error instanceof Error ? error.message : String(error)}`,
@@ -1628,6 +1731,7 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
   // answering — chat status, history, settings all hung and it looked
   // exactly like a lost Supabase connection. One transaction = one disk
   // sync at commit; the merge drops to tens of milliseconds.
+  const mergeFailures: string[] = [];
   db.exec("BEGIN");
   try {
     for (const { table, rows } of fetched) {
@@ -1640,19 +1744,33 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
       // silently, because call sites swallow merge errors.
       db.exec(`SAVEPOINT merge_${table}`);
       try {
-      const cols = Object.keys(rows[0]);
-      const localCols = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
-      const hasUpdatedAt = localCols.includes("updated_at") && cols.includes("updated_at");
-      const selectLocal = hasUpdatedAt ? db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`) : null;
+      const tableInfo = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string; pk: number }>;
+      const localCols = new Set(tableInfo.map((c) => c.name));
+      // Merge key = the table's real primary key (id for most tables,
+      // email for user_settings), never an assumed column name.
+      const pkCols = tableInfo.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => c.name);
+      const keyCols = pkCols.length ? pkCols : localCols.has("id") ? ["id"] : [];
+      if (!keyCols.length) throw new Error(`no primary key found for local table "${table}"`);
+      // Filter Postgres columns to the local schema: a legacy/extra PG
+      // column must not make every merge of this table throw forever.
+      const cols = Object.keys(rows[0]).filter((col) => localCols.has(col));
+      if (!keyCols.every((col) => cols.includes(col))) {
+        throw new Error(`Postgres rows for "${table}" are missing primary-key column(s): ${keyCols.join(", ")}`);
+      }
+      const hasUpdatedAt = localCols.has("updated_at") && cols.includes("updated_at");
+      const selectLocal = hasUpdatedAt
+        ? db.prepare(`SELECT updated_at FROM ${table} WHERE ${keyCols.map((c) => `${c} = ?`).join(" AND ")}`)
+        : null;
       const upsert = db.prepare(
         `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
       );
       for (const row of rows) {
-        const id = row.id;
-        if (id === undefined || id === null) continue;
-        const local = selectLocal ? (selectLocal.get(id) as { updated_at?: unknown } | undefined) : undefined;
+        if (keyCols.some((col) => row[col] === undefined || row[col] === null)) continue;
+        const local = selectLocal
+          ? (selectLocal.get(...keyCols.map((col) => row[col])) as { updated_at?: unknown } | undefined)
+          : undefined;
         if (local && row.updated_at != null && local.updated_at != null && String(local.updated_at) > String(row.updated_at)) continue;
-        const rowCols = Object.keys(row);
+        const rowCols = Object.keys(row).filter((col) => localCols.has(col));
         if (rowCols.length === cols.length && rowCols.every((col, i) => col === cols[i])) {
           upsert.run(...cols.map((col) => row[col]));
         } else {
@@ -1669,6 +1787,7 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
         } catch {
           // Savepoint already gone — the loud log below is what matters.
         }
+        mergeFailures.push(table);
         console.error(
           `Bridge merge: table "${table}" FAILED and was rolled back (other tables still merged). ` +
             `Cause: ${error instanceof Error ? error.message : String(error)}`,
@@ -1683,7 +1802,18 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
       // Nothing to roll back (e.g. BEGIN itself failed) — surface the
       // original error either way.
     }
+    lastMergeError = error instanceof Error ? error.message : String(error);
+    lastMergeErrorAt = new Date().toISOString();
     throw error;
+  }
+  const failed = [...fetchFailures, ...mergeFailures];
+  if (failed.length) {
+    lastMergeError = `tables failed to merge: ${failed.join(", ")}`;
+    lastMergeErrorAt = new Date().toISOString();
+  } else {
+    lastMergeOkAt = new Date().toISOString();
+    lastMergeError = null;
+    lastMergeErrorAt = null;
   }
 }
 
@@ -1711,12 +1841,19 @@ async function connectPostgresWithRetry() {
         console.warn(`Postgres mirror load failed (attempt ${attempt}/${PG_BOOT_RETRIES}), retrying in ${delayMs}ms. Cause: ${cause}`);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       } else {
+        // Do NOT null the pool here: that silently disabled ALL mirroring
+        // (every pgExec became a no-op) until process restart, with the
+        // app looking healthy. Keep the pool — mirror writes and bridge
+        // merges keep trying, their failures are counted/logged/surfaced
+        // via /health — and schedule one more restore attempt later, by
+        // which time a cold Neon/Render stack has usually woken up.
         console.error(
-          "Postgres mirror failed to initialize after retries — continuing on local SQLite only. " +
-            "Data will NOT persist across restarts until this is fixed. " +
+          "Postgres mirror failed to initialize after retries — continuing on local SQLite, " +
+            "mirror writes/merges will keep retrying and another restore is scheduled in 5 minutes. " +
             `Cause: ${cause}`,
         );
-        pgPool = null;
+        const timer = setTimeout(() => void connectPostgresWithRetry(), 5 * 60 * 1000);
+        timer.unref?.();
       }
     }
   }
