@@ -800,6 +800,10 @@
       }
       .project-thumb .pill.ok { background: rgba(13,84,74,.82); color: #a7f3ea; border-color: rgba(94,234,212,.55); }
       .project-thumb .pill.warn { background: rgba(92,64,4,.85); color: #fde68a; border-color: rgba(250,204,21,.55); }
+      /* Thẻ dự án luôn nền tối: tag phải sáng cả ở theme sáng (body.light .pill.* đậm hơn nên cần rule riêng thắng specificity) */
+      body.light .project-thumb .pill { background: rgba(0,0,0,.5); color: #ffffff; border-color: rgba(255,255,255,.38); }
+      body.light .project-thumb .pill.ok { background: rgba(13,84,74,.88); color: #a7f3ea; border-color: rgba(94,234,212,.6); }
+      body.light .project-thumb .pill.warn { background: rgba(92,64,4,.9); color: #fde68a; border-color: rgba(250,204,21,.6); }
       .recent-more { display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
       .recent-more select { width: auto; }
 
