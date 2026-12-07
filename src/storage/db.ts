@@ -703,6 +703,7 @@ db.exec(`
     name TEXT,
     platform TEXT,
     display_scale INTEGER NOT NULL DEFAULT 100,
+    local_ip TEXT,
     app_version TEXT,
     last_seen_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -874,6 +875,7 @@ for (const statement of [
   "ALTER TABLE assets ADD COLUMN local_saved INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE render_jobs ADD COLUMN local_saved INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE render_jobs ADD COLUMN trashed_at TEXT",
+  "ALTER TABLE devices ADD COLUMN local_ip TEXT",
 ]) {
   try {
     db.exec(statement);
@@ -1328,12 +1330,14 @@ async function initPostgresMirror() {
         name TEXT,
         platform TEXT,
         display_scale INTEGER NOT NULL DEFAULT 100,
+        local_ip TEXT,
         app_version TEXT,
         last_seen_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
     },
+    { label: "devices.local_ip", sql: `ALTER TABLE devices ADD COLUMN IF NOT EXISTS local_ip TEXT` },
     {
       label: "page_views",
       sql: `CREATE TABLE IF NOT EXISTS page_views (
@@ -2415,6 +2419,7 @@ export interface DeviceRecord {
   name: string | null;
   platform: string | null;
   display_scale: number;
+  local_ip: string | null;
   app_version: string | null;
   last_seen_at: string;
   created_at: string;
@@ -2437,6 +2442,7 @@ export function upsertDevice(data: {
   name?: string | null;
   platform?: string | null;
   displayScale: number;
+  localIp?: string | null;
   appVersion?: string | null;
 }): DeviceRecord {
   const now = nowIso();
@@ -2449,18 +2455,21 @@ export function upsertDevice(data: {
     name: data.name ?? existing?.name ?? null,
     platform: data.platform ?? existing?.platform ?? null,
     display_scale: data.displayScale,
+    // Keep last known LAN IP when a refresh can't determine one
+    // (e.g. registered via web) instead of blanking it.
+    local_ip: data.localIp ?? existing?.local_ip ?? null,
     app_version: data.appVersion ?? existing?.app_version ?? null,
     last_seen_at: now,
     created_at: existing?.created_at ?? now,
     updated_at: now,
   };
   db.prepare(`
-    INSERT INTO devices (id, owner_email, name, platform, display_scale, app_version, last_seen_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO devices (id, owner_email, name, platform, display_scale, local_ip, app_version, last_seen_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET owner_email=excluded.owner_email, name=excluded.name, platform=excluded.platform,
-      display_scale=excluded.display_scale, app_version=excluded.app_version, last_seen_at=excluded.last_seen_at,
+      display_scale=excluded.display_scale, local_ip=excluded.local_ip, app_version=excluded.app_version, last_seen_at=excluded.last_seen_at,
       updated_at=excluded.updated_at
-  `).run(record.id, record.owner_email, record.name, record.platform, record.display_scale, record.app_version, record.last_seen_at, record.created_at, record.updated_at);
+  `).run(record.id, record.owner_email, record.name, record.platform, record.display_scale, record.local_ip, record.app_version, record.last_seen_at, record.created_at, record.updated_at);
   mirrorUpsert("devices", record as unknown as DbRow, "id");
   return record;
 }
