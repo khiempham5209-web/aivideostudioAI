@@ -3,7 +3,8 @@
 // scripts/hidden-launch.vbs, which suppresses the console window; running
 // this script directly with `node` will still show a console.
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync, openSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, appendFileSync, copyFileSync, readFileSync, renameSync, writeFileSync, openSync, statSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,39 +77,63 @@ async function autoSyncConfig() {
       return;
     }
     const config = await res.json();
-    const str = (key) => (typeof config[key] === "string" ? config[key] : "");
+    // Never overwrite a working local value with an empty string from the
+    // server payload: if a server env var is ever missing/renamed, the
+    // payload carries "" and a wholesale rewrite would silently kill
+    // e.g. DATABASE_URL — mirroring off, no error anywhere. Empty means
+    // "server has nothing to say", so keep what this machine already has.
+    const str = (key, envKey) => {
+      const value = typeof config[key] === "string" ? config[key] : "";
+      if (value) return value;
+      return envKey ? readEnvValue(envKey) : "";
+    };
     const port = readPort();
     const lines = [
       "APP_ENV=development",
       "NODE_ENV=development",
       `API_PORT=${port}`,
       "ALLOW_DEV_LOGIN=true",
-      `ALLOWED_EMAILS=${str("allowedEmails")}`,
+      `ALLOWED_EMAILS=${str("allowedEmails", "ALLOWED_EMAILS")}`,
       `APP_PUBLIC_URL=http://127.0.0.1:${port}`,
-      `GEMINI_API_KEY=${str("geminiApiKey")}`,
-      `GEMINI_MODEL=${str("geminiModel") || "gemini-2.5-flash"}`,
-      `OPENAI_API_KEY=${str("openaiApiKey")}`,
-      `OPENAI_MODEL=${str("openaiModel") || "gpt-4o-mini"}`,
-      `DATABASE_URL=${str("databaseUrl")}`,
-      `SUPABASE_URL=${str("supabaseUrl")}`,
-      `SUPABASE_SERVICE_ROLE_KEY=${str("supabaseServiceRoleKey")}`,
-      `EDGE_TTS_MODE=${str("edgeTtsMode") || "edge-first"}`,
-      `TTS_VOICE_NAME=${str("ttsVoiceName")}`,
-      `TTS_SPEED=${str("ttsSpeed")}`,
-      `CHANNEL_NAME=${str("channelName")}`,
-      `PRODUCT_SHEET_SYNC_URL=${str("productSheetSyncUrl")}`,
-      `PRODUCT_SHEET_SECRET=${str("productSheetSecret")}`,
-      `R2_ACCOUNT_ID=${str("r2AccountId")}`,
-      `R2_ACCESS_KEY_ID=${str("r2AccessKeyId")}`,
-      `R2_SECRET_ACCESS_KEY=${str("r2SecretAccessKey")}`,
-      `R2_BUCKET=${str("r2Bucket")}`,
-      `R2_PUBLIC_BASE_URL=${str("r2PublicBaseUrl")}`,
-      `PEXELS_API_KEY=${str("pexelsApiKey")}`,
-      `VERCEL_SHOP_DEPLOY_HOOK_URL=${str("vercelShopDeployHookUrl")}`,
+      `GEMINI_API_KEY=${str("geminiApiKey", "GEMINI_API_KEY")}`,
+      `GEMINI_MODEL=${str("geminiModel", "GEMINI_MODEL") || "gemini-2.5-flash"}`,
+      `OPENAI_API_KEY=${str("openaiApiKey", "OPENAI_API_KEY")}`,
+      `OPENAI_MODEL=${str("openaiModel", "OPENAI_MODEL") || "gpt-4o-mini"}`,
+      `DATABASE_URL=${str("databaseUrl", "DATABASE_URL")}`,
+      `SUPABASE_URL=${str("supabaseUrl", "SUPABASE_URL")}`,
+      `SUPABASE_SERVICE_ROLE_KEY=${str("supabaseServiceRoleKey", "SUPABASE_SERVICE_ROLE_KEY")}`,
+      `EDGE_TTS_MODE=${str("edgeTtsMode", "EDGE_TTS_MODE") || "edge-first"}`,
+      `TTS_VOICE_NAME=${str("ttsVoiceName", "TTS_VOICE_NAME")}`,
+      `TTS_SPEED=${str("ttsSpeed", "TTS_SPEED")}`,
+      `CHANNEL_NAME=${str("channelName", "CHANNEL_NAME")}`,
+      `PRODUCT_SHEET_SYNC_URL=${str("productSheetSyncUrl", "PRODUCT_SHEET_SYNC_URL")}`,
+      `PRODUCT_SHEET_SECRET=${str("productSheetSecret", "PRODUCT_SHEET_SECRET")}`,
+      `R2_ACCOUNT_ID=${str("r2AccountId", "R2_ACCOUNT_ID")}`,
+      `R2_ACCESS_KEY_ID=${str("r2AccessKeyId", "R2_ACCESS_KEY_ID")}`,
+      `R2_SECRET_ACCESS_KEY=${str("r2SecretAccessKey", "R2_SECRET_ACCESS_KEY")}`,
+      `R2_BUCKET=${str("r2Bucket", "R2_BUCKET")}`,
+      `R2_PUBLIC_BASE_URL=${str("r2PublicBaseUrl", "R2_PUBLIC_BASE_URL")}`,
+      `PEXELS_API_KEY=${str("pexelsApiKey", "PEXELS_API_KEY")}`,
+      `PIXABAY_API_KEY=${str("pixabayApiKey", "PIXABAY_API_KEY")}`,
+      `VERCEL_SHOP_DEPLOY_HOOK_URL=${str("vercelShopDeployHookUrl", "VERCEL_SHOP_DEPLOY_HOOK_URL")}`,
       `DEVICE_SYNC_TOKEN=${token}`,
+      // This machine's identity for multi-PC task visibility; set once
+      // from the hostname, preserved across config refreshes.
+      `DEVICE_NAME=${readEnvValue("DEVICE_NAME") || hostname()}`,
       "",
     ].join("\n");
-    writeFileSync(join(ROOT, ".env.local"), lines, "utf8");
+    // Atomic replace with backup: a crash/power loss mid-write must not
+    // leave a truncated .env.local (config loss = silent sync death).
+    const envPath = join(ROOT, ".env.local");
+    if (existsSync(envPath)) {
+      try {
+        copyFileSync(envPath, `${envPath}.bak`);
+      } catch {
+        // backup is best-effort; the atomic rename below is the guard
+      }
+    }
+    writeFileSync(`${envPath}.tmp`, lines, "utf8");
+    renameSync(`${envPath}.tmp`, envPath);
     log("Auto-sync: .env.local refreshed from account.");
   } catch (error) {
     log(`Auto-sync skipped (production unreachable, likely asleep): ${error?.message || error}`);
