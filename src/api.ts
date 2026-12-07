@@ -3472,7 +3472,7 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
   }
   const rawScale = Number(body.displayScale);
   const displayScale = Number.isFinite(rawScale)
-    ? Math.max(80, Math.min(125, Math.round(rawScale / 5) * 5))
+    ? Math.max(50, Math.min(125, Math.round(rawScale / 5) * 5))
     : 100;
   const clean = (v: unknown, max: number): string | null => {
     const text = typeof v === "string" ? v.trim().slice(0, max) : "";
