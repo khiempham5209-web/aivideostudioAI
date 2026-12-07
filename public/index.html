@@ -2811,6 +2811,10 @@
           <p class="tiny" id="storageWarning" style="display:none;margin-top:6px;color:#facc15;">Sắp đầy dung lượng đám mây (R2) — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
           <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:8px;min-height:28px;padding:0 8px;font-size:12.5px;" title="Đo lại dung lượng đám mây R2 ngay bây giờ">Reload cloud</button>
         </div>
+        <div class="tiny" style="padding:10px 4px 2px;display:flex;gap:10px;">
+          <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
+          <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+        </div>
       </aside>
 
       <main class="main">
@@ -3437,6 +3441,18 @@
             <button type="button" data-platform="shopee">Shopee</button>
             <button type="button" data-platform="facebook">Facebook</button>
             <button type="button" data-platform="youtube">YouTube</button>
+          </div>
+          <div class="panel" id="tiktokApiPanel" style="margin-bottom:14px;">
+            <div class="panel-head"><h3>Kết nối TikTok API</h3></div>
+            <div class="panel-body field-stack" style="gap:8px;">
+              <div id="tiktokApiStatus" class="tiny">Đang kiểm tra trạng thái kết nối TikTok…</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a class="btn primary" id="tiktokConnectButton" href="/api/tiktok/connect" style="display:none;text-decoration:none;">Kết nối TikTok</a>
+                <button class="btn primary" id="tiktokRefreshStatsButton" type="button" style="display:none;">Cập nhật qua API</button>
+                <button class="btn" id="tiktokDisconnectButton" type="button" style="display:none;">Ngắt kết nối</button>
+              </div>
+              <p class="tiny" style="margin:0;">Qua API chính thức của TikTok: app chỉ đọc số liệu tổng của kênh và lượt xem video công khai, không tự đăng bài. Reload data qua Chrome và nhập tay vẫn dùng được như cũ.</p>
+            </div>
           </div>
           <div id="channelReloadStatus" class="empty" style="display:none;text-align:left;margin-bottom:12px;"></div>
           <div id="channelMainPanel">
@@ -12145,9 +12161,47 @@
 
       /* ---------- Mục 1: Kênh ---------- */
       let channelPlatform = "tiktok";
+      // TikTok API connection state (official API path; Chrome/manual
+      // remain). Status text is explicit in every state — missing
+      // server keys, not connected, connected, last error — never a
+      // fake success.
+      async function loadTikTokStatus() {
+        const box = $("#tiktokApiStatus");
+        if (!box) return;
+        try {
+          const s = await api("/api/tiktok/status");
+          const connectBtn = $("#tiktokConnectButton");
+          const refreshBtn = $("#tiktokRefreshStatsButton");
+          const disconnectBtn = $("#tiktokDisconnectButton");
+          if (!s.configured) {
+            box.innerHTML = "⚠️ Chưa cấu hình khóa TikTok trên server (thiếu TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET trên Render) — chưa kết nối API được. Reload data qua Chrome và nhập tay vẫn dùng bình thường.";
+            connectBtn.style.display = "none";
+            refreshBtn.style.display = "none";
+            disconnectBtn.style.display = s.connected ? "" : "none";
+            return;
+          }
+          if (!s.connected) {
+            box.innerHTML = "Chưa kết nối TikTok API. Bấm \"Kết nối TikTok\", đăng nhập TikTok và cấp quyền đọc số liệu kênh (hồ sơ cơ bản, thống kê kênh, danh sách video công khai).";
+            connectBtn.style.display = "";
+            refreshBtn.style.display = "none";
+            disconnectBtn.style.display = "none";
+            return;
+          }
+          const name = s.displayName ? ` <b>${escapeHtml(s.displayName)}</b>` : "";
+          const lastSync = s.lastSyncAt ? ` · cập nhật API gần nhất ${fmtWhen(s.lastSyncAt)}` : " · chưa cập nhật qua API lần nào";
+          const err = s.lastError ? `<br>⚠️ Lỗi gần nhất: ${escapeHtml(s.lastError)}` : "";
+          box.innerHTML = `✅ Đã kết nối TikTok${name}${lastSync}.${err}`;
+          connectBtn.style.display = "none";
+          refreshBtn.style.display = "";
+          disconnectBtn.style.display = "";
+        } catch (err) {
+          box.textContent = `⚠️ Không kiểm tra được trạng thái TikTok API: ${err.message || err}`;
+        }
+      }
       async function loadChannels() {
         fillNichePresets();
         if (channelPlatform !== "tiktok") return;
+        loadTikTokStatus().catch(() => {});
         try {
           const data = await api("/api/channels/snapshots?platform=tiktok");
           const snaps = data.snapshots || [];
@@ -12883,6 +12937,29 @@
         try {
           await createClaudeRequest("channel_reload", { platform: "tiktok" });
           toast("Đã ghi yêu cầu Reload data — Muse sẽ đọc số qua Chrome của bạn.");
+          await loadChannels();
+        } catch (err) { showError(err); }
+      });
+      $("#tiktokRefreshStatsButton")?.addEventListener("click", async (event) => {
+        const btn = event.currentTarget;
+        btn.disabled = true;
+        const oldText = btn.textContent;
+        btn.textContent = "Đang lấy số qua TikTok API…";
+        try {
+          const data = await api("/api/tiktok/refresh-stats", { method: "POST", body: JSON.stringify({}) });
+          const snap = data.snapshot || {};
+          toast(`Đã cập nhật qua TikTok API: Follow ${fmtNum(snap.followers)} · Like ${fmtNum(snap.total_likes)} · View công khai ${fmtNum(snap.total_views)}.`);
+          if (data.viewsError) toast(`Lưu ý: chưa lấy được tổng view video công khai (${data.viewsError}).`);
+          await loadChannels();
+        } catch (err) { showError(err); await loadTikTokStatus().catch(() => {}); }
+        btn.disabled = false;
+        btn.textContent = oldText;
+      });
+      $("#tiktokDisconnectButton")?.addEventListener("click", async () => {
+        if (!confirm("Ngắt kết nối TikTok API? Token đã lưu sẽ bị xóa; số liệu đã ghi vẫn còn. Reload data qua Chrome và nhập tay không bị ảnh hưởng.")) return;
+        try {
+          await api("/api/tiktok/disconnect", { method: "POST", body: JSON.stringify({}) });
+          toast("Đã ngắt kết nối TikTok API và xóa token đã lưu.");
           await loadChannels();
         } catch (err) { showError(err); }
       });
