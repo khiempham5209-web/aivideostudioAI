@@ -3811,7 +3811,13 @@ async function handleTikTokStatus(req: IncomingMessage, res: ServerResponse) {
   const connection = getTikTokConnection(user.email);
   sendJson(res, 200, {
     ok: true,
-    configured: isTikTokConfigured(),
+    // Keys live on the production server only (secret never syncs to
+    // exe). A merged connection row proves keys exist server-side, so
+    // exe must not claim "missing on Render" just because its local
+    // backend has no secret.
+    configured: isTikTokConfigured() || Boolean(connection),
+    keysHere: isTikTokConfigured(),
+    isLocalBackend: !IS_PRODUCTION,
     connected: Boolean(connection),
     // Display metadata only — tokens never leave the backend.
     displayName: connection?.display_name ?? null,
@@ -3935,6 +3941,16 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
     return;
   }
   try {
+    if (!isTikTokConfigured() && !IS_PRODUCTION) {
+      const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+      if (token) {
+        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/tiktok-refresh`, { method:"POST", headers:{Authorization:`Bearer ${token}`}, signal: AbortSignal.timeout(60000) });
+        const data = (await resp.json().catch(()=>({}))) as Record<string,unknown>;
+        if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
+        await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
+        sendJson(res,200,data); return;
+      }
+    }
     const { snapshot, views, viewsError } = await syncTikTokStats(user.email);
     sendJson(res, 200, {
       ok: true,
@@ -3947,6 +3963,22 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
     console.error("TikTok stats refresh failed:", error instanceof Error ? error.message : String(error));
     sendJson(res, 502, { error: error instanceof Error ? error.message : "Lấy số liệu qua TikTok API thất bại" });
   }
+}
+
+
+/** Production side: exe asks server (which holds the secret) to refresh. */
+async function handleDesktopTikTokRefresh(req: IncomingMessage, res: ServerResponse) {
+  const auth = String(req.headers.authorization ?? "");
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const email = token ? getDeviceTokenEmail(token) : null;
+  if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
+  await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
+  if (!getTikTokConnection(email)) { sendJson(res,409,{error:"Chưa kết nối TikTok"}); return; }
+  try {
+    const { snapshot, views, viewsError } = await syncTikTokStats(email);
+    emitDesktopDataChanged();
+    sendJson(res,200,{ok:true,snapshot,publicVideosCounted:views?.videosCounted??null,viewsTruncated:views?.truncated??false,viewsError});
+  } catch(e){ sendJson(res,502,{error:e instanceof Error?e.message:String(e)}); }
 }
 
 async function handleTikTokDisconnect(req: IncomingMessage, res: ServerResponse) {
@@ -3978,6 +4010,16 @@ async function handleTikTokDisconnect(req: IncomingMessage, res: ServerResponse)
 // ---- Device registry (2026-12-07): server knows which machines the
 // account runs on and each machine's declared display scale. Scale
 // applies locally per machine; these endpoints are visibility only.
+
+
+/** ONE stable ID per physical machine: derived from hostname + first
+ *  non-internal MAC, so localhost vs 127.0.0.1 origins, reinstalls and
+ *  cleared localStorage all yield the same exe identity (previously
+ *  each origin minted its own avs_device_id -> 2 IDs on one laptop). */
+function stableMachineId(): string {
+  const macs = Object.values(os.networkInterfaces()).flat().filter((i)=>i && !i.internal && i.mac && i.mac!=="00:00:00:00:00:00").map((i)=>i!.mac).sort();
+  return "exe-" + createHash("sha256").update(`${os.hostname()}\n${macs[0] ?? ""}`).digest("hex").slice(0,32);
+}
 
 async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
@@ -6478,6 +6520,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/desktop/tiktok-refresh") {
+      await handleDesktopTikTokRefresh(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/desktop/machine-id") {
+      const user = requireUser(req, res);
+      if (!user) return;
+      sendJson(res, 200, { ok: true, machineId: stableMachineId(), hostname: os.hostname() });
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/api/desktop/version") {
       await handleDesktopVersion(req, res);
       return;
@@ -7071,6 +7123,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && url.pathname === "/api/settings") {
       const user = requireUser(req, res);
       if (!user) return;
+      // Account settings are shared: pull newest from Postgres first so
+      // exe never shows stale local defaults (old black theme) when the
+      // owner set theme/colors on web/another machine.
+      await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
       const settings = getUserSettings(user.email);
       // Surface the effective Bộ quy tắc even before the owner saves an
       // edit, so the settings UI never shows an empty box for a rule set
@@ -7223,7 +7279,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "PUT" && url.pathname === "/api/settings") {
       const user = requireUser(req, res);
       if (!user) return;
+      await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
       const body = await readJsonBody(req);
+      // Stale full-form save guard: a page loaded with old/default
+      // values must not clobber newer account settings.
+      const incomingSavedAt = typeof (body as {clientSavedAt?:unknown}).clientSavedAt === "number" ? (body as {clientSavedAt:number}).clientSavedAt : null;
+      const currentSettings = getUserSettings(user.email);
+      if (incomingSavedAt !== null && currentSettings.client_saved_at && incomingSavedAt < currentSettings.client_saved_at && (body as {theme?:unknown}).theme !== undefined) {
+        sendJson(res, 200, { ok: true, settings: currentSettings, staleIgnored: true });
+        return;
+      }
       const settings = updateUserSettings(user.email, {
         credits: typeof (body as { credits?: unknown }).credits === "number" ? (body as { credits: number }).credits : undefined,
         storage_quota_bytes: typeof (body as { storageQuotaGb?: unknown }).storageQuotaGb === "number"
