@@ -65,26 +65,26 @@
            Sáng and Tự động/theo hệ thống (auto resolves to body.light
            when the OS is light). Custom theme colours are inline on
            body and still override these. */
-        --bg: #f3efe7;
-        --nav: #f8f3e8;
-        --panel: #fbf8f1;
-        --panel-2: #efe7d6;
-        --panel-3: #e6dbc4;
-        --line: rgba(120, 100, 70, 0.32);
-        --line-2: rgba(120, 100, 70, 0.52);
-        --text: #2b2620;
+        --bg: #ece5d8;
+        --nav: #f0e8d8;
+        --panel: #f7f1e3;
+        --panel-2: #e3d7bf;
+        --panel-3: #d8c8a8;
+        --line: rgba(105, 84, 52, 0.45);
+        --line-2: rgba(105, 84, 52, 0.65);
+        --text: #241e16;
         /* Secondary text darkened for the beige background: --muted
            #5f4f3a ≈ 7.3:1 on --bg, --soft #71603f ≈ 5.7:1 (both pass
            WCAG AA for normal text). A custom text colour still wins:
            applyThemeColors() sets an inline --muted derived from it,
            which beats this stylesheet block. */
-        --muted: #5f4f3a;
-        --soft: #71603f;
+        --muted: #4f3f2a;
+        --soft: #5d4c33;
         /* In light mode the default tag background is the beige panel
            tint, whose readable paired text is this dark brown — not the
            white used on the dark theme's purple. A custom tag colour
            overrides this inline (applyThemeColors) in both modes. */
-        --on-tag: #57462f;
+        --on-tag: #45351f;
         --shadow: 0 24px 70px rgba(101, 78, 48, 0.20);
       }
 
@@ -96,7 +96,23 @@
          re-skin the whole UI (previously only a handful of components
          changed, which made the mode look like it did nothing). */
       body.light label {
-        color: #57462f;
+        color: #45351f;
+      }
+      /* Even surfaces in light mode: body radial tints (accent + cyan)
+         made the topbar read mint against the warm background. In light
+         mode keep only a faint warm wash so chrome and content share
+         one family; dark mode keeps its glow. */
+      body.light {
+        background:
+          radial-gradient(circle at 22% 8%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 34%),
+          var(--bg);
+      }
+      body.light .topbar {
+        background: color-mix(in srgb, var(--nav) 92%, transparent);
+      }
+      body.light .card,
+      body.light .panel {
+        background: var(--panel);
       }
       body.light .btn:hover {
         background: var(--panel-3);
@@ -130,29 +146,29 @@
       }
       body.light .chip.ok,
       body.light .pill.ok {
-        border-color: rgba(15, 118, 110, 0.50);
-        background: rgba(45, 212, 191, 0.16);
-        color: #0b6e63;
+        border-color: rgba(11, 94, 85, 0.75);
+        background: rgba(45, 212, 191, 0.28);
+        color: #064e45;
         font-weight: 700;
       }
       body.light .chip.warn,
       body.light .pill.warn {
-        border-color: rgba(146, 64, 14, 0.45);
-        background: rgba(250, 204, 21, 0.20);
-        color: #92400e;
+        border-color: rgba(120, 53, 15, 0.70);
+        background: rgba(250, 204, 21, 0.34);
+        color: #71350a;
         font-weight: 700;
       }
       body.light .chip.info,
       body.light .pill.info {
-        border-color: rgba(29, 78, 216, 0.45);
-        background: rgba(96, 165, 250, 0.16);
-        color: #1d4ed8;
+        border-color: rgba(30, 64, 175, 0.70);
+        background: rgba(96, 165, 250, 0.28);
+        color: #173a8a;
         font-weight: 700;
       }
       body.light .chip.credit {
-        border-color: rgba(133, 77, 14, 0.45);
-        background: rgba(250, 204, 21, 0.18);
-        color: #854d0e;
+        border-color: rgba(113, 63, 18, 0.70);
+        background: rgba(250, 204, 21, 0.32);
+        color: #63360a;
       }
 
       body.light .card .trend {
@@ -370,7 +386,8 @@
 
       .storage {
         margin-top: auto;
-        padding: 14px;
+        padding: 10px;
+        font-size: 13px;
         border: 1px solid var(--line);
         border-radius: 10px;
         background: color-mix(in srgb, var(--panel-2) 82%, transparent);
@@ -1299,6 +1316,10 @@
       .prod-table-wrap {
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+      }
+      .panel-body:has(.prod-table-wrap) {
+        overflow: visible;
       }
 
       .prod-table {
@@ -1370,11 +1391,18 @@
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         margin: 6px 0 12px;
+        max-width: 100%;
+      }
+      /* .panel-body clips overflow, which cut the table's right edge
+         (the "Xóa ngay" button) instead of letting the wrap scroll. */
+      .panel-body:has(.r2-table-wrap) {
+        overflow: visible;
       }
 
       #r2StorageSection .r2-table {
-        font-size: 14px;
-        min-width: 900px;
+        font-size: 13.5px;
+        width: 100%;
+        min-width: 860px;
         table-layout: fixed;
       }
 
@@ -1463,28 +1491,48 @@
         color: var(--muted);
       }
 
+      body.light #r2StorageSection .r2-badge {
+        font-weight: 700;
+        border-color: rgba(105, 84, 52, 0.55);
+        background: rgba(216, 200, 168, 0.55);
+        color: #45351f;
+      }
       body.light #r2StorageSection .r2-badge.r2-tone-warn {
-        color: #b45309;
+        background: rgba(245, 158, 11, 0.30);
+        border-color: rgba(146, 64, 14, 0.70);
+        color: #7c3a06;
       }
 
       body.light #r2StorageSection .r2-badge.r2-tone-danger {
-        color: #dc2626;
+        background: rgba(239, 68, 68, 0.24);
+        border-color: rgba(153, 27, 27, 0.70);
+        color: #8f1d1d;
       }
 
       body.light #r2StorageSection .r2-badge.r2-tone-ok {
-        color: #15803d;
+        background: rgba(34, 197, 94, 0.26);
+        border-color: rgba(21, 101, 52, 0.70);
+        color: #14532d;
       }
 
       body.light #r2StorageSection .r2-badge.r2-tone-caution {
-        color: #c2410c;
+        background: rgba(249, 115, 22, 0.28);
+        border-color: rgba(154, 52, 18, 0.70);
+        color: #7c2d12;
       }
 
       #r2StorageSection .r2-table .r2-actions {
         white-space: nowrap;
+        text-align: right;
+      }
+      #r2StorageSection .r2-table .r2-actions .btn {
+        min-height: 30px;
+        padding: 0 8px;
+        font-size: 12.5px;
       }
 
       #r2StorageSection .r2-table .r2-actions .btn + .btn {
-        margin-left: 6px;
+        margin-left: 5px;
       }
 
       #r2StorageSection .r2-list-title {
@@ -2600,9 +2648,9 @@
             <strong>Dung lượng đám mây</strong>
             <span class="tiny" id="storageText">Đang đo...</span>
           </div>
-          <div class="bar" style="margin-top:10px;"><span id="storageBar" style="width:0%;"></span></div>
-          <p class="tiny" id="storageWarning" style="display:none;margin-top:8px;color:#facc15;">Sắp đầy dung lượng đám mây (R2) — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
-          <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:12px;" title="Đo lại dung lượng đám mây R2 ngay bây giờ">Reload cloud</button>
+          <div class="bar" style="margin-top:6px;height:6px;"><span id="storageBar" style="width:0%;"></span></div>
+          <p class="tiny" id="storageWarning" style="display:none;margin-top:6px;color:#facc15;">Sắp đầy dung lượng đám mây (R2) — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
+          <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:8px;min-height:28px;padding:0 8px;font-size:12.5px;" title="Đo lại dung lượng đám mây R2 ngay bây giờ">Reload cloud</button>
         </div>
       </aside>
 
@@ -3555,8 +3603,8 @@
       // declared further down would still be in the temporal dead zone at
       // that point and the ReferenceError would kill the whole script
       // (boot splash forever). Keep these declarations up here.
-      let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
-      let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
+      let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
+      let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
 
       function ensureRuntimeControls() {
         if (!$("#activeProjectSelect")) {
@@ -3576,6 +3624,8 @@
                 <button type="button" class="theme-preset-chip" data-theme-preset="hoang-hon">Hoàng hôn</button>
                 <button type="button" class="theme-preset-chip" data-theme-preset="rung-xanh">Rừng xanh</button>
               </div>
+              <div class="theme-color-row"><span>Độ sáng nền sáng</span><span style="display:flex;align-items:center;gap:8px;flex:1;max-width:260px;"><input type="range" id="lightBrightnessRange" min="0" max="100" step="1" value="50" style="flex:1;"><span class="tiny" id="lightBrightnessValue" style="min-width:34px;text-align:right;">50%</span></span></div>
+              <p class="tiny" style="margin-top:2px;">Chỉ áp dụng chế độ Sáng và Tự động khi hệ thống sáng. Kéo trái nền đậm/dịu hơn, kéo phải sáng hơn. Màu nền/khung tự chọn ở dưới vẫn thắng thanh này.</p>
               <div id="themeColorRows" style="margin-top:6px;">
                 <div class="theme-color-row"><span>Màu chủ đạo</span><button type="button" class="theme-swatch-btn" data-theme-key="accent"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
                 <div class="theme-color-row"><span>Màu nền</span><button type="button" class="theme-swatch-btn" data-theme-key="bg"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
@@ -3620,12 +3670,19 @@
             themeColorsState.colors = {};
             themeColorsState.onColorMode = "auto";
             themeColorsState.onColors = {};
+            themeColorsState.lightBrightness = 50;
             applyThemeColors(themeColorsState);
             renderThemeColorRows();
           });
           // Chữ & icon trên nền màu: đổi chế độ hoặc tự chọn màu đều xem
           // trước trực tiếp như các hàng màu khác; lưu qua nút Lưu chung,
           // đóng không lưu thì revertThemeColorPreview hoàn lại cả cụm.
+          $("#lightBrightnessRange")?.addEventListener("input", (e) => {
+            themeColorsState.lightBrightness = Math.max(0, Math.min(100, Number(e.target.value) || 50));
+            applyThemeColors(themeColorsState);
+            const v = $("#lightBrightnessValue");
+            if (v) v.textContent = themeColorsState.lightBrightness + "%";
+          });
           $("#onColorModeSelect")?.addEventListener("change", (e) => {
             themeColorsState.onColorMode = e.target.value === "manual" ? "manual" : "auto";
             applyThemeColors(themeColorsState);
@@ -3715,7 +3772,7 @@
           const r2ReasonShort = { expired_proxy: "Proxy hết hạn", expired_exchange_tmp: "File trao đổi hết hạn", expired_draft: "Bản nháp quá hạn", trashed_past_grace: "Thùng rác quá 7 ngày", final_not_saved: "Chưa lưu về PC", final_saved_clearable: "Đã lưu PC — dọn được", inactive_project: "Dự án ngưng >30 ngày", orphan: "File mồ côi", orphan_large: "File mồ côi (lớn)", unclassified: "Chưa phân loại" };
           const r2ReasonTone = { final_not_saved: "warn", orphan: "danger", orphan_large: "danger", final_saved_clearable: "ok", inactive_project: "caution", expired_proxy: "neutral", expired_exchange_tmp: "neutral", expired_draft: "neutral", trashed_past_grace: "neutral", unclassified: "neutral" };
           const r2BadgeClass = (reason) => "r2-badge r2-tone-" + (r2ReasonTone[reason] || "neutral");
-          const r2TableHead = "<colgroup><col style='width:9%'><col style='width:8%'><col style='width:9%'><col style='width:21%'><col style='width:13%'><col style='width:9%'><col style='width:17%'><col style='width:14%'></colgroup><thead><tr><th>DATE</th><th>TIME</th><th>TYPE</th><th>FILE NAME</th><th>PROJECT</th><th class='r2-num'>SIZE</th><th>NOTE</th><th>ACTION</th></tr></thead>";
+          const r2TableHead = "<colgroup><col style='width:8%'><col style='width:7%'><col style='width:8%'><col style='width:17%'><col style='width:11%'><col style='width:8%'><col style='width:15%'><col style='width:26%'></colgroup><thead><tr><th>DATE</th><th>TIME</th><th>TYPE</th><th>FILE NAME</th><th>PROJECT</th><th class='r2-num'>SIZE</th><th>NOTE</th><th>ACTION</th></tr></thead>";
           const r2Post = (url, payload) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
           async function r2LoadUsage(force) {
             const status = $("#r2StorageStatus");
@@ -4753,7 +4810,10 @@
         document.documentElement.style.setProperty("--ui-scale", String(Math.min(1.25, Math.max(0.85, scale))));
       }
       window.matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => {
-        if (lastUiSettings.theme === "auto") applyUiSettings(lastUiSettings);
+        if (lastUiSettings.theme === "auto") {
+          applyUiSettings(lastUiSettings);
+          applyThemeColors(themeColorsState);
+        }
       });
 
       /* ================= Màu giao diện (theme colors) =================
@@ -4779,11 +4839,12 @@
           custom: [...((value && value.custom) || [])],
           onColorMode: value && value.onColorMode === "manual" ? "manual" : "auto",
           onColors: { ...((value && value.onColors) || {}) },
+          lightBrightness: clampLightBrightness(value && value.lightBrightness),
         };
       }
 
       function parseThemeColors(raw) {
-        const out = { colors: {}, custom: [], onColorMode: "auto", onColors: {} };
+        const out = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
         if (!raw) return out;
         try {
           const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
@@ -4793,6 +4854,7 @@
               if (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim())) out.colors[key] = v.trim().toLowerCase();
             }
             if (parsed.onColorMode === "manual") out.onColorMode = "manual";
+            out.lightBrightness = clampLightBrightness(parsed.lightBrightness);
             for (const key of ["accent", "tag"]) {
               const v = parsed.onColors && parsed.onColors[key];
               if (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim())) out.onColors[key] = v.trim().toLowerCase();
@@ -4923,11 +4985,35 @@
 
       const THEME_DERIVED_PROPS = ["--accent", "--accent-2", "--accent-light", "--accent-deep", "--accent-soft", "--on-accent", "--bg", "--text", "--muted", "--line", "--line-2", "--panel", "--panel-2", "--panel-3", "--nav", "--tag", "--on-tag"];
 
+      function clampLightBrightness(value) {
+        const n = Number(value);
+        return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 50;
+      }
+
+      // Light-mode brightness slider: shifts the warm paper palette's
+      // lightness around its base hue. 50 = the stylesheet defaults
+      // (--bg #ece5d8 family); 0 is deeper/softer, 100 brighter. Only
+      // applied while body.light (Sáng or system-light); custom bg/panel
+      // colours applied afterwards in applyThemeColors still win.
+      function applyLightBrightness(stateValue) {
+        if (!document.body.classList.contains("light")) return;
+        const v = clampLightBrightness(stateValue && stateValue.lightBrightness);
+        const shift = (v - 50) / 500; // ±0.10 lightness
+        const warm = (l, sat) => hslToHex(38, sat, Math.max(0.55, Math.min(0.97, l + shift)));
+        const body = document.body;
+        body.style.setProperty("--bg", warm(0.865, 0.34));
+        body.style.setProperty("--nav", warm(0.895, 0.36));
+        body.style.setProperty("--panel", warm(0.925, 0.38));
+        body.style.setProperty("--panel-2", warm(0.825, 0.36));
+        body.style.setProperty("--panel-3", warm(0.765, 0.34));
+      }
+
       function applyThemeColors(stateValue) {
         const colors = (stateValue && stateValue.colors) || {};
         const body = document.body;
         if (!body) return;
         for (const prop of THEME_DERIVED_PROPS) body.style.removeProperty(prop);
+        applyLightBrightness(stateValue);
         if (colors.accent) {
           const { h, s, l } = hexToHsl(colors.accent);
           const rgb = hexToRgb(colors.accent);
@@ -5015,6 +5101,13 @@
       }
 
       function renderThemeColorRows() {
+        const range = $("#lightBrightnessRange");
+        if (range) {
+          range.value = String(clampLightBrightness(themeColorsState.lightBrightness));
+          paintRange(range);
+          const v = $("#lightBrightnessValue");
+          if (v) v.textContent = clampLightBrightness(themeColorsState.lightBrightness) + "%";
+        }
         const wrap = $("#themeColorRows");
         if (!wrap) return;
         wrap.querySelectorAll("[data-theme-key]").forEach((btn) => {
@@ -10108,7 +10201,7 @@
       });
       $("#closeSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
       $("#cancelSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
-      $("#settingsTheme").addEventListener("change", () => applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }));
+      $("#settingsTheme").addEventListener("change", () => { applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }); applyThemeColors(themeColorsState); });
       $("#settingsScale").addEventListener("input", () => applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }));
       // "Reload cloud": đo lại dung lượng R2 thật ngay lúc bấm
       // (?force=1 bỏ qua cache phía server) và cập nhật ô dung lượng
@@ -10166,7 +10259,7 @@
             // Màu giao diện đi cùng chuyến PUT này (kèm clientSavedAt ở
             // trên) nên hưởng chung cơ chế lưu bền + tự chữa của F1c.
             // Chưa từng set màu nào thì gửi "" để server xoá về mặc định.
-            themeColors: (Object.keys(themeColorsState.colors).length || themeColorsState.custom.length || themeColorsState.onColorMode === "manual" || Object.keys(themeColorsState.onColors || {}).length)
+            themeColors: (Object.keys(themeColorsState.colors).length || themeColorsState.custom.length || themeColorsState.onColorMode === "manual" || Object.keys(themeColorsState.onColors || {}).length || clampLightBrightness(themeColorsState.lightBrightness) !== 50)
               ? JSON.stringify(themeColorsState)
               : "",
             clientSavedAt,
