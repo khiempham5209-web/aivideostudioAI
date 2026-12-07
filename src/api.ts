@@ -7253,6 +7253,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
           ? ((body as { productRules: string }).productRules.trim() || null)
           : undefined,
+        client_prefs: (() => {
+          const raw = (body as { clientPrefs?: unknown }).clientPrefs;
+          if (typeof raw !== "string") return undefined;
+          const trimmed = raw.trim();
+          if (!trimmed) return null;
+          if (trimmed.length > 512 * 1024) return undefined;
+          try { JSON.parse(trimmed); } catch { return undefined; }
+          return trimmed;
+        })(),
         theme_colors: (() => {
           // Custom UI theme colors (JSON string from Cài đặt → Giao diện).
           // Accept only a string that parses as JSON; anything else leaves
