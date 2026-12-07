@@ -132,6 +132,8 @@ import {
   transferProductProgress,
   createChannelSnapshot,
   listChannelSnapshots,
+  upsertDevice,
+  listDevices,
   getStatsCache,
   setStatsCache,
   invalidateStatsCache,
@@ -3434,6 +3436,53 @@ async function handleListChannelSnapshots(req: IncomingMessage, res: ServerRespo
   sendJson(res, 200, { ok: true, snapshots: listChannelSnapshots(user.email, platform) });
 }
 
+// ---- Device registry (2026-12-07): server knows which machines the
+// account runs on and each machine's declared display scale. Scale
+// applies locally per machine; these endpoints are visibility only.
+async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const deviceId = String(body.deviceId ?? "").trim();
+  if (!deviceId || deviceId.length > 128) {
+    sendJson(res, 400, { error: "deviceId không hợp lệ" });
+    return;
+  }
+  const rawScale = Number(body.displayScale);
+  const displayScale = Number.isFinite(rawScale)
+    ? Math.max(80, Math.min(125, Math.round(rawScale / 5) * 5))
+    : 100;
+  const clean = (v: unknown, max: number): string | null => {
+    const text = typeof v === "string" ? v.trim().slice(0, max) : "";
+    return text || null;
+  };
+  try {
+    const device = upsertDevice({
+      deviceId,
+      ownerEmail: user.email,
+      // On the desktop exe the local backend knows the real hostname
+      // (DEVICE_NAME in .env.local); prefer it over a generic label.
+      name: clean(body.name, 80) ?? clean(process.env.DEVICE_NAME, 80),
+      platform: clean(body.platform, 40),
+      displayScale,
+      appVersion: clean(body.appVersion, 40),
+    });
+    sendJson(res, 200, { ok: true, device });
+  } catch (error) {
+    console.error("Device register failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Không đăng ký được máy này lên server" });
+  }
+}
+
+async function handleListDevices(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  // Merge first so a machine that just registered from the other PC
+  // (exe backend → Postgres) shows up here at once.
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  sendJson(res, 200, { ok: true, devices: listDevices(user.email) });
+}
+
 async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -6369,6 +6418,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "POST" && url.pathname === "/api/channels/snapshots") {
       await handleCreateChannelSnapshot(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/devices/register") {
+      await handleRegisterDevice(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/devices") {
+      await handleListDevices(req, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/claude-requests") {
