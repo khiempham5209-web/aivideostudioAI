@@ -146,6 +146,10 @@ import {
   type TikTokConnectionRecord,
   upsertDevice,
   listDevices,
+  getDevice,
+  canonicalDeviceId,
+  revokeDevice,
+  bindSessionToDevice,
   getStatsCache,
   setStatsCache,
   invalidateStatsCache,
@@ -264,6 +268,9 @@ interface AuthUser {
   email: string;
   name: string;
   picture: string | null;
+  sessionId: string;
+  sessionCreatedAt: string;
+  sessionDeviceId: string | null;
 }
 
 function isAllowedEmail(email: string): boolean {
@@ -357,7 +364,7 @@ function currentUser(req: IncomingMessage): AuthUser | null {
   const session = getSession(sessionId);
   if (!session) return null;
   if (!isAllowedEmail(session.email)) return null;
-  return { email: session.email, name: session.name, picture: session.picture };
+  return { email: session.email, name: session.name, picture: session.picture, sessionId: session.id, sessionCreatedAt: session.created_at, sessionDeviceId: session.device_id ?? null };
 }
 
 function requireUser(req: IncomingMessage, res: ServerResponse): AuthUser | null {
@@ -4238,6 +4245,25 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
   // filled or displayed.
   const platform = clean(body.platform, 40);
   const isLocalExeBackend = platform === "exe" && !DISABLE_WEB_RENDER;
+  // Merge first: a revoke mark written from another machine lives
+  // in Postgres until this backend merges devices — checking the
+  // stale local row would let this register overwrite (un-revoke)
+  // the mark in Postgres.
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  // Remote-logout gate: this machine was revoked from another
+  // device. A session created at/before the revoke stamp (including
+  // a legacy unbound session) must not resurrect the row — kill it
+  // and answer 401 so the frontend drops to the login screen. A
+  // session created AFTER the stamp is a fresh login here and
+  // reactivates the machine.
+  const registryId = canonicalDeviceId(user.email, deviceId, platform);
+  const existingDevice = getDevice(user.email, registryId);
+  const revokedAt = existingDevice?.revoked_at ?? null;
+  if (revokedAt && user.sessionCreatedAt <= revokedAt) {
+    deleteSession(user.sessionId);
+    sendJson(res, 401, { error: "Máy này đã bị đăng xuất từ xa. Vui lòng đăng nhập lại.", revoked: true });
+    return;
+  }
   try {
     const device = upsertDevice({
       deviceId,
@@ -4253,7 +4279,11 @@ async function handleRegisterDevice(req: IncomingMessage, res: ServerResponse) {
       // (per-origin localStorage ids used to spawn a "machine" per
       // domain); the browser identity is only its display label.
       browserIdentity: platform === "web" ? clean(body.browserIdentity, 80) : null,
+      reactivate: Boolean(revokedAt),
     });
+    // Bind this session to the machine it registered from so remote
+    // logout of that machine kills exactly this session.
+    bindSessionToDevice(user.sessionId, device.id);
     sendJson(res, 200, { ok: true, device });
   } catch (error) {
     console.error("Device register failed:", error instanceof Error ? error.message : String(error));
@@ -4268,6 +4298,35 @@ async function handleListDevices(req: IncomingMessage, res: ServerResponse) {
   // (exe backend → Postgres) shows up here at once.
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   sendJson(res, 200, { ok: true, devices: listDevices(user.email) });
+}
+
+/** Remote logout of one registered machine: mark it revoked and
+ *  delete its bound sessions. The mark merges to the exe via the
+ *  devices bridge merge (push channel nudged below), so that
+ *  machine drops to the login screen on its next request after
+ *  reconnecting; offline it applies on reconnect. Data, settings
+ *  and projects are untouched. */
+async function handleRevokeDevice(req: IncomingMessage, res: ServerResponse, deviceId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  // Merge first so a machine registered from the other PC exists
+  // locally before we try to revoke it.
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const result = revokeDevice(user.email, deviceId);
+  if (!result) {
+    sendJson(res, 404, { error: "Không tìm thấy máy này trong tài khoản" });
+    return;
+  }
+  // Push the mark to connected exe backends at once; they merge
+  // devices from Postgres and their bound session dies on the
+  // next request.
+  emitDesktopDataChanged();
+  sendJson(res, 200, {
+    ok: true,
+    device: result.device,
+    sessionsDeleted: result.sessionsDeleted,
+    loggedOutCurrent: user.sessionDeviceId === deviceId,
+  });
 }
 
 // ---- Unified notifications + Chat AI unread (2026-12-07) ----
@@ -7985,6 +8044,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "GET" && url.pathname === "/api/devices") {
       await handleListDevices(req, res);
+      return;
+    }
+    const revokeDeviceMatch = url.pathname.match(/^\/api\/devices\/([^/]+)\/revoke$/);
+    if (req.method === "POST" && revokeDeviceMatch) {
+      await handleRevokeDevice(req, res, decodeURIComponent(revokeDeviceMatch[1]));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/voices/minan/status") {
