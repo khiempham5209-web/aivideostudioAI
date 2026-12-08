@@ -2587,7 +2587,18 @@
         min-width: 0;
         text-transform: uppercase;
       }
-    </style>
+    
+      /* 1.2.8: bỏ thanh cuộn mặc định Windows — overlay mảnh theo theme,
+         chỉ hiện khi cuộn/hover; chặn tràn ngang tận gốc. */
+      html, body { overflow-x: hidden; }
+      * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+      *:hover { scrollbar-color: rgba(127,127,127,.45) transparent; }
+      ::-webkit-scrollbar { width: 8px; height: 8px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+      *:hover::-webkit-scrollbar-thumb { background: rgba(127,127,127,.45); }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(127,127,127,.7); }
+</style>
   </head>
   <body>
     <div id="bootLoading" style="position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#070a10;">
@@ -2814,7 +2825,7 @@
         <div class="tiny" style="padding:10px 4px 2px;display:flex;gap:10px;">
           <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
           <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
-          <a href="https://www.hukiai258.com" target="_blank" rel="noopener">Website</a>
+          <a href="https://www.hukiai258.com" target="_blank" rel="noopener">Showcase</a>
         </div>
       </aside>
 
@@ -3080,8 +3091,8 @@
           </div>
           <div class="grid voice-page-grid">
             <div class="panel">
-              <div class="panel-head"><h3>Điều chỉnh giọng</h3></div>
-              <div class="panel-body field-stack">
+              <div class="panel-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice"><h3>⚙️ Cài đặt voice <span class="tiny" id="voiceSettingsSummary" style="font-weight:500;"></span></h3><span id="voiceSettingsArrow">▾</span></div>
+              <div class="panel-body field-stack" id="voiceSettingsBody">
                 <div><label for="voiceName">Giọng đang chọn</label><select id="voiceName"></select><p class="tiny" id="selectedVoiceMeta" style="margin-top:8px;"></p></div>
                 <div>
                   <label for="voiceMode">Số giọng dùng trong voice</label>
@@ -4863,7 +4874,7 @@
           $("#regenerateButton").insertAdjacentHTML("afterend", `<button class="btn primary" id="createAudioButton" type="button">🎬 Xuất video (MP4)</button>`);
         }
         if (!$("#voiceAudioPreview")) {
-          $("#previewVoiceButton").insertAdjacentHTML("afterend", `<div class="field-stack"><label>MP3 đã tạo từ kịch bản</label><div class="empty" id="audioJobStatus" style="text-align:left;">Chưa tạo voice MP3 cho dự án này.</div><audio id="voiceAudioPreview" controls style="display:none;width:100%;"></audio><div class="top-actions"><button class="btn primary" id="createVoiceMp3Button" type="button">Tạo voice MP3 từ kịch bản</button><button class="btn" id="openExportFromVoiceButton" type="button">Mở màn Edit video</button><button class="btn" id="downloadSceneTimelineButton" type="button" title="Tải file .txt liệt kê từng scene kèm thời gian bắt đầu/kết thúc trong voice.mp3 — để edit dễ hơn">📄 Tải thời gian scene (.txt)</button></div><div id="voiceOutputList" class="field-stack"></div></div>`);
+          $("#previewVoiceButton").insertAdjacentHTML("afterend", `<div class="field-stack"><label>⏳ Tiến trình xử lý</label><div class="empty" id="audioJobStatus" style="text-align:left;">Chưa tạo voice MP3 cho dự án này.</div><audio id="voiceAudioPreview" controls style="display:none;width:100%;"></audio><div class="top-actions"><button class="btn primary" id="createVoiceMp3Button" type="button">Tạo voice MP3 từ kịch bản</button><button class="btn" id="openExportFromVoiceButton" type="button">Mở màn Edit video</button><button class="btn" id="downloadSceneTimelineButton" type="button" title="Tải file .txt liệt kê từng scene kèm thời gian bắt đầu/kết thúc trong voice.mp3 — để edit dễ hơn">📄 Tải thời gian scene (.txt)</button></div><button class="btn" id="voicePerfToggle" type="button" style="align-self:flex-start;">Chi tiết ▾</button><div id="voicePerfPanel" style="display:none;"></div><div id="voiceOutputList" class="field-stack"></div></div>`);
         }
         // Bulk voice: apply the currently-configured giọng/tốc độ/pitch/âm
         // lượng to several projects at once. Purely additive — untouched
@@ -9307,7 +9318,70 @@
           </div>`;
       }
 
+
+      // 1.2.8: khối Cài đặt voice đóng/mở + tóm tắt một dòng; bảng đo
+      // hiệu năng realtime sau nút Chi tiết; tiến trình tự cập nhật 2s.
+      const voicePerfState = { open: false, timer: 0, cpuHistory: [] };
+      function updateVoiceSettingsSummary() {
+        const el = $("#voiceSettingsSummary");
+        if (!el) return;
+        const voice = (state.voices || []).find((v) => v.id === $("#voiceName")?.value);
+        const name = voice ? (voice.label || voice.name) : "chưa chọn giọng";
+        el.textContent = `— ${name} · ${Number($("#speed")?.value || 1).toFixed(2)}x · Pitch ${$("#pitch")?.value || 0} · Âm lượng ${$("#volume")?.value || 100}%`;
+      }
+      function setVoiceSettingsOpen(open) {
+        const body = $("#voiceSettingsBody");
+        const arrow = $("#voiceSettingsArrow");
+        if (body) body.style.display = open ? "" : "none";
+        if (arrow) arrow.textContent = open ? "▾" : "▸";
+        try { localStorage.setItem("voiceSettingsOpen", open ? "1" : "0"); } catch {}
+        updateVoiceSettingsSummary();
+      }
+      function fmtDuration(sec) {
+        sec = Math.max(0, Math.round(sec));
+        const m = Math.floor(sec / 60), s2 = sec % 60;
+        return m > 0 ? `${m} phút ${String(s2).padStart(2, "0")} giây` : `${s2} giây`;
+      }
+      async function refreshVoicePerf() {
+        const panel = $("#voicePerfPanel");
+        if (!panel || !voicePerfState.open) return;
+        const job = state.currentJob;
+        const active = job && ["queued", "running"].includes(job.status);
+        let perf = null;
+        if (typeof isDesktopExe === "function" && isDesktopExe()) {
+          try { perf = await api("/api/system/perf"); } catch {}
+        }
+        const wordsTotal = (state.scenes || []).reduce((n, sc) => n + String(sc.voice_text || sc.voiceText || "").trim().split(/\s+/).filter(Boolean).length, 0);
+        const p = Math.max(0, Math.min(100, Number(job?.progress || 0)));
+        const wordsDone = Math.round(wordsTotal * p / 100);
+        let elapsed = 0, eta = null;
+        if (active && job.created_at) {
+          elapsed = (Date.now() - new Date(job.created_at).getTime()) / 1000;
+          if (p > 2) eta = elapsed * (100 - p) / p;
+        }
+        if (perf) {
+          voicePerfState.cpuHistory.push(perf.appCpuPercent);
+          if (voicePerfState.cpuHistory.length > 30) voicePerfState.cpuHistory.shift();
+        }
+        const spark = voicePerfState.cpuHistory.map((v) => `<span style="display:inline-block;width:4px;margin-right:1px;background:var(--teal,#14b8a6);height:${Math.max(2, Math.min(28, v * 0.28))}px;vertical-align:bottom;"></span>`).join("");
+        panel.innerHTML = `<div class="empty" style="text-align:left;">
+          ${active ? `<div>⏳ Đã chạy: <strong>${fmtDuration(elapsed)}</strong>${eta !== null ? ` · dự kiến còn <strong>${fmtDuration(eta)}</strong>` : ""} · ${p}%</div>
+          <div style="margin-top:4px;">📝 Đã tạo khoảng <strong>${wordsDone.toLocaleString("vi-VN")}/${wordsTotal.toLocaleString("vi-VN")} từ</strong>${elapsed > 5 && wordsDone > 0 ? ` · ${(wordsDone / elapsed).toFixed(1)} từ/giây xử lý` : ""}</div>` : `<div>Chưa có job đang chạy.</div>`}
+          ${perf ? `<div style="margin-top:4px;">🖥️ CPU app: <strong>${perf.appCpuPercent}%</strong> · CPU toàn máy: <strong>${perf.totalCpuPercent}%</strong> · RAM app: <strong>${perf.appRamMb} MB</strong></div>
+          <div style="margin-top:6px;">${spark}</div>` : `<div style="margin-top:4px;">🖥️ Đo CPU/RAM chỉ hiện trên exe (máy đang chạy voice). Mở exe để xem hiệu năng máy.</div>`}
+        </div>`;
+      }
+      function ensureVoiceRealtimePoll() {
+        const job = state.currentJob;
+        if (job && ["queued", "running"].includes(job.status) && job.id && !state.pollTimer) {
+          state.activeJobId = job.id;
+          state.pollTimer = setInterval(() => pollJob(state.activeJobId).catch(() => {}), 2000);
+        }
+      }
+
       function renderVoiceOutputs() {
+        ensureVoiceRealtimePoll();
+        updateVoiceSettingsSummary();
         const audioAssets = projectAudioAssets();
         const currentJob = state.currentJob;
         if ($("#audioJobStatus")) {
@@ -11383,6 +11457,28 @@
           apInit();
           apApplyScene(sceneId);
         }
+      });
+      // 1.2.8 wiring: đóng/mở cài đặt voice + bảng đo hiệu năng.
+      $("#voiceSettingsHead")?.addEventListener("click", () => {
+        const body = $("#voiceSettingsBody");
+        setVoiceSettingsOpen(body && body.style.display === "none");
+      });
+      try { setVoiceSettingsOpen(localStorage.getItem("voiceSettingsOpen") !== "0"); } catch { setVoiceSettingsOpen(true); }
+      document.addEventListener("click", (event) => {
+        if (event.target && event.target.id === "voicePerfToggle") {
+          voicePerfState.open = !voicePerfState.open;
+          const panel = $("#voicePerfPanel");
+          if (panel) panel.style.display = voicePerfState.open ? "" : "none";
+          event.target.textContent = voicePerfState.open ? "Chi tiết ▴" : "Chi tiết ▾";
+          if (voicePerfState.open) {
+            refreshVoicePerf().catch(() => {});
+            if (!voicePerfState.timer) voicePerfState.timer = setInterval(() => refreshVoicePerf().catch(() => {}), 2000);
+          } else if (voicePerfState.timer) {
+            clearInterval(voicePerfState.timer);
+            voicePerfState.timer = 0;
+          }
+        }
+        if (event.target && event.target.id === "createVoiceMp3Button") setVoiceSettingsOpen(false);
       });
       $("#previewVoiceButton").addEventListener("click", async () => {
         const voiceId = $("#voiceName").value;
