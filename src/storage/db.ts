@@ -3185,6 +3185,27 @@ export function getLatestJobForProject(projectId: string): RenderJobRecord | und
     .get(projectId) as RenderJobRecord | undefined;
 }
 
+/** Batch 2026-12-08: a job left queued/running by a previous process
+ * (app closed / End task mid-voice) must not block the project forever
+ * with 409s. Mark stale ones failed so the owner can simply retry.
+ * Age-guarded so a job genuinely running on another instance (exe vs
+ * web sharing the mirror) is never touched while it still reports. */
+export function cleanupStaleRenderJobs(maxAgeMs = 10 * 60 * 1000): number {
+  const cutoff = new Date(Date.now() - maxAgeMs).toISOString();
+  const stale = db
+    .prepare("SELECT id FROM render_jobs WHERE status IN ('queued','running') AND updated_at < ?")
+    .all(cutoff) as Array<{ id: string }>;
+  for (const row of stale) {
+    updateRenderJob(row.id, {
+      status: "failed",
+      current_step: "Failed",
+      error_message: "Job bị treo từ phiên trước (app đóng giữa chừng) — đã tự dọn, bấm tạo lại.",
+      finished_at: nowIso(),
+    });
+  }
+  return stale.length;
+}
+
 export function getRenderJob(jobId: string): RenderJobRecord | undefined {
   return db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId) as RenderJobRecord | undefined;
 }
