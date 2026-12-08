@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
@@ -57,6 +57,10 @@ import {
   setLocalAuthPassword,
   setLocalAuthTotp,
   deleteLocalAuth,
+  getLoginEmailCode,
+  saveLoginEmailCode,
+  bumpLoginEmailCodeAttempts,
+  deleteLoginEmailCode,
   createDeviceToken,
   getDeviceTokenEmail,
   addProjectScene,
@@ -6202,6 +6206,88 @@ async function handleLocalLoginTotp(req: IncomingMessage, res: ServerResponse) {
   sendJson(res, 200, { ok: true, user: getUser(email) });
 }
 
+/** Email login code via Resend — alternative to authenticator when the
+ *  phone is not at hand. Code is stored hashed, 10-min expiry, max 5
+ *  attempts, 60s resend cooldown. RESEND_FROM overrides the sender once
+ *  hukiai258.com is verified on Resend; until then Resend only accepts
+ *  onboarding@resend.dev (and only delivers to the account owner email). */
+function loginCodeHash(email: string, code: string): string {
+  return createHash("sha256").update(`${email}:${code}`).digest("hex");
+}
+function loginCodeEmailHtml(name: string, code: string): string {
+  const esc = name.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#0b1f1d;border-radius:20px;padding:30px;color:#eef7f4">
+<div style="text-align:center;margin-bottom:24px"><img src="https://www.hukiai258.com/minan/icon-192.png" alt="AI Video Studio" width="72" height="72" style="border-radius:18px"><div style="font-weight:700;font-size:18px;margin-top:12px">AI Video Studio</div><div style="opacity:.6;font-size:12px;margin-top:2px">hukiai258.com</div></div>
+<div style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:24px">
+<div style="font-size:17px;font-weight:700;margin-bottom:8px">Xác minh đăng nhập</div>
+<p style="opacity:.82;font-size:14px;line-height:1.6;margin:0 0 18px">Chào ${esc},<br>Bạn vừa yêu cầu đăng nhập AI Video Studio. Nhập mã xác minh dưới đây để tiếp tục:</p>
+<div style="background:rgba(20,184,166,.14);border:1px solid rgba(20,184,166,.4);border-radius:14px;padding:18px;text-align:center;font-size:36px;font-weight:800;letter-spacing:10px;color:#5eead4">${code}</div>
+<p style="opacity:.7;font-size:13px;line-height:1.6;margin:16px 0 0">Mã có hiệu lực trong <b>10 phút</b> và chỉ dùng được một lần.</p>
+</div>
+<p style="opacity:.55;font-size:12px;line-height:1.6;margin:20px 0 0;text-align:center">Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là hỗ trợ kỹ thuật.<br>Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email và đổi mật khẩu tài khoản.</p>
+<div style="border-top:1px solid rgba(255,255,255,.12);margin-top:22px;padding-top:16px;text-align:center;opacity:.5;font-size:11.5px">AI Video Studio · Hukiai · Email tự động, vui lòng không trả lời</div>
+</div>`;
+}
+async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerResponse) {
+  const body = await readJsonBody(req);
+  const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
+  if (!email || !isAllowedEmail(email)) { sendJson(res, 403, { error: "Email này không được phép dùng app" }); return; }
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) { sendJson(res, 503, { error: "Chưa cấu hình gửi email trên server (thiếu RESEND_API_KEY). Dùng mã Authenticator hoặc mật khẩu." }); return; }
+  const existing = getLoginEmailCode(email);
+  if (existing && Date.now() - new Date(existing.last_sent_at).getTime() < 60_000) {
+    sendJson(res, 429, { error: "Vừa gửi mã xong — đợi 1 phút rồi bấm gửi lại." }); return;
+  }
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  saveLoginEmailCode(email, loginCodeHash(email, code), new Date(Date.now() + 10 * 60_000).toISOString());
+  const user = getUser(email);
+  const auth = getLocalAuth(email);
+  const name = user?.name || auth?.display_name || email.split("@")[0];
+  const from = process.env.RESEND_FROM || "AI Video Studio <onboarding@resend.dev>";
+  try {
+    const resp = await fetch(process.env.RESEND_API_URL || "https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [email], subject: `${code} là mã đăng nhập AI Video Studio`, html: loginCodeEmailHtml(name, code), text: `Chào ${name}, mã đăng nhập AI Video Studio của bạn là ${code}. Mã có hiệu lực trong 10 phút, chỉ dùng một lần. Không chia sẻ mã này với bất kỳ ai.` }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!resp.ok) {
+      const detail = (await resp.text()).slice(0, 300);
+      console.error("[login-email-code] Resend error", resp.status, detail);
+      deleteLoginEmailCode(email);
+      sendJson(res, 502, { error: `Gửi email thất bại (Resend ${resp.status}). Kiểm tra xác minh tên miền hukiai258.com trên Resend hoặc dùng mã Authenticator.` });
+      return;
+    }
+  } catch (error) {
+    console.error("[login-email-code] send failed", error);
+    deleteLoginEmailCode(email);
+    sendJson(res, 502, { error: "Không gửi được email lúc này — thử lại sau hoặc dùng mã Authenticator." });
+    return;
+  }
+  sendJson(res, 200, { ok: true, message: `Đã gửi mã về ${email}. Kiểm tra hộp thư (kể cả Spam).` });
+}
+async function handleVerifyLoginEmailCode(req: IncomingMessage, res: ServerResponse) {
+  const body = await readJsonBody(req);
+  const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
+  const code = String((body as { code?: unknown }).code ?? "").trim().replace(/\s+/g, "");
+  const record = getLoginEmailCode(email);
+  if (!record || new Date(record.expires_at).getTime() < Date.now()) {
+    if (record) deleteLoginEmailCode(email);
+    sendJson(res, 401, { error: "Mã đã hết hạn — bấm Gửi mã về Gmail để nhận mã mới." }); return;
+  }
+  if (record.attempts >= 5) { deleteLoginEmailCode(email); sendJson(res, 429, { error: "Nhập sai quá 5 lần — bấm Gửi mã về Gmail để nhận mã mới." }); return; }
+  const candidate = Buffer.from(loginCodeHash(email, code));
+  const expected = Buffer.from(record.code_hash);
+  if (!/^\d{6}$/.test(code) || candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) {
+    bumpLoginEmailCodeAttempts(email);
+    sendJson(res, 401, { error: "Mã không đúng — kiểm tra lại email mới nhất." }); return;
+  }
+  deleteLoginEmailCode(email);
+  const session = createMidnightSession(email);
+  setCookie(res, SESSION_COOKIE, session.id, "Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+  sendJson(res, 200, { ok: true, user: getUser(email) });
+}
+
 interface DesktopVersionInfo {
   version: string;
   downloadUrl: string;
@@ -6320,6 +6406,8 @@ function buildDesktopConfigPayload(user: { email: string; name: string; picture:
     // Render web app itself would, which the desktop app was specifically
     // built to replace as the primary way products get managed.
     vercelShopDeployHookUrl: process.env.VERCEL_SHOP_DEPLOY_HOOK_URL ?? "",
+    resendApiKey: process.env.RESEND_API_KEY ?? "",
+    resendFrom: process.env.RESEND_FROM ?? "",
   };
 }
 
@@ -6836,6 +6924,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/auth/local/send-email-code") {
+      await handleSendLoginEmailCode(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/local/login-email-code") {
+      await handleVerifyLoginEmailCode(req, res);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/auth/local/login-totp") {
       await handleLocalLoginTotp(req, res);
       return;
