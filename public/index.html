@@ -94,6 +94,9 @@
         --red: #fb7185;
         --shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
         --ui-scale: 1;
+        /* Display scale factor (1 = 100%); the head script / settings
+           slider override it inline on <html> when ≠ 100%. */
+        --avs-scale: 1;
       }
 
       /* Accent aliases live on body (not :root) so a custom accent set
@@ -104,6 +107,14 @@
         --purple: var(--accent);
         --purple-2: var(--accent-light);
         --pink: var(--accent-2);
+        /* Range slider colours derive from the live theme variables
+           (custom accent/panel/text set inline on body re-resolve
+           these aliases), never from hard-coded slate/brown washes
+           that read as off-theme ("lạc màu") next to the accent. */
+        --range-fill: var(--accent);
+        --range-track: color-mix(in srgb, var(--muted) 32%, transparent);
+        --range-thumb: var(--panel);
+        --range-thumb-border: var(--accent);
       }
 
       body.light {
@@ -255,23 +266,15 @@
         color: var(--text);
       }
 
-      /* Range sliders (voice speed / pitch / volume): the unfilled track
-         was 22% slate and the white thumb nearly vanished on beige. */
-      body.light input[type="range"]::-webkit-slider-runnable-track {
-        background: linear-gradient(90deg, var(--purple-2) var(--p), rgba(101, 78, 48, 0.35) var(--p));
-      }
-      body.light input[type="range"]::-moz-range-track {
-        background: rgba(101, 78, 48, 0.35);
-      }
-      body.light input[type="range"]::-webkit-slider-thumb {
-        background: #fffdf8;
-        border-color: var(--accent-deep);
-        box-shadow: 0 1px 4px rgba(46, 33, 24, 0.45);
-      }
-      body.light input[type="range"]::-moz-range-thumb {
-        background: #fffdf8;
-        border-color: var(--accent-deep);
-        box-shadow: 0 1px 4px rgba(46, 33, 24, 0.45);
+      /* Range sliders in light mode: same theme-derived colours as
+         dark, deepened one step (accent-deep instead of the bright
+         accent-light) so the fill/thumb stay readable on beige and
+         match the deep accent used by primary buttons. */
+      body.light {
+        --range-fill: var(--accent-deep);
+        --range-track: color-mix(in srgb, var(--muted) 38%, transparent);
+        --range-thumb: var(--panel);
+        --range-thumb-border: var(--accent-deep);
       }
 
       body.light .bar {
@@ -1114,8 +1117,13 @@
         line-height: 1.5;
       }
 
+      /* ONE global range-slider rule for the whole app (voice,
+         clip inspector, timeline zoom/playhead, settings…): every
+         colour comes from the --range-* theme aliases on body, so
+         light, dark and custom theme colours all stay in family.
+         --p (fill %) is kept in sync by paintRange(). */
       input[type="range"] {
-        accent-color: var(--purple-2);
+        accent-color: var(--range-fill);
         -webkit-appearance: none;
         appearance: none;
         width: 100%;
@@ -1131,17 +1139,17 @@
       input[type="range"]::-webkit-slider-runnable-track {
         height: 6px;
         border-radius: 999px;
-        background: linear-gradient(90deg, var(--purple-2) var(--p), rgba(148, 163, 184, 0.22) var(--p));
+        background: linear-gradient(90deg, var(--range-fill) var(--p), var(--range-track) var(--p));
       }
       input[type="range"]::-moz-range-track {
         height: 6px;
         border-radius: 999px;
-        background: rgba(148, 163, 184, 0.22);
+        background: var(--range-track);
       }
       input[type="range"]::-moz-range-progress {
         height: 6px;
         border-radius: 999px;
-        background: var(--purple-2);
+        background: var(--range-fill);
       }
       input[type="range"]::-webkit-slider-thumb {
         -webkit-appearance: none;
@@ -1149,19 +1157,28 @@
         height: 18px;
         margin-top: -6px;
         border-radius: 50%;
-        background: #fff;
-        border: 2px solid var(--purple-2);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+        background: var(--range-thumb);
+        border: 2px solid var(--range-thumb-border);
+        box-shadow: 0 1px 4px color-mix(in srgb, var(--text) 35%, transparent);
         cursor: pointer;
       }
       input[type="range"]::-moz-range-thumb {
         width: 18px;
         height: 18px;
         border-radius: 50%;
-        background: #fff;
-        border: 2px solid var(--purple-2);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+        background: var(--range-thumb);
+        border: 2px solid var(--range-thumb-border);
+        box-shadow: 0 1px 4px color-mix(in srgb, var(--text) 35%, transparent);
         cursor: pointer;
+      }
+      input[type="range"]:focus-visible {
+        outline: 2px solid var(--range-fill);
+        outline-offset: 2px;
+        border-radius: 999px;
+      }
+      input[type="range"]:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
       }
 
       .field-stack {
@@ -1940,11 +1957,38 @@
         border-top: 1px solid var(--line);
       }
 
-      /* Settings modal only: wide on desktop, near-fullscreen on small screens.
-         Other modals keep the generic .modal sizing above. */
+      /* Settings modal only: wide on desktop, near-fullscreen on small
+         screens. Other modals keep the generic .modal sizing above.
+         The box is counter-scaled by 1/--avs-scale: html zoom shrinks
+         or swells every CSS length, so dividing the modal's own
+         dimensions by the scale keeps its VISUAL size pinned to the
+         viewport (16px margin top/bottom) at 50%…125% alike —
+         only the text inside grows/shrinks with the display scale,
+         and the body scrolls inside. At 100% this is exactly
+         min(1100px, 100vw−32px) × (100vh−32px). */
+      #settingsModal {
+        padding: calc(16px / var(--avs-scale, 1));
+      }
       #settingsModal .modal {
-        width: min(1100px, 95vw);
-        max-height: 92vh;
+        width: min(calc(1100px / var(--avs-scale, 1)), calc((100vw - 32px) / var(--avs-scale, 1)));
+        height: calc((100vh - 32px) / var(--avs-scale, 1));
+        max-height: calc((100vh - 32px) / var(--avs-scale, 1));
+        align-self: center;
+        justify-self: center;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) var(--panel);
+      }
+      #settingsModal .modal::-webkit-scrollbar {
+        width: 10px;
+      }
+      #settingsModal .modal::-webkit-scrollbar-track {
+        background: var(--panel);
+      }
+      #settingsModal .modal::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        border: 2px solid var(--panel);
+        background: color-mix(in srgb, var(--muted) 55%, transparent);
       }
 
       /* Settings header pinned: title + Lưu cài đặt + Đóng stay visible
@@ -1958,11 +2002,12 @@
 
       @media (max-width: 700px) {
         #settingsModal {
-          padding: 8px;
+          padding: calc(8px / var(--avs-scale, 1));
         }
         #settingsModal .modal {
-          width: 100%;
-          max-height: 94vh;
+          width: calc((100vw - 16px) / var(--avs-scale, 1));
+          height: calc((100vh - 16px) / var(--avs-scale, 1));
+          max-height: calc((100vh - 16px) / var(--avs-scale, 1));
         }
       }
 
@@ -4131,20 +4176,38 @@
               <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
             </div>
             <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
-            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: 100%.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
+            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; kéo thanh chỉ chọn trước, bấm “Lưu cài đặt” mới áp dụng. Đóng mà không lưu thì giữ nguyên tỉ lệ đang dùng.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
             <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
             <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
             <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
             <div><label>Dung lượng đám mây (R2)</label><p class="tiny">Dung lượng đám mây → mở tại Công cụ nâng cao ▸ <button class="btn" id="openStorageManagerLink" type="button" style="padding:2px 10px;">Quản lý dung lượng</button></p></div>
           `);
-          // Tỉ lệ hiển thị riêng từng máy: lưu ngay vào localStorage
-          // "avs_display_scale" khi kéo (không chờ nút Lưu cài đặt, và
-          // tuyệt đối không đi vào payload /api/settings — máy khác
-          // không bị ảnh hưởng). Áp bằng CSS zoom trên <html>; script
-          // sớm ở <head> đọc lại key này mỗi lần mở app.
+          // Tỉ lệ hiển thị riêng từng máy: kéo thanh chỉ ghi nhận giá
+          // trị CHỜ (pending) — zoom/localStorage/sổ đăng ký máy chỉ
+          // đổi khi bấm "Lưu cài đặt" (commitDisplayScale, gọi từ
+          // handler lưu sau khi PUT /api/settings thành công). Đóng/
+          // Hủy mà không lưu thì revertDisplayScalePending đưa thanh
+          // về tỉ lệ đang dùng; màn hình không nhảy tỉ lệ giữa chừng
+          // nữa. Giá trị tuyệt đối không đi vào payload /api/settings
+          // — máy khác không bị ảnh hưởng. Áp bằng CSS zoom trên
+          // <html>; script sớm ở <head> đọc lại key mỗi lần mở app.
           const DISPLAY_SCALE_KEY = "avs_display_scale";
           const clampDisplayScale = (v) => Math.max(50, Math.min(125, Math.round((Number(v) || 100) / 5) * 5));
           const readDisplayScale = () => { try { return clampDisplayScale(localStorage.getItem(DISPLAY_SCALE_KEY)); } catch { return 100; } };
+          let savedDisplayScale = readDisplayScale();
+          let pendingDisplayScale = savedDisplayScale;
+          const syncDisplayScaleUi = () => {
+            const range = $("#displayScaleRange");
+            if (range) { range.value = String(pendingDisplayScale); paintRange(range); }
+            const val = $("#displayScaleValue");
+            if (val) val.textContent = pendingDisplayScale + "%";
+            const note = $("#displayScaleNote");
+            if (note) {
+              note.textContent = pendingDisplayScale === savedDisplayScale
+                ? "Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang dùng: " + savedDisplayScale + "%. Kéo thanh rồi bấm “Lưu cài đặt” để đổi."
+                : "Chưa áp dụng: đang dùng " + savedDisplayScale + "%, sẽ đổi thành " + pendingDisplayScale + "% khi bấm “Lưu cài đặt”. Đóng mà không lưu thì giữ nguyên " + savedDisplayScale + "%.";
+            }
+          };
           const applyDisplayScale = (v) => {
             const pct = clampDisplayScale(v);
             document.documentElement.style.zoom = pct === 100 ? "" : String(pct / 100);
@@ -4157,21 +4220,34 @@
               document.documentElement.dataset.avsScaled = "1";
               document.documentElement.style.setProperty("--avs-scale", String(pct / 100));
             }
-            const range = $("#displayScaleRange"); if (range) range.value = String(pct);
-            const val = $("#displayScaleValue"); if (val) val.textContent = pct + "%";
-            const note = $("#displayScaleNote");
-            if (note) note.textContent = "Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang khai báo trên máy này: " + pct + "%.";
             return pct;
           };
-          const saveDisplayScale = (v) => {
-            const pct = applyDisplayScale(v);
-            try { localStorage.setItem(DISPLAY_SCALE_KEY, String(pct)); } catch {}
-            // Báo sổ đăng ký máy trên server (debounce khi kéo thanh trượt).
+          const commitDisplayScale = () => {
+            if (pendingDisplayScale === savedDisplayScale) { syncDisplayScaleUi(); return savedDisplayScale; }
+            savedDisplayScale = applyDisplayScale(pendingDisplayScale);
+            try { localStorage.setItem(DISPLAY_SCALE_KEY, String(savedDisplayScale)); } catch {}
+            // Báo sổ đăng ký máy trên server tỉ lệ mới của máy này.
             if (typeof registerDeviceDebounced === "function") registerDeviceDebounced();
+            syncDisplayScaleUi();
+            return savedDisplayScale;
           };
-          applyDisplayScale(readDisplayScale());
-          $("#displayScaleRange")?.addEventListener("input", (e) => saveDisplayScale(e.target.value));
-          $("#displayScaleReset")?.addEventListener("click", () => saveDisplayScale(100));
+          const revertDisplayScalePending = () => {
+            pendingDisplayScale = savedDisplayScale;
+            syncDisplayScaleUi();
+          };
+          // Handler mở/lưu/đóng Cài đặt nằm ngoài closure này nên
+          // expose qua window (cùng mẫu registerDeviceDebounced).
+          window.__avsDisplayScale = { commit: commitDisplayScale, revert: revertDisplayScalePending, resetPending: revertDisplayScalePending };
+          applyDisplayScale(savedDisplayScale);
+          syncDisplayScaleUi();
+          $("#displayScaleRange")?.addEventListener("input", (e) => {
+            pendingDisplayScale = clampDisplayScale(e.target.value);
+            syncDisplayScaleUi();
+          });
+          $("#displayScaleReset")?.addEventListener("click", () => {
+            pendingDisplayScale = 100;
+            syncDisplayScaleUi();
+          });
           $("#deviceNameInput")?.addEventListener("change", (e) => {
             try { localStorage.setItem("avs_device_name", e.target.value.trim().slice(0, 80)); } catch {}
             if (typeof registerDevice === "function") registerDevice().then(() => renderDeviceRegistry());
@@ -4381,7 +4457,7 @@
         const r2Link = $("#openStorageManagerLink");
         if (r2Link && !r2Link.dataset.bound) {
           r2Link.dataset.bound = "1";
-          r2Link.addEventListener("click", () => { $("#settingsModal")?.classList.remove("show"); switchPage("storage-manager"); });
+          r2Link.addEventListener("click", () => { window.__avsDisplayScale?.revert(); $("#settingsModal")?.classList.remove("show"); switchPage("storage-manager"); });
         }
         // --- Nguồn xử lý (Chat AI): Settings toggles <-> Chat AI page dropdown.
         // UI shell only: the value just records WHICH source would handle
@@ -11452,11 +11528,14 @@
         // same in their shared handler).
         if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
         await loadSettings().catch(showError);
+        // Thanh tỉ lệ hiển thị luôn bắt đầu từ tỉ lệ đang dùng;
+        // giá trị chờ của lần mở trước (chưa lưu) bị bỏ.
+        window.__avsDisplayScale?.resetPending();
         $("#settingsModal").classList.add("show");
         renderDeviceRegistry();
       });
-      $("#closeSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
-      $("#cancelSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); $("#settingsModal").classList.remove("show"); });
+      $("#closeSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); window.__avsDisplayScale?.revert(); $("#settingsModal").classList.remove("show"); });
+      $("#cancelSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); window.__avsDisplayScale?.revert(); $("#settingsModal").classList.remove("show"); });
       $("#settingsTheme").addEventListener("change", () => { applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }); applyThemeColors(themeColorsState); });
       $("#settingsScale").addEventListener("input", () => applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }));
       // "Reload cloud": đo lại dung lượng R2 thật ngay lúc bấm
@@ -11526,6 +11605,9 @@
           }),
         });
         savedThemeColors = cloneThemeColors(themeColorsState);
+        // Tỉ lệ hiển thị chỉ áp dụng tại đây — sau khi lưu cài đặt
+        // thành công. Lưu lỗi (PUT ném) thì tỉ lệ cũ giữ nguyên.
+        window.__avsDisplayScale?.commit();
         $("#settingsModal").classList.remove("show");
         await Promise.all([loadSettings(), loadStats()]);
         toast("Đã lưu cài đặt.");
