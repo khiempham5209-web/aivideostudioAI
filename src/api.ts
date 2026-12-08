@@ -284,30 +284,66 @@ function signOAuthState(payload: string): string {
   return createHmac("sha256", GOOGLE_CLIENT_SECRET).update(payload).digest("base64url");
 }
 
-function createOAuthState(): string {
+/** Where the owner started Google login, so the callback can send
+ *  them back to THAT domain. The registered redirect_uri is a single
+ *  fixed env value (old iota domain), so without this every Google
+ *  login lands on the old domain: the session cookie is set there,
+ *  the new domain never sees a logged-in boot, and its account
+ *  picker (localStorage avs_known_accounts, per-origin) stays empty
+ *  forever. Allowlist only — never an open redirect. */
+function validateAuthReturnTo(raw: string | null): string | null {
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol === "https:" && (host === "www.hukiai258.com" || host === "hukiai258.com")) {
+    return "https://www.hukiai258.com/minan/app_studio";
+  }
+  if (url.protocol === "https:" && host === "videostudioai-iota.vercel.app") {
+    return "https://videostudioai-iota.vercel.app/";
+  }
+  if (url.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) {
+    return `http://${url.host}/`;
+  }
+  return null;
+}
+
+function createOAuthState(returnTo?: string | null): string {
   const payload = Buffer.from(
     JSON.stringify({
       nonce: randomBytes(16).toString("hex"),
       iat: Date.now(),
+      ...(returnTo ? { returnTo } : {}),
     }),
   ).toString("base64url");
   return `${payload}.${signOAuthState(payload)}`;
 }
 
-function isValidOAuthState(state: string): boolean {
+function decodeOAuthState(state: string): { returnTo: string | null } | null {
   const [payload, signature] = state.split(".");
-  if (!payload || !signature) return false;
+  if (!payload || !signature) return null;
   const expected = signOAuthState(payload);
   const expectedBuffer = Buffer.from(expected);
   const signatureBuffer = Buffer.from(signature);
-  if (expectedBuffer.length !== signatureBuffer.length) return false;
-  if (!timingSafeEqual(expectedBuffer, signatureBuffer)) return false;
+  if (expectedBuffer.length !== signatureBuffer.length) return null;
+  if (!timingSafeEqual(expectedBuffer, signatureBuffer)) return null;
   try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { iat?: unknown };
-    return typeof decoded.iat === "number" && Date.now() - decoded.iat <= 10 * 60 * 1000;
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { iat?: unknown; returnTo?: unknown };
+    if (typeof decoded.iat !== "number" || Date.now() - decoded.iat > 10 * 60 * 1000) return null;
+    // Re-validate on the way out too: state is signed, but the
+    // allowlist is the real guard against open redirects.
+    return { returnTo: validateAuthReturnTo(typeof decoded.returnTo === "string" ? decoded.returnTo : null) };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isValidOAuthState(state: string): boolean {
+  return decodeOAuthState(state) !== null;
 }
 
 function sendJson(res: ServerResponse, statusCode: number, data: unknown) {
@@ -6484,7 +6520,9 @@ async function handleGoogleStart(req: IncomingMessage, res: ServerResponse, opts
     });
     return;
   }
-  const state = createOAuthState();
+  const startUrl = new URL(req.url ?? "/", "http://localhost");
+  const returnTo = validateAuthReturnTo(startUrl.searchParams.get("returnTo"));
+  const state = createOAuthState(returnTo);
   setCookie(res, "avs_oauth_state", state, "Path=/; HttpOnly; SameSite=Lax; Max-Age=600");
   const params = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
@@ -6556,7 +6594,67 @@ async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, u
   const session = createSession(user.email);
   setCookie(res, SESSION_COOKIE, session.id);
   clearCookie(res, "avs_oauth_state");
+  // Send the owner back to the domain they started from. The cookie
+  // above only sticks on the redirect_uri domain; when that differs
+  // from the starting domain (new hukiai258 vs old iota), hand the
+  // session over with a one-time code in the URL fragment (never
+  // sent to a server/log): the app there exchanges it via
+  // POST /api/auth/handoff, which sets the cookie on THAT domain,
+  // and the logged-in boot then remembers the account in that
+  // origin's picker. Any failure falls back to the old behaviour —
+  // never lock the owner out of a completed Google login.
+  const returnTo = state ? decodeOAuthState(state)?.returnTo ?? null : null;
+  if (returnTo) {
+    let callbackOrigin = "";
+    try {
+      callbackOrigin = new URL(GOOGLE_REDIRECT_URI).origin;
+    } catch {}
+    if (new URL(returnTo).origin === callbackOrigin) {
+      redirect(res, returnTo);
+      return;
+    }
+    try {
+      const code = randomBytes(32).toString("base64url");
+      const key = `auth_handoff:${createHash("sha256").update(code).digest("hex")}`;
+      await setSiteSetting(key, JSON.stringify({ sessionId: session.id, email: user.email, exp: Date.now() + 5 * 60 * 1000 }));
+      redirect(res, `${returnTo}#authHandoff=${code}`);
+      return;
+    } catch (error) {
+      console.error("[auth] handoff mint failed, falling back to APP_PUBLIC_URL:", error);
+    }
+  }
   redirect(res, APP_PUBLIC_URL || "/");
+}
+
+/** Exchange a one-time handoff code (minted by the Google callback
+ *  when login started on a different domain than the registered
+ *  redirect_uri) for the session cookie on this domain. */
+async function handleAuthHandoff(req: IncomingMessage, res: ServerResponse) {
+  const body = (await readJsonBody(req).catch(() => ({}))) as { code?: unknown };
+  const code = typeof body.code === "string" ? body.code : "";
+  if (!code || code.length > 200) {
+    sendJson(res, 400, { error: "Thiếu mã bàn giao đăng nhập" });
+    return;
+  }
+  const key = `auth_handoff:${createHash("sha256").update(code).digest("hex")}`;
+  const raw = await getSiteSetting(key).catch(() => null);
+  // One-time: burn the code whatever happens next.
+  await deleteSiteSetting(key).catch(() => {});
+  let parsed: { sessionId?: string; email?: string; exp?: number } | null = null;
+  try {
+    parsed = raw ? (JSON.parse(raw) as { sessionId?: string; email?: string; exp?: number }) : null;
+  } catch {}
+  if (!parsed?.sessionId || !parsed.exp || Date.now() > parsed.exp) {
+    sendJson(res, 401, { error: "Mã bàn giao đã hết hạn — đăng nhập lại giúp mình" });
+    return;
+  }
+  const session = getSession(parsed.sessionId);
+  if (!session || session.email !== parsed.email) {
+    sendJson(res, 401, { error: "Phiên đăng nhập không còn hiệu lực — đăng nhập lại giúp mình" });
+    return;
+  }
+  setCookie(res, SESSION_COOKIE, parsed.sessionId);
+  sendJson(res, 200, { ok: true, user: { email: session.email, name: session.name, picture: session.picture } });
 }
 
 async function handleDevLogin(req: IncomingMessage, res: ServerResponse) {
@@ -7389,6 +7487,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/auth/google/callback") {
       await handleGoogleCallback(req, res, url);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/handoff") {
+      await handleAuthHandoff(req, res);
       return;
     }
 
