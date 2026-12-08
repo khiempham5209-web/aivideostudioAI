@@ -15019,6 +15019,9 @@
           }
           return true;
         } catch (error) {
+          // Máy này bị đăng xuất từ xa: phiên đã bị hủy phía server,
+          // tải lại trang để về màn đăng nhập.
+          if (error?.revoked) { location.reload(); return false; }
           // Offline/server lỗi: tỉ lệ hiển thị vẫn chạy cục bộ, chỉ sổ
           // đăng ký chưa cập nhật — ghi log rõ, không chặn người dùng.
           console.warn("Đăng ký máy lên server thất bại (tỉ lệ hiển thị vẫn áp cục bộ):", error?.error || error?.message || error);
@@ -15050,10 +15053,44 @@
           };
           box.innerHTML = devices.map((d) => {
             const mine = d.id === getDeviceId();
+            const revoked = Boolean(d.revoked_at);
             const name = escapeHtml(d.name || "Máy chưa đặt tên");
             const meta = [d.platform === "exe" ? "exe" : "web", "ID " + escapeHtml(String(d.id || "").slice(0, 8)), d.app_version ? "v" + escapeHtml(d.app_version) : "", "thấy lần cuối " + fmtSeen(d.last_seen_at)].filter(Boolean).join(" · ");
-            return `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);"><span><strong>${name}</strong>${mine ? ` <span class="pill ok">máy này</span>` : ""}<br><span class="tiny">${meta}</span></span><strong>${Number(d.display_scale) || 100}%</strong></div>`;
+            const action = revoked
+              ? `<span class="pill">Đã đăng xuất</span>`
+              : `<button class="btn" type="button" data-revoke-device="${escapeHtml(d.id)}" data-device-name="${name}" data-device-mine="${mine ? "1" : ""}" data-device-platform="${escapeHtml(d.platform || "")}" style="padding:4px 10px;color:var(--danger,#e5484d);">Đăng xuất</button>`;
+            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);${revoked ? "opacity:.55;" : ""}"><span><strong>${name}</strong>${mine ? ` <span class="pill ok">máy này</span>` : ""}<br><span class="tiny">${meta}</span></span><span style="display:flex;align-items:center;gap:10px;flex:none;"><strong>${Number(d.display_scale) || 100}%</strong>${action}</span></div>`;
           }).join("");
+          box.querySelectorAll("[data-revoke-device]").forEach((button) => {
+            button.addEventListener("click", async () => {
+              const deviceName = button.dataset.deviceName || "máy này";
+              const mine = button.dataset.deviceMine === "1";
+              const isWeb = button.dataset.devicePlatform === "web";
+              const warning = mine
+                ? `Đăng xuất khỏi "${deviceName}"? Đây là máy bạn đang dùng — bạn sẽ bị đăng xuất ngay tại đây và phải đăng nhập lại.`
+                : isWeb
+                  ? `Đăng xuất "${deviceName}"? Mọi trình duyệt web đang đăng nhập tài khoản này sẽ bị đăng xuất và phải đăng nhập lại.`
+                  : `Đăng xuất từ xa khỏi "${deviceName}"? Máy đó sẽ bị đăng xuất ở lần kết nối tiếp theo và phải đăng nhập lại. Dữ liệu và cài đặt không bị xóa.`;
+              if (!window.confirm(warning)) return;
+              button.disabled = true;
+              button.textContent = "Đang đăng xuất…";
+              try {
+                const result = await api(`/api/devices/${encodeURIComponent(button.dataset.revokeDevice)}/revoke`, { method: "POST" });
+                if (mine || result.loggedOutCurrent) {
+                  // Phiên của chính máy này đã bị hủy — về màn đăng nhập.
+                  await api("/api/auth/logout", { method: "POST" }).catch(() => null);
+                  location.reload();
+                  return;
+                }
+                toast(`Đã đăng xuất "${deviceName}". Máy đó sẽ về màn đăng nhập ở lần kết nối tiếp theo.`);
+                renderDeviceRegistry();
+              } catch (error) {
+                button.disabled = false;
+                button.textContent = "Đăng xuất";
+                showError(error);
+              }
+            });
+          });
         } catch (error) {
           box.innerHTML = `<p class="tiny">Không tải được sổ đăng ký máy từ server (tỉ lệ hiển thị trên máy này vẫn áp bình thường).</p>`;
           console.warn("Tải sổ đăng ký máy thất bại:", error?.error || error?.message || error);
