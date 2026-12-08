@@ -4785,7 +4785,7 @@
             const timeHtml = time ? `<div class="tiny" style="color:var(--muted);margin-top:2px;">${time}</div>` : "";
             const parts = chatAiSplitQuote(m.content);
             const quoteHtml = parts.quote ? `<div style="border-left:3px solid var(--accent, #6ea8fe);background:rgba(127,127,127,.12);border-radius:6px;padding:5px 8px;margin-bottom:6px;font-size:.92em;opacity:.85;white-space:pre-wrap;">${chatAiEsc(parts.quote)}</div>` : "";
-            const bodyHtml = `<div style="white-space:pre-wrap;">${chatAiEsc(parts.body)}</div>`;
+            const bodyHtml = `<div style="white-space:pre-wrap;">${chatAiEsc(parts.body).replace(/(\/api\/files\?path=[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" download>⬇ Tải file</a>')}</div>`;
             const menuBtn = `<button type="button" data-chat-menu="${chatAiEsc(m.id)}" title="Tùy chọn" aria-label="Tùy chọn tin nhắn" style="flex:0 0 auto;background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:2px 4px;">⋯</button>`;
             const menuHtml = chatAiState.menuFor === m.id ? `<div style="position:absolute;top:22px;${m.role === "user" ? "left:0;" : "right:0;"}z-index:5;background:var(--panel);border:1px solid var(--line-2);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.25);padding:4px;min-width:110px;"><button type="button" data-chat-reply="${chatAiEsc(m.id)}" style="display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);cursor:pointer;padding:6px 8px;border-radius:6px;">Trả lời</button></div>` : "";
             if (m.role === "user") return `<div style="align-self:flex-end;max-width:82%;display:flex;flex-direction:column;align-items:flex-end;"><div style="position:relative;display:flex;align-items:flex-start;gap:2px;">${menuBtn}<div style="background:var(--panel-3);border:1px solid var(--line-2);border-radius:14px 14px 4px 14px;padding:8px 12px;">${quoteHtml}${bodyHtml}</div>${menuHtml}</div>${timeHtml}</div>`;
@@ -13200,7 +13200,9 @@
         const project = info.project;
         const parts = info.parts;
         const product = info.product;
-        const rows = PART_DEFS.map((def) => {
+        const extraDefs = [{ key: "script", label: "✍️ Kịch bản" }, { key: "illustrations", label: "🎨 Tranh minh họa" }]
+          .filter((def) => { const pt = parts[def.key] || {}; return (Array.isArray(pt.files) && pt.files.length) || pt.text || pt.status === "waiting"; });
+        const rows = [...extraDefs, ...PART_DEFS].map((def) => {
           const part = parts[def.key] || { status: "todo" };
           // Kết quả Muse đã giao vào dự án (file + text) — xem/tải ngay
           // tại đây, không phải qua chat. File đi qua /api/files (đăng
@@ -13208,8 +13210,10 @@
           const deliveredFiles = Array.isArray(part.files) ? part.files : [];
           const filesHtml = deliveredFiles.length ? `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${deliveredFiles.map((f) => {
             const isImg = String(f.mimeType || "").startsWith("image/");
+            const isVideo = String(f.mimeType || "").startsWith("video/");
+            const isAudio = String(f.mimeType || "").startsWith("audio/");
             const href = fileUrl(f.filePath || "");
-            return `<span style="display:inline-flex;gap:4px;align-items:center;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 ${escapeHtml(f.fileName || "file")}</a><a class="btn" href="${href}" download="${escapeHtml(f.fileName || "file")}" style="text-decoration:none;">⬇ Tải</a></span>`;
+            return `<span style="display:inline-flex;gap:4px;align-items:center;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 ${escapeHtml(f.fileName || "file")}</a><a class="btn" href="${href}" download="${escapeHtml(f.fileName || "file")}" style="text-decoration:none;">⬇ Tải</a></span>`;
           }).join("")}</span>` : "";
           const textHtml = part.text ? `<details style="flex-basis:100%;"><summary class="tiny" style="cursor:pointer;font-weight:700;">📄 Nội dung Muse đã giao — bấm để xem / sao chép</summary><textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea></details>` : "";
           return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
