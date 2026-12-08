@@ -199,6 +199,11 @@ export interface UserSettingsRecord {
    *  mặc định). Cài đặt CHUNG theo tài khoản, đồng bộ mọi máy — khác tỉ lệ
    *  hiển thị vốn riêng từng máy. */
   notif_sound: number;
+  /** Tự lấy số liệu kênh TikTok mỗi ngày (1 = bật) + giờ Asia/Saigon
+   *  "HH:MM" + ngày chạy gần nhất "YYYY-MM-DD" để chạy đúng 1 lần/ngày. */
+  channel_auto_fetch: number;
+  channel_auto_time: string;
+  channel_auto_last_run: string | null;
   /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
    *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
   product_rules: string | null;
@@ -529,6 +534,9 @@ db.exec(`
     client_saved_at INTEGER,
     speech_normalize INTEGER NOT NULL DEFAULT 1,
     notif_sound INTEGER NOT NULL DEFAULT 1,
+    channel_auto_fetch INTEGER NOT NULL DEFAULT 0,
+    channel_auto_time TEXT NOT NULL DEFAULT '07:00',
+    channel_auto_last_run TEXT,
     product_rules TEXT,
     theme_colors TEXT,
     client_prefs TEXT,
@@ -961,6 +969,9 @@ for (const statement of [
   "ALTER TABLE devices ADD COLUMN local_ip TEXT",
   "ALTER TABLE user_settings ADD COLUMN notif_sound INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE user_settings ADD COLUMN client_prefs TEXT",
+  "ALTER TABLE user_settings ADD COLUMN channel_auto_fetch INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE user_settings ADD COLUMN channel_auto_time TEXT NOT NULL DEFAULT '07:00'",
+  "ALTER TABLE user_settings ADD COLUMN channel_auto_last_run TEXT",
 ]) {
   try {
     db.exec(statement);
@@ -1158,6 +1169,9 @@ async function initPostgresMirror() {
         client_saved_at BIGINT,
         speech_normalize INTEGER NOT NULL DEFAULT 1,
         notif_sound INTEGER NOT NULL DEFAULT 1,
+        channel_auto_fetch INTEGER NOT NULL DEFAULT 0,
+        channel_auto_time TEXT NOT NULL DEFAULT '07:00',
+        channel_auto_last_run TEXT,
         product_rules TEXT,
         theme_colors TEXT,
         client_prefs TEXT,
@@ -1553,6 +1567,9 @@ async function initPostgresMirror() {
     { label: "user_settings.speech_normalize", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_normalize INTEGER NOT NULL DEFAULT 1` },
     { label: "user_settings.notif_sound", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS notif_sound INTEGER NOT NULL DEFAULT 1` },
     { label: "user_settings.client_prefs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS client_prefs TEXT` },
+    { label: "user_settings.channel_auto_fetch", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_fetch INTEGER NOT NULL DEFAULT 0` },
+    { label: "user_settings.channel_auto_time", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_time TEXT NOT NULL DEFAULT '07:00'` },
+    { label: "user_settings.channel_auto_last_run", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_last_run TEXT` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
@@ -4174,11 +4191,23 @@ export function getLocalAuth(email: string): LocalAuthRecord | undefined {
 /** Account picker on the login screen — every local account that has ever
  *  set a password or an authenticator, minus the actual secrets. */
 export function listLocalAuthAccounts(): Array<{ email: string; display_name: string; has_password: boolean; has_totp: boolean; picture: string | null }> {
+  // Union of local-login rows AND every known user account: someone who
+  // only ever signed in with Google has no local_auth row, and used to
+  // vanish from the picker after logout ("Chưa có tài khoản nào").
+  // Known users can still sign in with the Gmail code / Google.
   const rows = db.prepare(`
-    SELECT local_auth.email, local_auth.display_name, local_auth.password_hash, local_auth.totp_secret, users.picture
+    SELECT COALESCE(local_auth.email, users.email) AS email,
+           COALESCE(local_auth.display_name, users.name) AS display_name,
+           local_auth.password_hash, local_auth.totp_secret, users.picture
+    FROM users
+    LEFT JOIN local_auth ON local_auth.email = users.email
+    UNION
+    SELECT local_auth.email, local_auth.display_name,
+           local_auth.password_hash, local_auth.totp_secret, NULL
     FROM local_auth
     LEFT JOIN users ON users.email = local_auth.email
-    ORDER BY local_auth.display_name
+    WHERE users.email IS NULL
+    ORDER BY display_name
   `).all() as Array<{ email: string; display_name: string; password_hash: string | null; totp_secret: string | null; picture: string | null }>;
   return rows.map((r) => ({
     email: r.email,
@@ -4414,12 +4443,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "product_rules" | "theme_colors" | "client_prefs">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "product_rules" | "theme_colors" | "client_prefs">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -4436,6 +4465,9 @@ export function updateUserSettings(
     data.client_saved_at === undefined ? (current.client_saved_at ?? null) : data.client_saved_at,
     data.speech_normalize ?? current.speech_normalize ?? 1,
     data.notif_sound ?? current.notif_sound ?? 1,
+    data.channel_auto_fetch ?? current.channel_auto_fetch ?? 0,
+    data.channel_auto_time ?? current.channel_auto_time ?? "07:00",
+    data.channel_auto_last_run === undefined ? (current.channel_auto_last_run ?? null) : data.channel_auto_last_run,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
@@ -4445,6 +4477,11 @@ export function updateUserSettings(
   const updated = getUserSettings(email);
   mirrorUpsert("user_settings", updated as unknown as DbRow, "email");
   return updated;
+}
+
+/** Accounts with daily channel auto-fetch enabled (server scheduler). */
+export function listChannelAutoFetchSettings(): UserSettingsRecord[] {
+  return db.prepare("SELECT * FROM user_settings WHERE channel_auto_fetch = 1").all() as UserSettingsRecord[];
 }
 
 export { DB_PATH };
