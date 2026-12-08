@@ -6501,7 +6501,29 @@
 
       function setUser(user) {
         state.user = user;
-        $("#userButton").textContent = user ? `${user.name || user.email}` : "Chưa đăng nhập";
+        // Batch 2026-12-08: real Google profile photo instead of the
+        // generic person icon / initial letter, in the top-bar profile
+        // button and the account menu header. Falls back to the initial
+        // letter when the account has no picture (e.g. local login).
+        const displayName = user ? (user.name || user.email || "") : "";
+        const initial = (displayName.trim().charAt(0) || "?").toUpperCase();
+        const avatarHtml = user?.picture
+          ? `<img src="${user.picture}" alt="" referrerpolicy="no-referrer" style="width:26px;height:26px;border-radius:50%;object-fit:cover;display:block;" onerror="this.outerHTML='<span style=&quot;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--purple-2,#7c3aed);color:#fff;font-weight:700;font-size:13px;&quot;>${initial}</span>'" />`
+          : `<span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--purple-2,#7c3aed);color:#fff;font-weight:700;font-size:13px;">${user ? initial : "👤"}</span>`;
+        const profileButton = $("#profileButton");
+        if (profileButton) {
+          profileButton.innerHTML = avatarHtml;
+          profileButton.title = user ? `Tài khoản: ${displayName}` : "Tài khoản";
+          profileButton.style.padding = "4px";
+          profileButton.style.borderRadius = "50%";
+          profileButton.style.lineHeight = "0";
+        }
+        const userButton = $("#userButton");
+        if (userButton) {
+          userButton.innerHTML = user
+            ? `<span style="display:inline-flex;align-items:center;gap:8px;">${avatarHtml}<span>${displayName}</span></span>`
+            : "Chưa đăng nhập";
+        }
       }
 
       function setProgress(progress, text) {
@@ -6802,6 +6824,16 @@
         // vẫn bấm đổi nguồn tay sau đó nếu muốn.
         const defaultProvider = mode === "affiliate" ? "Muse" : "gemini";
         $$("#aiProviderPicker button").forEach((b) => b.classList.toggle("active", b.dataset.provider === defaultProvider));
+        // Batch 2026-12-08: Story (content) defaults are 16:9 + the
+        // owner's minan clone voice; Affiliate stays 9:16. A Story
+        // project created with 9:16/Ngoc Huyen defaults caused a wrong-
+        // voice voice job. User can still change both by hand after.
+        const defaultRatio = mode === "affiliate" ? "9:16" : "16:9";
+        $$("#ratioPicker button").forEach((b) => b.classList.toggle("active", b.textContent.trim() === defaultRatio));
+        if (mode !== "affiliate") {
+          const minan = (state.voices || []).find((v) => v.id === "vieneu-minan-admin" && v.status === "ready");
+          if (minan && typeof chooseVoice === "function") chooseVoice(minan.id);
+        }
         syncStyleOptionsForMode(mode);
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
         // Phần việc chỉ áp cho dự án Story (content) — AFF có luồng
@@ -6840,7 +6872,7 @@
           platform: $("#platformPicker .active")?.dataset.platform || "generic",
           contentDuration: $("#durationPicker .active")?.dataset.sec || "120",
           contentDurationCustom: $("#durationCustomSec")?.value || "",
-          ratio: $("#ratioPicker .active")?.textContent.trim() || "9:16",
+          ratio: { ...((prev.ratio && typeof prev.ratio === "object") ? prev.ratio : {}), [mode]: $("#ratioPicker .active")?.textContent.trim() || (mode === "affiliate" ? "9:16" : "16:9") },
           style: { ...(prev.style || {}), [mode]: $("#style")?.value || "" },
           provider: { ...(prev.provider || {}), [mode]: activeAiProvider() },
           language: $("#language")?.value || "Tiếng Việt",
@@ -6860,7 +6892,8 @@
           $("#durationCustomSec").style.display = String(d.contentDuration) === "custom" ? "block" : "none";
         }
         if ($("#durationAutoHint")) $("#durationAutoHint").style.display = String(d.contentDuration) === "auto" ? "block" : "none";
-        if (d.ratio) $$("#ratioPicker button").forEach((b) => b.classList.toggle("active", b.textContent.trim() === d.ratio));
+        const savedRatio = d.ratio && typeof d.ratio === "object" ? d.ratio[mode] : (mode === "affiliate" ? d.ratio : null);
+        if (savedRatio) $$("#ratioPicker button").forEach((b) => b.classList.toggle("active", b.textContent.trim() === savedRatio));
         const styleVal = d.style && d.style[mode];
         if (styleVal && $("#style") && Array.from($("#style").options).some((o) => o.value === styleVal)) $("#style").value = styleVal;
         const providerVal = d.provider && d.provider[mode];
@@ -7239,9 +7272,9 @@
         // is also what's hashed into the TTS cache signature: an unnoticed
         // mismatch there wipes and re-synthesizes every already-generated
         // scene even though nothing was deliberately changed.
-        if ($("#speed") && project.voice_speed != null) $("#speed").value = project.voice_speed;
-        if ($("#pitch") && project.voice_pitch != null) $("#pitch").value = project.voice_pitch;
-        if ($("#volume") && project.voice_volume != null) $("#volume").value = project.voice_volume;
+        if ($("#speed") && project.voice_speed != null) setRangeValue($("#speed"), project.voice_speed);
+        if ($("#pitch") && project.voice_pitch != null) setRangeValue($("#pitch"), project.voice_pitch);
+        if ($("#volume") && project.voice_volume != null) setRangeValue($("#volume"), project.voice_volume);
         updateVoiceSliderLabels();
         syncProjectControls();
         updateCreatePreview();
@@ -9269,6 +9302,7 @@
             </div>
             <div class="bar"><span style="width:${p}%;"></span></div>
             ${updated}
+            ${job?.id && ["queued", "running"].includes(job.status) ? `<div class="top-actions" style="margin-top:8px;"><button class="btn cancel-active-job" data-job-id="${job.id}" type="button">Hủy tạo voice</button></div>` : ""}
           </div>`;
       }
 
@@ -9583,9 +9617,9 @@
           renderAllProjectPickers();
           window.applyCreateDefaults?.();
           const voicePrefs = prefGet("voice", {}) || {};
-          if (voicePrefs.speed && $("#speed")) $("#speed").value = voicePrefs.speed;
-          if (voicePrefs.pitch !== undefined && $("#pitch")) $("#pitch").value = voicePrefs.pitch;
-          if (voicePrefs.volume !== undefined && $("#volume")) $("#volume").value = voicePrefs.volume;
+          if (voicePrefs.speed && $("#speed")) setRangeValue($("#speed"), voicePrefs.speed);
+          if (voicePrefs.pitch !== undefined && $("#pitch")) setRangeValue($("#pitch"), voicePrefs.pitch);
+          if (voicePrefs.volume !== undefined && $("#volume")) setRangeValue($("#volume"), voicePrefs.volume);
           updateVoiceSliderLabels();
           state.previewFit = prefGet("timeline.previewFit", state.previewFit);
           renderRecentProjects();
@@ -9650,7 +9684,11 @@
         const data = await api("/api/voices");
         state.voices = data.voices || [];
         state.selectedVoiceId = data.defaultVoice || "";
-        $("#speed").value = data.defaultSpeed || 1;
+        // Batch 2026-12-08: do not reset the speed slider to the server
+        // default on every load — it clobbered the user's saved 1.10x
+        // back to 1 while the label/pref still said 1.10.
+        const savedSpeed = (prefGet("voice", {}) || {}).speed;
+        if (!savedSpeed) setRangeValue($("#speed"), data.defaultSpeed || 1);
         updateVoiceSliderLabels();
         renderVoices();
         renderDashboard();
@@ -9663,6 +9701,10 @@
       // default so 1.0x/pitch 0/volume 100% reads as "this is the normal
       // setting", not just a number with no reference point.
       function updateVoiceSliderLabels() {
+        // Batch 2026-12-08: label, thumb and fill all derive from the
+        // slider's own value in this one place — repaint fills here so
+        // programmatic restores can never leave them out of sync.
+        ["#speed", "#pitch", "#volume"].forEach((sel) => { const el = $(sel); if (el) paintRange(el); });
         const speed = Number($("#speed")?.value ?? 1);
         const speedEl = $("#speedValue");
         if (speedEl) speedEl.textContent = `${speed.toFixed(2)}x${Math.abs(speed - 1) < 0.001 ? " (bình thường)" : speed < 1 ? " (chậm hơn)" : " (nhanh hơn)"}`;
@@ -10205,6 +10247,19 @@
           }
           if (project) {
             selectProject(project);
+            if (String(item.kind).startsWith("claude_part_")) {
+              // Batch 2026-12-08: bell entry opens the production card
+              // detail (part-by-part progress) for this project.
+              const kind = project.mode === "affiliate" ? "affiliate" : "content";
+              if (typeof productionUi !== "undefined" && productionUi[kind]) {
+                productionUi[kind].selectedId = project.id;
+                productionUi[kind].filter = "all";
+                productionUi[kind].search = "";
+              }
+              switchPage(kind === "affiliate" ? "aff-projects" : "story-projects");
+              if (typeof paintProductionList === "function") paintProductionList(kind);
+              return;
+            }
             switchPage(String(item.kind).startsWith("render_") ? "export" : "script");
             return;
           }
@@ -10482,7 +10537,7 @@
         if (e.target.tagName !== "BUTTON") return;
         $$("#affiliateVoiceSpeedChips button").forEach((b) => b.classList.toggle("active", b === e.target));
         // Đồng bộ thanh tốc độ màn Giọng đọc để lúc tạo voice khớp lựa chọn.
-        if ($("#speed")) { $("#speed").value = e.target.dataset.speed; updateVoiceSliderLabels(); }
+        if ($("#speed")) { setRangeValue($("#speed"), e.target.dataset.speed); updateVoiceSliderLabels(); }
         updateAffiliateVoiceSpeedHint();
         captureCreateDefaults();
       });
@@ -12514,7 +12569,7 @@
           const part = parts[def.key] || { status: "todo" };
           return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
               <span style="min-width:150px;font-weight:600;">${def.label}</span>${partStatusPill(part.status)}
-              ${part.note ? `<span class="tiny" style="color:#dc2626;">${escapeHtml(part.note)}</span>` : ""}
+              ${part.note ? `<span class="tiny" style="color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}${part.updatedAt ? ` · ${formatDateTime(part.updatedAt)}` : ""}</span>` : ""}
               <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="doing">Đang làm</button>
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="waiting">Chờ duyệt</button>
@@ -13389,6 +13444,12 @@
       }
       // Starts voice for exactly 1 project and polls ITS OWN job until it
       // finishes, updating that project's own result row only.
+      // Batch 2026-12-08: returns { ok, error, cancelled } so the row
+      // shows the REAL server error instead of a generic failure line,
+      // and tracks the running job id so the row's Cancel button can
+      // stop it (partial work is discarded server-side; creating again
+      // starts fresh).
+      const bulkVoiceRunningJobs = new Map();
       async function runBulkVoiceJobForProject(project, voiceConfig) {
         const rowStatus = () => document.querySelector(`[data-bulk-voice-result-status="${project.id}"]`);
         try {
@@ -13400,24 +13461,59 @@
           const endpoint = project.content_queue_row ? `/api/projects/${project.id}/approve-content` : `/api/projects/${project.id}/audio`;
           const data = await api(endpoint, { method: "POST" });
           const jobId = data.job?.id;
-          if (!jobId) return true;
+          if (!jobId) return { ok: true };
+          bulkVoiceRunningJobs.set(project.id, jobId);
           while (true) {
             await new Promise((resolve) => setTimeout(resolve, 2500));
             const job = (await api(`/api/render-jobs/${jobId}`)).job;
-            if (["completed", "failed", "cancelled"].includes(job.status)) return job.status === "completed";
+            if (job.status === "completed") return { ok: true };
+            if (job.status === "cancelled") return { ok: false, cancelled: true };
+            if (job.status === "failed") return { ok: false, error: job.error_message || "Job tạo voice thất bại (server không ghi lý do)." };
             if (rowStatus()) rowStatus().textContent = `⏳ ${job.current_step || "Đang xử lý"} (${job.progress || 0}%)`;
           }
         } catch (error) {
-          if (rowStatus()) rowStatus().textContent = `❌ ${error?.error || error?.message || "Lỗi"}`;
-          return false;
+          return { ok: false, error: error?.error || error?.message || "Lỗi không rõ khi tạo voice." };
+        } finally {
+          bulkVoiceRunningJobs.delete(project.id);
         }
       }
 
       function bulkVoiceResultRowHtml(project) {
-        return `<div class="asset-row" data-bulk-voice-result="${project.id}"><div><strong>${projectDisplayLabel(project)}</strong><p class="tiny" data-bulk-voice-result-status="${project.id}">⏳ Đang bắt đầu...</p></div></div>`;
+        return `<div class="asset-row" data-bulk-voice-result="${project.id}"><div><strong>${projectDisplayLabel(project)}</strong><p class="tiny" data-bulk-voice-result-status="${project.id}">⏳ Đang bắt đầu...</p></div><div class="field-stack"><button class="btn cancel-bulk-voice" data-project-id="${project.id}" type="button">Hủy tạo voice</button></div></div>`;
       }
 
-      $("#bulkVoiceResultsList")?.addEventListener("click", (event) => {
+      // Batch 2026-12-08: Cancel button inside the MP3 progress box.
+      document.addEventListener("click", async (event) => {
+        const btn = event.target.closest?.(".cancel-active-job");
+        if (!btn) return;
+        btn.disabled = true;
+        btn.textContent = "Đang hủy...";
+        try {
+          await api(`/api/render-jobs/${btn.dataset.jobId}/cancel`, { method: "POST" });
+          toast("Đã hủy tạo voice — phần dở dang đã bỏ, bấm Tạo lại để chạy mới.");
+          if (state.pollTimer) clearInterval(state.pollTimer);
+          await loadProjects();
+          renderVoiceOutputs();
+        } catch (error) {
+          showError(error);
+          btn.disabled = false;
+          btn.textContent = "Hủy tạo voice";
+        }
+      });
+      $("#bulkVoiceResultsList")?.addEventListener("click", async (event) => {
+        if (event.target.classList.contains("cancel-bulk-voice")) {
+          const projectId = event.target.dataset.projectId;
+          const jobId = bulkVoiceRunningJobs.get(projectId);
+          event.target.disabled = true;
+          event.target.textContent = "Đang hủy...";
+          try {
+            if (jobId) await api(`/api/render-jobs/${jobId}/cancel`, { method: "POST" });
+            toast("Đã hủy tạo voice — phần dở dang đã bỏ, bấm Tạo lại để chạy mới.");
+          } catch (error) {
+            showError(error);
+          }
+          return;
+        }
         if (!event.target.classList.contains("open-bulk-voice-edit")) return;
         const project = state.projects.find((p) => p.id === event.target.dataset.projectId);
         if (!project) return;
@@ -13438,15 +13534,17 @@
         const resultsList = $("#bulkVoiceResultsList");
         if (resultsList) resultsList.innerHTML = projects.map(bulkVoiceResultRowHtml).join("");
         await Promise.all(projects.map(async (project) => {
-          const ok = await runBulkVoiceJobForProject(project, voiceConfig);
+          const result = await runBulkVoiceJobForProject(project, voiceConfig);
           const row = document.querySelector(`[data-bulk-voice-result="${project.id}"]`);
           if (!row) return;
-          if (ok) {
+          if (result.ok) {
             const assets = (await api(`/api/projects/${project.id}/assets`)).assets || [];
             const audio = assets.filter((a) => a.type === "audio").slice(-1)[0];
             row.innerHTML = `<div><strong>${projectDisplayLabel(project)}</strong>${audio ? `<audio controls src="${fileUrl(audio.file_path)}" style="width:100%;margin-top:8px;"></audio>` : '<p class="tiny">Xong nhưng không tìm thấy file MP3.</p>'}</div><div class="field-stack"><button class="btn open-bulk-voice-edit" data-project-id="${project.id}" type="button">Mở Edit video với voice này</button></div>`;
+          } else if (result.cancelled) {
+            row.innerHTML = `<div><strong>${projectDisplayLabel(project)}</strong><p class="tiny">⏹ Đã hủy tạo voice — chưa tạo voice MP3 cho dự án này. Bấm “Tạo voice MP3 từ kịch bản” để chạy mới.</p></div>`;
           } else {
-            row.innerHTML = `<div><strong>${projectDisplayLabel(project)}</strong><p class="tiny">❌ Lỗi khi tạo voice cho dự án này.</p></div>`;
+            row.innerHTML = `<div><strong>${projectDisplayLabel(project)}</strong><p class="tiny">❌ ${result.error || "Lỗi khi tạo voice cho dự án này."}</p></div>`;
           }
         }));
         button.disabled = false;
