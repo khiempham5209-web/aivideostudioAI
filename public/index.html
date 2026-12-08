@@ -2643,6 +2643,7 @@
             <div class="segmented" id="localAuthMethodTabs" style="margin-bottom:14px;">
               <button type="button" class="active" data-method="password">Mật khẩu</button>
               <button type="button" data-method="totp">Mã QR / Authenticator</button>
+              <button type="button" data-method="email">Gửi mã về Gmail</button>
             </div>
             <div class="field-stack" id="localAuthPasswordView">
               <input id="localAuthPasswordInput" type="password" placeholder="Nhập mật khẩu" autocomplete="current-password" />
@@ -2652,6 +2653,12 @@
               <p class="tiny">Mở app Authenticator (Google Authenticator/Authy...), nhập mã 6 số hiện tại.</p>
               <input id="localAuthTotpInput" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
               <button class="btn primary" id="localAuthTotpSubmit" type="button">Đăng nhập</button>
+            </div>
+            <div class="field-stack" id="localAuthEmailView" style="display:none;">
+              <p class="tiny">Bấm gửi, mã 6 số sẽ về Gmail của tài khoản này, hiệu lực 10 phút.</p>
+              <button class="btn" id="localAuthEmailSend" type="button">Gửi mã về Gmail</button>
+              <input id="localAuthEmailInput" type="text" inputmode="numeric" maxlength="6" placeholder="Nhập mã trong email" />
+              <button class="btn primary" id="localAuthEmailSubmit" type="button">Đăng nhập</button>
             </div>
             <p class="tiny muted" style="margin-top:14px;text-align:center;">
               Quên mật khẩu / mất mã QR? <a href="#" id="localAuthResetLink" style="color:inherit;text-decoration:underline;">Đặt lại tại đây</a>
@@ -6371,6 +6378,7 @@
         $$("#localAuthMethodTabs button").forEach((b) => b.classList.toggle("active", b.dataset.method === method));
         $("#localAuthPasswordView").style.display = method === "password" ? "grid" : "none";
         $("#localAuthTotpView").style.display = method === "totp" ? "grid" : "none";
+        $("#localAuthEmailView").style.display = method === "email" ? "grid" : "none";
         // Focusing right after toggling `display` from none can be flaky in
         // some browsers (the element isn't reliably focusable until the
         // next paint) — a 0ms timeout pushes the focus() call to right
@@ -6379,7 +6387,7 @@
         // cursor nowhere, so typing a code/password needs an extra click
         // into the field first — reported directly by a real user as
         // wanting to just type the 6-digit code straight away.
-        const input = method === "password" ? $("#localAuthPasswordInput") : $("#localAuthTotpInput");
+        const input = method === "password" ? $("#localAuthPasswordInput") : method === "email" ? $("#localAuthEmailInput") : $("#localAuthTotpInput");
         setTimeout(() => input?.focus(), 0);
       }
 
@@ -6418,14 +6426,32 @@
         try {
           const body = method === "password"
             ? { email, password: $("#localAuthPasswordInput").value }
-            : { email, code: $("#localAuthTotpInput").value };
-          const endpoint = method === "password" ? "/api/auth/local/login-password" : "/api/auth/local/login-totp";
+            : method === "email"
+              ? { email, code: $("#localAuthEmailInput").value }
+              : { email, code: $("#localAuthTotpInput").value };
+          const endpoint = method === "password" ? "/api/auth/local/login-password" : method === "email" ? "/api/auth/local/login-email-code" : "/api/auth/local/login-totp";
           await api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
           location.reload();
         } catch (error) {
           $("#loginHint").textContent = error?.error || error?.message || "Đăng nhập thất bại.";
         }
       }
+      $("#localAuthEmailSend")?.addEventListener("click", async () => {
+        const email = $("#localAccountAuthView").dataset.email;
+        const button = $("#localAuthEmailSend");
+        button.disabled = true;
+        try {
+          const data = await api("/api/auth/local/send-email-code", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+          $("#loginHint").textContent = data.message || "Đã gửi mã về Gmail.";
+          $("#localAuthEmailInput").focus();
+        } catch (error) {
+          $("#loginHint").textContent = error?.error || error?.message || "Không gửi được mã.";
+        } finally {
+          setTimeout(() => { button.disabled = false; }, 60000);
+        }
+      });
+      $("#localAuthEmailSubmit")?.addEventListener("click", () => submitLocalLogin("email"));
+      $("#localAuthEmailInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") submitLocalLogin("email"); });
       $("#localAuthPasswordSubmit")?.addEventListener("click", () => submitLocalLogin("password"));
       $("#localAuthTotpSubmit")?.addEventListener("click", () => submitLocalLogin("totp"));
       $("#localAuthPasswordInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") submitLocalLogin("password"); });
@@ -6450,7 +6476,7 @@
         const email = $("#localAccountAuthView").dataset.email;
         const displayName = $("#localAuthEmailLabel").textContent;
         const activeMethod = $("#localAuthMethodTabs button.active")?.dataset.method || "password";
-        openResetView(email, displayName, activeMethod);
+        openResetView(email, displayName, activeMethod === "email" ? "password" : activeMethod);
       });
 
       // Guards against exactly the typo that once split one person's data
