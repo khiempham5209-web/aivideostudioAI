@@ -2341,6 +2341,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
     }, 15000);
     try {
       if (isCancelled()) return;
+      setProjectPartAuto(projectId, "video", "doing", "Đang render video");
       updateProject(projectId, { status: "generating_script", error_message: null });
       updateRenderJob(jobId, {
         status: "running",
@@ -2416,8 +2417,10 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         audio_path: paths.audio,
         finished_at: new Date().toISOString(),
       });
+      setProjectPartAuto(projectId, "video", "waiting", "Video đã render xong — chờ duyệt");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      setProjectPartAuto(projectId, "video", "error", `Render video lỗi: ${message}`.slice(0, 300));
       updateProject(projectId, {
         status: "failed",
         error_message: message,
@@ -2440,6 +2443,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
     const isCancelled = () => getRenderJob(jobId)?.status === "cancelled";
     try {
       if (isCancelled()) return;
+      setProjectPartAuto(projectId, "video", "doing", "Đang ghép/render video từ timeline");
       updateProject(projectId, { status: "rendering", error_message: null });
       updateRenderJob(jobId, {
         status: "running",
@@ -2484,8 +2488,10 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
         audio_path: paths.audio,
         finished_at: new Date().toISOString(),
       });
+      setProjectPartAuto(projectId, "video", "waiting", "Video đã ghép xong — chờ duyệt");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      setProjectPartAuto(projectId, "video", "error", `Ghép video lỗi: ${message}`.slice(0, 300));
       updateProject(projectId, { status: "failed", error_message: message });
       updateRenderJob(jobId, {
         status: "failed",
@@ -2541,6 +2547,7 @@ function startAudioJob(projectId: string, jobId: string) {
       }
     }, 15000);
     try {
+      setProjectPartAuto(projectId, "voice", "doing", "Đang tạo voice trên exe");
       updateRenderJob(jobId, {
         status: "running",
         current_step: "Preparing edited script",
@@ -2585,9 +2592,11 @@ function startAudioJob(projectId: string, jobId: string) {
       const localPaths = await copyResultToSaveRoot(project.owner_email, projectId, resultPaths(generated.outputDir));
       const audioInfo = await stat(localPaths.audio).catch(() => null);
       const paths = await publishResultPaths(project.owner_email, projectId, resultPaths(generated.outputDir));
+      let voiceAsset: ReturnType<typeof createAsset> | undefined;
+      let voiceDuration: number | undefined;
       if (audioInfo?.isFile()) {
-        const duration = await getDurationSec(localPaths.audio).catch(() => undefined);
-        createAsset({
+        voiceDuration = await getDurationSec(localPaths.audio).catch(() => undefined);
+        voiceAsset = createAsset({
           projectId,
           type: "audio",
           fileName: `voiceover-${timestampForPath()}.mp3`,
@@ -2595,9 +2604,25 @@ function startAudioJob(projectId: string, jobId: string) {
           filePath: paths.audio,
           localPath: localPaths.audio,
           fileSize: audioInfo.size,
-          duration,
+          duration: voiceDuration,
         });
       }
+      // Voice done stamps itself (owner 2026-12-09) with the MP3 attached
+      // so the project card can play/download it in place.
+      setProjectPartAuto(
+        projectId,
+        "voice",
+        "done",
+        voiceDuration ? `Voice xong · ${Math.floor(voiceDuration / 60)}:${String(Math.round(voiceDuration % 60)).padStart(2, "0")}` : "Voice xong",
+        voiceAsset ? [{
+          assetId: voiceAsset.id,
+          fileName: voiceAsset.file_name,
+          mimeType: voiceAsset.mime_type,
+          filePath: voiceAsset.file_path,
+          fileSize: voiceAsset.file_size,
+          deliveredAt: new Date().toISOString(),
+        }] : undefined,
+      );
       updateRenderJob(jobId, {
         status: "completed",
         progress: 100,
@@ -2610,6 +2635,7 @@ function startAudioJob(projectId: string, jobId: string) {
     } catch (error) {
       clearInterval(watchdog);
       const message = error instanceof Error ? error.message : String(error);
+      setProjectPartAuto(projectId, "voice", "error", `Tạo voice lỗi: ${message}`.slice(0, 300));
       console.error(`[voice-job ${jobId}] failed: ${message}`);
       updateRenderJob(jobId, {
         status: "failed",
@@ -2698,6 +2724,39 @@ function stampProjectWorkConfig(projectId: string, config: Record<string, string
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
   parts.workConfig = config;
   updateProjectParts(projectId, JSON.stringify(parts));
+}
+
+/** Auto part status (owner, 2026-12-09): the card must tell the truth
+ *  without anyone flipping pills by hand — voice job running/done/failed
+ *  and video render/assembly running/done/failed stamp parts_json
+ *  themselves. Delivered files/text already on the part are preserved;
+ *  `files` (when given) replaces the part's file list so the card can
+ *  play/download the result in place. */
+function setProjectPartAuto(
+  projectId: string,
+  part: string,
+  status: "doing" | "waiting" | "done" | "error",
+  note: string,
+  files?: Array<Record<string, unknown>>,
+) {
+  try {
+    const project = getProject(projectId);
+    if (!project) return;
+    let parts: Record<string, unknown> = {};
+    try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+    const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+    parts[part] = {
+      ...prev,
+      status,
+      note,
+      ...(files ? { files } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    updateProjectParts(projectId, JSON.stringify(parts));
+    emitDesktopDataChanged();
+  } catch (error) {
+    console.error("Auto part status failed:", error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
@@ -5989,6 +6048,56 @@ async function handlePullPartFilesLocal(req: IncomingMessage, res: ServerRespons
   sendJson(res, failed.length ? 207 : 200, { ok: !failed.length, pulled, skipped, failed });
 }
 
+/** Muse fetches project files it needs for production (owner,
+ *  2026-12-09: the exe voice MP3 already sits on R2, but /api/files is
+ *  session-guarded so the bridge got 401 and assembly stalled silent).
+ *  GET /api/bridge/projects/:id/assets — asset metadata + latest job
+ *  paths. GET /api/bridge/projects/:id/assets/:assetId/download —
+ *  { url } short-lived signed R2 URL (asset must belong to the project;
+ *  "latest-audio"/"latest-video" resolve to the newest asset of that
+ *  type). Local-only files return 409 with the path, never bytes. */
+async function handleBridgeProjectAssets(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getProject(projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const assets = listAssets(projectId).map((a) => ({
+    id: a.id, type: a.type, fileName: a.file_name, mimeType: a.mime_type,
+    filePath: a.file_path, fileSize: a.file_size, duration: a.duration,
+    createdAt: a.created_at, onR2: a.file_path.startsWith("r2://"),
+  }));
+  const job = getLatestJobForProject(projectId);
+  sendJson(res, 200, {
+    ok: true,
+    project: { id: project.id, title: project.title, ownerEmail: project.owner_email },
+    assets,
+    latestJob: job ? { id: job.id, status: job.status, audioPath: job.audio_path, videoPath: job.video_path, finishedAt: job.finished_at } : null,
+  });
+}
+
+async function handleBridgeAssetDownload(req: IncomingMessage, res: ServerResponse, projectId: string, assetRef: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getProject(projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const assets = listAssets(projectId);
+  const asset = assetRef === "latest-audio" || assetRef === "latest-video"
+    ? assets.filter((a) => a.type === assetRef.slice(7)).sort((x, y) => y.created_at.localeCompare(x.created_at))[0]
+    : assets.find((a) => a.id === assetRef);
+  if (!asset) { sendJson(res, 404, { error: "Asset not found in this project" }); return; }
+  if (!asset.file_path.startsWith("r2://")) {
+    sendJson(res, 409, { error: "File chỉ có trên máy exe, chưa lên R2", filePath: asset.file_path });
+    return;
+  }
+  const url = await signedR2Url(asset.file_path, 900, asset.file_name);
+  sendJson(res, 200, {
+    ok: true,
+    asset: { id: asset.id, type: asset.type, fileName: asset.file_name, mimeType: asset.mime_type, fileSize: asset.file_size, duration: asset.duration },
+    url,
+    expiresInSec: 900,
+  });
+}
+
 async function handleBridgeProjectScript(req: IncomingMessage, res: ServerResponse, projectId: string) {
   if (!(await requireBridgeToken(req, res))) return;
   // The project may have been created in the desktop exe and only exist
@@ -8195,6 +8304,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    const bridgeAssetsMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/assets$/);
+    if (req.method === "GET" && bridgeAssetsMatch) {
+      await handleBridgeProjectAssets(req, res, bridgeAssetsMatch[1]);
+      return;
+    }
+
+    const bridgeAssetDownloadMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/assets\/([^/]+)\/download$/);
+    if (req.method === "GET" && bridgeAssetDownloadMatch) {
+      await handleBridgeAssetDownload(req, res, bridgeAssetDownloadMatch[1], decodeURIComponent(bridgeAssetDownloadMatch[2]));
+      return;
+    }
+
     const bridgeProjectScriptMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/script$/);
     if (req.method === "POST" && bridgeProjectScriptMatch) {
       await handleBridgeProjectScript(req, res, bridgeProjectScriptMatch[1]);
@@ -8408,8 +8529,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         projects: listProjects(user.email).map((project) => {
           const scenes = listScenes(project.id);
           const wordCount = scenes.reduce((sum, s) => sum + s.voice_text.trim().split(/\s+/).filter(Boolean).length, 0);
+          const voiceAsset = listAssets(project.id)
+            .filter((a) => a.type === "audio")
+            .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
           return {
             ...project,
+            // Newest voice MP3 so the project card's Voice row can
+            // play/download in place even for projects voiced before
+            // parts.voice.files existed (owner 2026-12-09).
+            voiceAsset: voiceAsset ? {
+              assetId: voiceAsset.id, fileName: voiceAsset.file_name,
+              mimeType: voiceAsset.mime_type, filePath: voiceAsset.file_path,
+              fileSize: voiceAsset.file_size, duration: voiceAsset.duration,
+            } : null,
             latestJob: getLatestJobForProject(project.id),
             sceneCount: scenes.length,
             wordCount,
