@@ -2463,7 +2463,6 @@
       .editor-toolbar { display:flex; gap:8px; flex-wrap:wrap; padding:10px 12px; border-bottom:1px solid var(--line); }
       .track-tools { display:flex; gap:5px; align-items:center; }
       .track-tools button { min-height:26px; padding:0 7px; font-size:11px; }
-      .ai-edit-card { border:1px solid color-mix(in srgb, var(--accent-light) 50%, transparent); background:linear-gradient(135deg,var(--accent-soft),rgba(34,211,238,.07)); }
       .screen-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
       .template-card { overflow:hidden; }
       .template-cover { min-height:150px; border-radius:8px; background:var(--art,linear-gradient(135deg,#1d4ed8,var(--accent))); display:flex; align-items:end; padding:12px; }
@@ -2494,6 +2493,15 @@
         #timeline .edit-head-actions { width:100%; margin-left:0; justify-content:flex-start; }
         #timeline .edit-head-actions .btn { flex:1 1 auto; width:auto; min-height:44px; }
       }
+      /* AI Edit settings: small gear beside AI Optimize, popover anchored
+         to it. Replaces the old full-width AI Auto Edit panel. */
+      .ai-edit-gear-wrap { position:relative; flex:none; }
+      #timeline .edit-head-actions .ai-edit-gear { width:40px; padding:8px 0; font-size:17px; line-height:1; }
+      .ai-edit-popover { position:absolute; right:0; top:calc(100% + 8px); z-index:60; width:min(340px,86vw); padding:16px; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--text); box-shadow:0 18px 40px rgba(0,0,0,.28); }
+      .ai-edit-popover[hidden] { display:none; }
+      .ai-edit-popover h4 { margin:0; font-size:15px; }
+      .ai-edit-popover .ai-check-grid { grid-template-columns:1fr; gap:8px; margin-top:12px; }
+      @media (max-width:860px) { .ai-edit-popover { right:auto; left:0; } }
       .timeline-v3 { position:relative; width:100%; max-width:100%; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); color:var(--text); margin-top:12px; }
       .timeline-inner { position:relative; min-width:100%; }
       .timeline-tools-v3 { position:sticky; left:0; z-index:8; display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
@@ -2570,9 +2578,6 @@
       .ai-check:has(input:checked) { border-color:color-mix(in srgb, var(--accent-light) 60%, transparent); background:linear-gradient(135deg,color-mix(in srgb, var(--accent) 18%, transparent),rgba(34,211,238,.08)); color:var(--text); }
       .ai-check input[type="checkbox"] { width:16px; height:16px; flex:0 0 16px; accent-color:var(--accent-light); }
       .ai-check .ai-check-icon { font-size:15px; flex:0 0 auto; }
-      .ai-edit-head { display:flex; justify-content:space-between; gap:14px; align-items:center; flex-wrap:wrap; }
-      #aiAutoEditCard summary::-webkit-details-marker { display:none; }
-      .ai-edit-head h4 { margin:0; font-size:15px; }
       .source-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
       .source-card { min-height:150px; padding:15px; border:1px solid var(--line); border-radius:10px; background:linear-gradient(180deg,var(--panel),color-mix(in srgb, var(--panel) 88%, black)); }
       .source-card strong { display:block; margin:10px 0 6px; }
@@ -3686,24 +3691,20 @@
         <section class="page" id="timeline">
           <div class="page-head">
             <div><h2>Edit video V3</h2><p class="muted">Editor hoàn chỉnh: asset browser, preview, inspector động, waveform, playhead, nhiều track và AI tối ưu timeline.</p></div>
-            <div class="edit-head-actions"><button class="btn" id="timelineUndoButton" type="button">↶ Undo</button><button class="btn" id="timelineRedoButton" type="button">↷ Redo</button><button class="btn primary" id="aiAutoEditButton">✨ AI Optimize Timeline</button><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
+            <div class="edit-head-actions"><button class="btn" id="timelineUndoButton" type="button">↶ Undo</button><button class="btn" id="timelineRedoButton" type="button">↷ Redo</button><button class="btn primary" id="aiAutoEditButton">✨ AI Optimize Timeline</button><span class="ai-edit-gear-wrap"><button class="btn ai-edit-gear" id="aiEditSettingsButton" type="button" title="Cài đặt AI Edit" aria-label="Cài đặt AI Edit" aria-haspopup="true" aria-expanded="false">⚙️</button><div class="ai-edit-popover" id="aiEditSettingsPopover" hidden>
+                <h4>✨ Cài đặt AI Edit</h4>
+                <p class="tiny" style="margin-top:4px;">Chọn việc AI làm khi bấm AI Optimize Timeline.</p>
+                <div class="ai-check-grid">
+                  <label class="ai-check"><input type="checkbox" data-ai-edit-opt="syncSubtitle" checked><span class="ai-check-icon">📝</span> Sync subtitle</label>
+                  <label class="ai-check"><input type="checkbox" data-ai-edit-opt="autoCut" checked><span class="ai-check-icon">✂️</span> Auto cut</label>
+                  <label class="ai-check"><input type="checkbox" data-ai-edit-opt="removeSilence" checked><span class="ai-check-icon">🔇</span> Remove silence</label>
+                  <label class="ai-check"><input type="checkbox" data-ai-edit-opt="matchVoice" checked><span class="ai-check-icon">🎙</span> Match voice</label>
+                  <label class="ai-check"><input type="checkbox" data-ai-edit-opt="autoTransition" checked><span class="ai-check-icon">🔀</span> Auto transition</label>
+                  <label class="ai-check"><input type="checkbox" data-ai-edit-opt="musicDucking" checked><span class="ai-check-icon">🎚</span> Music ducking</label>
+                </div>
+                <p class="tiny" style="margin-top:12px;">Lưu tự động theo tài khoản. Các tùy chọn này sẽ áp dụng khi plan AI edit được nối logic — hiện AI Optimize vẫn xếp video/voice/phụ đề nối tiếp, chưa dùng các ô tích này.</p>
+              </div></span><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
           </div>
-          <details class="panel ai-edit-card" id="aiAutoEditCard" style="margin-bottom:12px;">
-            <summary class="ai-edit-head" style="cursor:pointer;list-style:none;padding:14px 16px;">
-              <div><h4 style="display:inline;">✨ AI Auto Edit</h4><p class="tiny" style="margin-top:5px;">Tự chia scene, khớp voice, xóa khoảng lặng, crop đúng tỷ lệ, sinh subtitle, thêm transition và ducking nhạc nền. Bấm để ẩn/hiện.</p></div>
-              <span class="pill ok">Project ready</span>
-            </summary>
-            <div class="panel-body" style="padding-top:0;">
-              <div class="ai-check-grid">
-                <label class="ai-check"><input type="checkbox" checked><span class="ai-check-icon">📝</span> Sync subtitle</label>
-                <label class="ai-check"><input type="checkbox" checked><span class="ai-check-icon">✂️</span> Auto cut</label>
-                <label class="ai-check"><input type="checkbox" checked><span class="ai-check-icon">🔇</span> Remove silence</label>
-                <label class="ai-check"><input type="checkbox" checked><span class="ai-check-icon">🎙</span> Match voice</label>
-                <label class="ai-check"><input type="checkbox" checked><span class="ai-check-icon">🔀</span> Auto transition</label>
-                <label class="ai-check"><input type="checkbox" checked><span class="ai-check-icon">🎚</span> Music ducking</label>
-              </div>
-            </div>
-          </details>
           <div class="editor-shell">
             <section class="panel editor-side"><div class="side-scroll"><div class="panel-head"><div><h3>🎛️ Thư viện &amp; Thuộc tính</h3><p class="tiny">Chèn nhanh vào timeline và chỉnh clip đang chọn — cùng một chỗ.</p></div><span class="pill ok" id="clipInspectorBadge">Chưa chọn clip</span></div><div class="side-tabs"><button type="button" class="lib-tab side-tab active" id="sideTabLibrary">📚 Thư viện</button><button type="button" class="lib-tab side-tab" id="sideTabInspector">🎛️ Thuộc tính clip</button><span class="tiny" id="inspDirtyDot" style="display:none;color:#f59e0b;font-weight:700;">● chưa lưu — bấm Áp dụng để lưu</span></div><div id="sidePageLibrary"><div class="panel-body field-stack">
               <div class="lib-tabs"><button type="button" class="lib-tab active" data-lib-tab="media">📁 Media</button><button type="button" class="lib-tab" data-lib-tab="text">✍️ Chữ</button><button type="button" class="lib-tab" data-lib-tab="transition">🔀 Chuyển cảnh</button><button type="button" class="lib-tab" data-lib-tab="sticker">😀 Sticker</button><button type="button" class="lib-tab" data-lib-tab="sfx">🔊 SFX</button><button type="button" class="lib-tab" data-lib-tab="templates">🧩 Mẫu</button></div>
@@ -5061,7 +5062,7 @@
           $("#voicePageProjectSelect")?.insertAdjacentHTML("afterend", `<div class="project-picker-row" id="voiceProjectPicker"></div>`);
         }
         if (!$("#timelineProjectSelect")) {
-          document.querySelector("#timeline .ai-edit-card")?.insertAdjacentHTML("beforebegin", `<div class="panel" style="margin-bottom:12px;"><div class="panel-body field-stack"><label for="timelineProjectSelect">Dự án đang chỉnh sửa</label><select id="timelineProjectSelect"><option value="">Chọn dự án để thao tác</option></select></div></div>`);
+          document.querySelector("#timeline .editor-shell")?.insertAdjacentHTML("beforebegin", `<div class="panel" style="margin-bottom:12px;"><div class="panel-body field-stack"><label for="timelineProjectSelect">Dự án đang chỉnh sửa</label><select id="timelineProjectSelect"><option value="">Chọn dự án để thao tác</option></select></div></div>`);
           $("#timelineProjectSelect")?.addEventListener("change", () => {
             if (!$("#timelineProjectSelect").value) return clearProjectSelection();
             const project = state.projects.find((p) => p.id === $("#timelineProjectSelect").value);
@@ -14258,6 +14259,32 @@
       $("#refreshOutputsButton")?.addEventListener("click", () => loadJobs().catch(showError));
       $("#refreshHistoryButton")?.addEventListener("click", () => loadHistory().catch(showError));
       $("#aiAutoEditButton")?.addEventListener("click", runAiAutoEdit);
+      // Cài đặt AI Edit (bánh răng cạnh AI Optimize): 6 tùy chọn lưu theo
+      // tài khoản qua client prefs. CHƯA nối vào runAiAutoEdit — sẽ áp
+      // dụng khi plan AI edit được triển khai, không giả vờ đã chạy.
+      (function wireAiEditSettings() {
+        const gear = $("#aiEditSettingsButton");
+        const pop = $("#aiEditSettingsPopover");
+        if (!gear || !pop) return;
+        const boxes = [...pop.querySelectorAll("[data-ai-edit-opt]")];
+        const applySaved = () => {
+          const saved = prefGet("aiEdit", {}) || {};
+          boxes.forEach((b) => { b.checked = saved[b.dataset.aiEditOpt] !== false; });
+        };
+        const close = () => { pop.hidden = true; gear.setAttribute("aria-expanded", "false"); };
+        gear.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (pop.hidden) { applySaved(); pop.hidden = false; gear.setAttribute("aria-expanded", "true"); }
+          else close();
+        });
+        boxes.forEach((b) => b.addEventListener("change", () => {
+          const opts = {};
+          boxes.forEach((x) => { opts[x.dataset.aiEditOpt] = x.checked; });
+          prefSet("aiEdit", opts);
+        }));
+        document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target)) close(); });
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) close(); });
+      })();
       $("#renderTimelineButton")?.addEventListener("click", async () => {
         if (!state.activeProjectId) return toast("Hãy chọn dự án trước.");
         if (!(state.timelineClips || []).length) return toast("Timeline chưa có clip nào để render.");
