@@ -4888,7 +4888,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     if (project) {
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-      parts.script = { status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      parts.script = { ...(parts.script as object ?? {}), status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
       updateProjectParts(project.id, JSON.stringify(parts));
     }
   }
@@ -4906,11 +4906,12 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
       const cfg = sanitizeWorkConfig(parts.workConfig);
       const waiting = { status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
-      if (cfg.script === "Muse") parts.script = { ...waiting };
-      if (cfg.illustrations === "Muse") parts.illustrations = { ...waiting };
-      if (cfg.thumbnail === "Muse") parts.thumbnail = { ...waiting };
-      if (cfg.metadata === "Muse") { parts.title = { ...waiting }; parts.tags = { ...waiting }; }
-      if (cfg.video === "Muse") parts.video = { ...waiting };
+      const keep = (k: string) => ({ ...((parts[k] as object) ?? {}), ...waiting });
+      if (cfg.script === "Muse") parts.script = keep("script");
+      if (cfg.illustrations === "Muse") parts.illustrations = keep("illustrations");
+      if (cfg.thumbnail === "Muse") parts.thumbnail = keep("thumbnail");
+      if (cfg.metadata === "Muse") { parts.title = keep("title"); parts.tags = keep("tags"); }
+      if (cfg.video === "Muse") parts.video = keep("video");
       updateProjectParts(project.id, JSON.stringify(parts));
     }
   }
@@ -5317,6 +5318,61 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
   sendJson(res, 200, { ok: true, requests: listPendingClaudeRequests() });
 }
 
+
+/** System-wide delivery rule (owner, 2026-12-08): a Muse result must land
+ *  as real content/files in the app — never status/note only. Evidence
+ *  check used by request completion and part-status "done". */
+function partHasDelivery(projectId: string, parts: Record<string, unknown>, part: string): boolean {
+  const rec = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  if (Array.isArray(rec.files) && rec.files.length) return true;
+  if (typeof rec.text === "string" && rec.text.trim()) return true;
+  if (part === "script") return listScenes(projectId).length > 0;
+  if (part === "title") return Boolean(String(parts.finalTitle ?? "").trim());
+  if (part === "tags") return Boolean(String(parts.hashtags ?? "").trim() || String(parts.description ?? "").trim());
+  if (part === "voice" || part === "video") {
+    const want = part === "voice" ? "audio" : "video";
+    return listAssets(projectId).some((a) => a.type === want || a.file_path.includes(`claude-${part}`));
+  }
+  if (part === "thumbnail") return Boolean(getProject(projectId)?.thumbnail_path);
+  return false;
+}
+function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaudeRequest>>): string | null {
+  const since = Date.parse(request.created_at) - 60_000;
+  let payload: Record<string, unknown> = {};
+  try { payload = JSON.parse(request.payload_json) as Record<string, unknown>; } catch { payload = {}; }
+  const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
+  switch (request.kind) {
+    case "channel_reload":
+      return listChannelSnapshots(request.owner_email, "tiktok").some((x) => Date.parse(x.created_at) >= since)
+        ? null : "Chưa có snapshot kênh nào được ghi — giao số qua POST /api/bridge/channel-snapshots trước.";
+    case "product_search":
+      return listProducts(request.owner_email).some((x) => Date.parse(x.created_at) >= since)
+        ? null : "Chưa có sản phẩm nào vào kho chờ duyệt — giao qua POST /api/bridge/products trước.";
+    case "story_key":
+      return "Kịch bản Story phải giao qua POST /api/bridge/story-rows (endpoint đó tự đóng yêu cầu khi dòng KichBanYTB đã ghi).";
+    case "aff_script": {
+      if (!projectId || !getProject(projectId)) return "Yêu cầu không gắn dự án hợp lệ.";
+      return listScenes(projectId).length ? null : "Dự án chưa có cảnh kịch bản nào — giao qua POST /api/bridge/projects/:id/script trước.";
+    }
+    case "story_production": {
+      const project = projectId ? getProject(projectId) : undefined;
+      if (!project) return "Yêu cầu không gắn dự án hợp lệ.";
+      let parts: Record<string, unknown> = {};
+      try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+      const cfg = sanitizeWorkConfig((payload.parts as Record<string, unknown>) ?? parts.workConfig);
+      const owed: string[] = [];
+      if (cfg.script === "Muse") owed.push("script");
+      if (cfg.illustrations === "Muse") owed.push("illustrations");
+      if (cfg.thumbnail === "Muse") owed.push("thumbnail");
+      if (cfg.metadata === "Muse") owed.push("title", "tags");
+      if (cfg.video === "Muse") owed.push("video");
+      const missing = owed.filter((k) => !partHasDelivery(projectId, parts, k));
+      return missing.length ? `Chưa giao nội dung/file cho phần: ${missing.join(", ")} — giao qua POST /api/bridge/projects/:id/part-files (hoặc script endpoint) trước khi đóng yêu cầu.` : null;
+    }
+    default: return null;
+  }
+}
+
 async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResponse, requestId: string) {
   if (!(await requireBridgeToken(req, res))) return;
   // Merge first: after a backend restart the local SQLite is empty until
@@ -5325,6 +5381,12 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const status = body.status === "failed" ? "failed" : "done";
+  const existing = getClaudeRequest(requestId);
+  if (!existing) { sendJson(res, 404, { error: "Request not found" }); return; }
+  if (status === "done" && existing.status !== "done") {
+    const gap = requestDeliveryEvidence(existing);
+    if (gap) { sendJson(res, 409, { error: gap }); return; }
+  }
   const updated = updateClaudeRequest(requestId, {
     status,
     result_note: typeof body.resultNote === "string" ? body.resultNote : typeof body.note === "string" ? body.note : undefined,
@@ -5585,6 +5647,10 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
   }
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  if (status === "done" && !partHasDelivery(projectId, parts, part)) {
+    sendJson(res, 409, { error: `Phần ${part} chưa có file/nội dung trong dự án — giao qua POST /api/bridge/projects/:id/part-files trước, không báo Xong suông.` });
+    return;
+  }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   parts[part] = { ...prev, status, note, provider: "Muse", updatedAt: new Date().toISOString() };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
@@ -5779,6 +5845,43 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
   sendJson(res, 201, { ok: true, project: updated, part, status, asset, filesCount: files.length });
 }
 
+
+/** Muse sends a real file into Chat AI (2026-12-08): text-only replies
+ *  left produced files stranded on Muse's side. Raw body, query
+ *  ?threadId=&ownerEmail=&fileName=&note=. Stored under the owner's R2
+ *  prefix (chat/<threadId>/...) or local storage/chat/<owner>/, then an
+ *  assistant message carries the authenticated /api/files link. */
+async function handleBridgeChatFile(req: IncomingMessage, res: ServerResponse, url: URL) {
+  if (!(await requireBridgeToken(req, res))) return;
+  if (!isSupabaseConfigured()) { chatUpstreamError(res); return; }
+  const threadId = url.searchParams.get("threadId") ?? "";
+  const ownerEmail = url.searchParams.get("ownerEmail") ?? "";
+  const fileName = sanitizeFileName(url.searchParams.get("fileName") ?? "") || "file";
+  const note = (url.searchParams.get("note") ?? "").slice(0, 500);
+  if (!threadId || !ownerEmail.includes("@")) { sendJson(res, 400, { error: "Cần threadId và ownerEmail" }); return; }
+  let buffer: Buffer;
+  try { buffer = await readRawBody(req, BRIDGE_PART_FILE_MAX_BYTES); }
+  catch { sendJson(res, 413, { error: "File quá lớn (tối đa 64MB)" }); return; }
+  if (!buffer.length) { sendJson(res, 400, { error: "Body file trống" }); return; }
+  const mimeType = String(req.headers["content-type"] ?? "application/octet-stream").split(";")[0].trim() || "application/octet-stream";
+  const ownerSeg = sanitizeFileName(ownerEmail.replace("@", "_at_"));
+  let storedPath: string;
+  if (isR2Configured()) {
+    storedPath = await uploadBufferToR2(buffer, [ownerSeg, "chat", sanitizeFileName(threadId), `${timestampForPath()}-${fileName}`].join("/"), mimeType);
+  } else {
+    const dir = resolve(STORAGE_DIR, "chat", ownerSeg, sanitizeFileName(threadId));
+    await mkdir(dir, { recursive: true });
+    storedPath = join(dir, `${Date.now()}-${fileName}`);
+    await writeFile(storedPath, buffer);
+  }
+  const link = `/api/files?path=${encodeURIComponent(storedPath)}`;
+  const content = `${note ? note + "\n" : ""}📎 ${fileName}: ${link}`;
+  const rows = await supabaseFetch("chat_messages", { method: "POST", body: { thread_id: threadId, role: "assistant", content }, prefer: "return=representation" });
+  await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, { method: "PATCH", body: { updated_at: new Date().toISOString() } });
+  emitDesktopDataChanged();
+  sendJson(res, 201, { ok: true, filePath: storedPath, link, message: Array.isArray(rows) ? rows[0] : rows });
+}
+
 /** Exe pulls Muse's delivered part files from R2 down to this PC:
  *  POST /api/projects/:id/part-files/pull-local (signed-in owner, desktop
  *  only). Files land in storage/projects/<id>/claude-parts/<part>/ and the
@@ -5882,7 +5985,7 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
 
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-  parts.script = { status: "done", provider: "Muse", updatedAt: new Date().toISOString() };
+  parts.script = { ...((parts.script as object) ?? {}), status: "done", provider: "Muse", text: scenes.map((sc, i) => `Cảnh ${i + 1} (${sc.type}): ${sc.voiceText}`).join("\n\n"), updatedAt: new Date().toISOString() };
   updateProjectParts(projectId, JSON.stringify(parts));
 
   const requestId = typeof body.requestId === "string" ? body.requestId : "";
@@ -7902,6 +8005,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/bridge/reply") {
       await handleBridgeReply(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/chat-file") {
+      await handleBridgeChatFile(req, res, url);
       return;
     }
 
