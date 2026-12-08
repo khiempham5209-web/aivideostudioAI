@@ -69,6 +69,7 @@ import {
   updateAssetStorage,
   listAssetsForOwner,
   setAssetProxyPath,
+  setAssetLocalPath,
   createClip,
   createRenderJob,
   createVideoGenJob,
@@ -5026,14 +5027,20 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
       sendJson(res, 400, { error: `Trạng thái phần ${key} không hợp lệ` });
       return;
     }
+    // Preserve delivered results (files/text/provider) — a manual status
+    // flip must never erase what Muse already delivered into the part.
+    const prev = (current[key] && typeof current[key] === "object" ? current[key] : {}) as Record<string, unknown>;
     current[key] = {
+      ...prev,
       status: part.status,
-      note: typeof part.note === "string" ? part.note : "",
+      note: typeof part.note === "string" ? part.note : (typeof prev.note === "string" ? prev.note : ""),
       updatedAt: new Date().toISOString(),
     };
   }
-  for (const metaKey of ["finalTitle", "hashtags", "description", "postedUrl"] as const) {
+  const metaIn = (body.meta && typeof body.meta === "object" ? body.meta : {}) as Record<string, unknown>;
+  for (const metaKey of ["finalTitle", "hashtags", "description", "postedUrl", "localSaved"] as const) {
     if (typeof body[metaKey] === "string") current[metaKey] = body[metaKey];
+    else if (typeof metaIn[metaKey] === "string") current[metaKey] = metaIn[metaKey];
   }
   if (body.workConfig && typeof body.workConfig === "object") {
     current.workConfig = sanitizeWorkConfig(body.workConfig);
@@ -5598,6 +5605,225 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
     console.error("Notification create failed (claude part):", error instanceof Error ? error.message : String(error));
   }
   sendJson(res, 200, { ok: true, project: updated, part, status });
+}
+
+/** Muse delivers actual part RESULTS into the project (2026-12-08 fix for
+ *  "Xong nhưng exe không có file"): part-status alone only flipped a pill —
+ *  thumbnail/title/hashtag/illustrations Muse produced stayed on Muse's
+ *  side and never reached the app. This endpoint is the delivery path.
+ *
+ *  POST /api/bridge/projects/:id/part-files
+ *  Two modes:
+ *   - Raw file (one file per call; call again to append more, e.g. 55
+ *     illustrations): query ?part=thumbnail&fileName=thumbnail.png
+ *     &status=done&note=... with the file bytes as the body and its real
+ *     Content-Type. Cap 64MB/file (Render free RAM — illustrations and
+ *     thumbnails are far below this; finals stay on the PC by design).
+ *   - JSON text result: { part, status?, note?, text?, finalTitle?,
+ *     hashtags?, description? } — text lands in parts[part].text and the
+ *     meta fields fill the Final package inputs.
+ *  Files are stored exactly like owner uploads: R2 under
+ *  <owner>/<projectId>/claude-<part>/<file> when R2 is configured (class
+ *  project_asset, never auto-deleted), else local storage/projects/<id>/.
+ *  An assets row is created (mirrors to Postgres, merges to the exe) and
+ *  parts_json[part].files[] gains {assetId, fileName, mimeType, filePath,
+ *  fileSize, deliveredAt} so the Story/AFF card can show view/download
+ *  links via the existing authenticated /api/files route. Re-delivering
+ *  the same fileName replaces its entry (old asset row/object removed)
+ *  instead of piling duplicates. Thumbnail delivery also stamps
+ *  projects.thumbnail_path. Status defaults to "done" — a part may only
+ *  read Xong once its files/text are actually in the project. */
+const BRIDGE_PART_FILE_MAX_BYTES = 64 * 1024 * 1024;
+const BRIDGE_PART_KEYS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"];
+const BRIDGE_PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
+
+async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, projectId: string, url: URL) {
+  if (!(await requireBridgeToken(req, res))) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getProject(projectId);
+  if (!project) {
+    sendJson(res, 404, { error: "Project not found" });
+    return;
+  }
+  const contentTypeHeader = String(req.headers["content-type"] ?? "");
+  const isJson = contentTypeHeader.includes("application/json");
+  let part = "";
+  let status = "done";
+  let note = "";
+  let text = "";
+  const meta: Record<string, string> = {};
+  let fileBuffer: Buffer | null = null;
+  let fileName = "";
+  let mimeType = "application/octet-stream";
+  if (isJson) {
+    const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+    part = typeof body.part === "string" ? body.part : "";
+    if (typeof body.status === "string" && body.status) status = body.status;
+    note = typeof body.note === "string" ? body.note.slice(0, 500) : "";
+    text = typeof body.text === "string" ? body.text.slice(0, 200_000) : "";
+    for (const key of ["finalTitle", "hashtags", "description"] as const) {
+      if (typeof body[key] === "string" && (body[key] as string).trim()) meta[key] = (body[key] as string).slice(0, 20_000);
+    }
+    if (!text && !Object.keys(meta).length) {
+      sendJson(res, 400, { error: "JSON phải có text hoặc finalTitle/hashtags/description — giao file thì gửi body thô kèm ?part=&fileName=" });
+      return;
+    }
+  } else {
+    part = url.searchParams.get("part") ?? "";
+    fileName = (url.searchParams.get("fileName") ?? "").trim();
+    status = url.searchParams.get("status") || "done";
+    note = (url.searchParams.get("note") ?? "").slice(0, 500);
+    mimeType = contentTypeHeader.split(";")[0].trim() || "application/octet-stream";
+    if (!fileName) {
+      sendJson(res, 400, { error: "Thiếu ?fileName= cho file giao" });
+      return;
+    }
+    try {
+      fileBuffer = await readRawBody(req, BRIDGE_PART_FILE_MAX_BYTES);
+    } catch {
+      sendJson(res, 413, { error: `File quá lớn (tối đa ${BRIDGE_PART_FILE_MAX_BYTES / 1024 / 1024}MB/file) — chia nhỏ hoặc giao từng file` });
+      return;
+    }
+    if (!fileBuffer.length) {
+      sendJson(res, 400, { error: "Body file trống" });
+      return;
+    }
+  }
+  const STATUSES = ["todo", "doing", "waiting", "done", "error"];
+  if (!BRIDGE_PART_KEYS.includes(part) || !STATUSES.includes(status)) {
+    sendJson(res, 400, { error: `part phải thuộc ${BRIDGE_PART_KEYS.join("|")}, status thuộc ${STATUSES.join("|")}` });
+    return;
+  }
+
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  const files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
+  let asset: ReturnType<typeof createAsset> | null = null;
+
+  if (fileBuffer) {
+    const safeName = sanitizeFileName(fileName) || "file";
+    const category = `claude-${part}`;
+    let storedPath: string;
+    let localPath: string | null = null;
+    if (isR2Configured()) {
+      storedPath = await uploadBufferToR2(fileBuffer, r2Key(project.owner_email, projectId, category, safeName), mimeType);
+    } else {
+      const targetDir = resolve(STORAGE_DIR, projectId, category);
+      await mkdir(targetDir, { recursive: true });
+      localPath = join(targetDir, `${Date.now()}-${safeName}`);
+      await writeFile(localPath, fileBuffer);
+      storedPath = localPath;
+    }
+    asset = createAsset({
+      projectId,
+      type: assetType(mimeType, safeName),
+      fileName: safeName,
+      mimeType,
+      filePath: storedPath,
+      localPath,
+      fileSize: fileBuffer.length,
+      category,
+      storageClass: "project_asset",
+    });
+    // Replace a previous delivery of the same file name.
+    const dupIdx = files.findIndex((f) => f.fileName === safeName);
+    if (dupIdx >= 0) {
+      const [old] = files.splice(dupIdx, 1);
+      const oldAssetId = typeof old.assetId === "string" ? old.assetId : "";
+      if (oldAssetId && oldAssetId !== asset.id) {
+        const deleted = deleteAsset(oldAssetId);
+        if (deleted?.file_path.startsWith("r2://")) {
+          await deleteR2Object(deleted.file_path).catch((e) => console.warn("Old part file R2 delete failed:", e));
+        }
+      }
+    }
+    files.push({
+      assetId: asset.id,
+      fileName: safeName,
+      mimeType,
+      filePath: storedPath,
+      fileSize: fileBuffer.length,
+      deliveredAt: new Date().toISOString(),
+    });
+    if (part === "thumbnail" && asset.type === "image") {
+      updateProject(projectId, { thumbnail_path: storedPath });
+    }
+  }
+
+  parts[part] = {
+    ...prev,
+    status,
+    note: note || (typeof prev.note === "string" ? prev.note : ""),
+    provider: "Muse",
+    ...(files.length ? { files } : {}),
+    ...(text ? { text } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  for (const [key, value] of Object.entries(meta)) parts[key] = value;
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  try {
+    createNotification({
+      ownerEmail: project.owner_email,
+      kind: `claude_part_${status}`,
+      title: `🤖 Muse đã giao ${BRIDGE_PART_LABELS[part]}: ${project.title || project.topic || "Dự án"}`,
+      body: note || (asset ? asset.file_name : text ? text.slice(0, 200) : null),
+      linkPage: "project",
+      linkId: projectId,
+      dedupeKey: `claude-part-file:${projectId}:${part}:${asset?.id ?? status}:${note}`,
+    });
+  } catch (error) {
+    console.error("Notification create failed (claude part file):", error instanceof Error ? error.message : String(error));
+  }
+  sendJson(res, 201, { ok: true, project: updated, part, status, asset, filesCount: files.length });
+}
+
+/** Exe pulls Muse's delivered part files from R2 down to this PC:
+ *  POST /api/projects/:id/part-files/pull-local (signed-in owner, desktop
+ *  only). Files land in storage/projects/<id>/claude-parts/<part>/ and the
+ *  asset row records local_path + local_saved, so /api/files serves the
+ *  local copy and the owner has real files on disk. Already-pulled files
+ *  are skipped. On web this returns 409 — there is no owner disk there;
+ *  use the per-file download links instead. */
+async function handlePullPartFilesLocal(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (IS_PRODUCTION) {
+    sendJson(res, 409, { error: "Kéo file về máy chỉ chạy trên exe — trên web hãy bấm Tải từng file." });
+    return;
+  }
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getUserProject(user.email, projectId);
+  if (!project) {
+    sendJson(res, 404, { error: "Project not found" });
+    return;
+  }
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const pulled: string[] = [];
+  const skipped: string[] = [];
+  const failed: Array<{ fileName: string; error: string }> = [];
+  for (const partKey of BRIDGE_PART_KEYS) {
+    const part = (parts[partKey] && typeof parts[partKey] === "object" ? parts[partKey] : {}) as Record<string, unknown>;
+    const files = Array.isArray(part.files) ? (part.files as Array<Record<string, unknown>>) : [];
+    for (const file of files) {
+      const fileName = typeof file.fileName === "string" ? file.fileName : "file";
+      const filePath = typeof file.filePath === "string" ? file.filePath : "";
+      const assetId = typeof file.assetId === "string" ? file.assetId : "";
+      if (!filePath.startsWith("r2://")) { skipped.push(fileName); continue; }
+      const target = resolve(STORAGE_DIR, projectId, "claude-parts", partKey, sanitizeFileName(fileName) || "file");
+      const exists = await stat(target).then((i) => i.isFile()).catch(() => false);
+      try {
+        if (!exists) await downloadR2ToFile(filePath, target);
+        if (assetId) setAssetLocalPath(assetId, target);
+        pulled.push(target);
+      } catch (error) {
+        failed.push({ fileName, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+  sendJson(res, failed.length ? 207 : 200, { ok: !failed.length, pulled, skipped, failed });
 }
 
 async function handleBridgeProjectScript(req: IncomingMessage, res: ServerResponse, projectId: string) {
@@ -7721,6 +7947,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    const bridgePartFilesMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/part-files$/);
+    if (req.method === "POST" && bridgePartFilesMatch) {
+      await handleBridgePartFiles(req, res, bridgePartFilesMatch[1], url);
+      return;
+    }
+
     const bridgeProjectScriptMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/script$/);
     if (req.method === "POST" && bridgeProjectScriptMatch) {
       await handleBridgeProjectScript(req, res, bridgeProjectScriptMatch[1]);
@@ -8828,6 +9060,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const sfxMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/sfx$/);
     if (req.method === "POST" && sfxMatch) {
       await handleCreatePresetSfx(req, res, sfxMatch[1]);
+      return;
+    }
+
+    const pullPartFilesMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/part-files\/pull-local$/);
+    if (req.method === "POST" && pullPartFilesMatch) {
+      await handlePullPartFilesLocal(req, res, pullPartFilesMatch[1]);
       return;
     }
 
