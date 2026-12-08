@@ -1,5 +1,5 @@
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Ti le hien thi rieng tung may 50-125%, lap day cua so; ID may co dinh, mot may mot dong, web mot dong theo tai khoan. Giong minan_admin dong bo qua R2. Thong bao mot chuong + badge Chat AI chua doc + tieng ding. TikTok API + /terms + /privacy; trang thai TikTok tren exe dung ket noi server. Dong bo toan bo cai dat qua server theo tai khoan (chi ti le hien thi rieng tung may). Sua loi dong bo FOREIGN KEY luc khoi dong."
+  "notes": "Tao voice: watchdog + don job treo + hien loi that + nut Huy. Mac dinh Story 16:9 + giong minan. Dong bo slider toc do. Avatar Google. Tien do Muse hien tren the du an + chuong thong bao. Sua duong dan /minan/assets."
 }
