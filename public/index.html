@@ -2481,6 +2481,19 @@
       .sidebar .storage { flex:0 0 auto; margin-top:0; }
       .main { width:100%; max-width:100%; overflow-x:hidden; }
       .page { width:100%; max-width:100%; overflow-x:hidden; }
+      /* Edit header actions: one compact row pinned right, never a centered
+         wrapped block. Wraps only when the window is genuinely narrow. */
+      #timeline .page-head { align-items:center; }
+      #timeline .edit-head-actions { display:flex; flex-wrap:nowrap; justify-content:flex-end; align-items:center; gap:8px; margin-left:auto; flex:none; }
+      #timeline .edit-head-actions .btn { white-space:nowrap; padding:8px 12px; min-height:38px; }
+      @media (max-width:1280px) {
+        #timeline .page-head { flex-wrap:wrap; }
+        #timeline .edit-head-actions { flex-wrap:wrap; }
+      }
+      @media (max-width:860px) {
+        #timeline .edit-head-actions { width:100%; margin-left:0; justify-content:flex-start; }
+        #timeline .edit-head-actions .btn { flex:1 1 auto; width:auto; min-height:44px; }
+      }
       .timeline-v3 { position:relative; width:100%; max-width:100%; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); color:var(--text); margin-top:12px; }
       .timeline-inner { position:relative; min-width:100%; }
       .timeline-tools-v3 { position:sticky; left:0; z-index:8; display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
@@ -3673,7 +3686,7 @@
         <section class="page" id="timeline">
           <div class="page-head">
             <div><h2>Edit video V3</h2><p class="muted">Editor hoàn chỉnh: asset browser, preview, inspector động, waveform, playhead, nhiều track và AI tối ưu timeline.</p></div>
-            <div class="top-actions"><button class="btn" id="timelineUndoButton" type="button">↶ Undo</button><button class="btn" id="timelineRedoButton" type="button">↷ Redo</button><button class="btn primary" id="aiAutoEditButton">✨ AI Optimize Timeline</button><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
+            <div class="edit-head-actions"><button class="btn" id="timelineUndoButton" type="button">↶ Undo</button><button class="btn" id="timelineRedoButton" type="button">↷ Redo</button><button class="btn primary" id="aiAutoEditButton">✨ AI Optimize Timeline</button><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
           </div>
           <details class="panel ai-edit-card" id="aiAutoEditCard" style="margin-bottom:12px;">
             <summary class="ai-edit-head" style="cursor:pointer;list-style:none;padding:14px 16px;">
@@ -9115,13 +9128,15 @@
         const audios = projectAudioAssets();
         const scenes = state.scenes || [];
         if (!videos.length && !audios.length && !scenes.length) return toast("Chưa có video/audio/scene nào để sắp xếp.");
+        const videoTrack = state.timelineTracks.find((t) => t.track_type === "video");
+        const voiceTrack = state.timelineTracks.find((t) => t.track_type === "voice");
+        const subtitleTrack = state.timelineTracks.find((t) => t.track_type === "subtitle");
+        const autoTrackIds = [videoTrack?.id, voiceTrack?.id, subtitleTrack?.id].filter(Boolean);
+        const toDelete = state.timelineClips.filter((c) => autoTrackIds.includes(c.track_id));
+        if (toDelete.length && !window.confirm(`AI Optimize sẽ xóa ${toDelete.length} clip hiện có trên track Video/Voice/Subtitle rồi sắp xếp lại từ đầu.\n\nBố cục đã chỉnh tay trên 3 track này sẽ mất, nhưng bấm Undo (Ctrl+Z) khôi phục được. Tiếp tục?`)) return;
         toast("Đang tự động sắp xếp Video/Voice/Subtitle...");
         try {
-          const videoTrack = state.timelineTracks.find((t) => t.track_type === "video");
-          const voiceTrack = state.timelineTracks.find((t) => t.track_type === "voice");
-          const subtitleTrack = state.timelineTracks.find((t) => t.track_type === "subtitle");
-          const autoTrackIds = [videoTrack?.id, voiceTrack?.id, subtitleTrack?.id].filter(Boolean);
-          const toDelete = state.timelineClips.filter((c) => autoTrackIds.includes(c.track_id));
+          pushUndoSnapshot();
           for (const c of toDelete) {
             await api(`/api/timeline-clips/${c.id}`, { method: "DELETE" });
           }
