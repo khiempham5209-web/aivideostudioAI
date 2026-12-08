@@ -114,6 +114,7 @@ import {
   updateVideoGenJob,
   updateTrack,
   updateUserSettings,
+  listChannelAutoFetchSettings,
   upsertUser,
   getGoogleRefreshToken,
   getGoogleRefreshTokenLive,
@@ -3888,6 +3889,57 @@ async function syncTikTokStats(ownerEmail: string) {
   }
 }
 
+
+/** Daily channel auto-fetch (Cài đặt → Tự động lấy số liệu kênh):
+ *  server checks every minute; when Asia/Saigon time reaches the
+ *  account's chosen HH:MM and it has not run today, refresh TikTok
+ *  stats once (syncTikTokStats already writes snapshot + bell
+ *  notification). Production only — the secret lives on Render, and
+ *  Render free may sleep: if the server wakes after the set time the
+ *  catch-up run fires then, still once per day. Failures log loudly
+ *  and still stamp the day so a broken connection is not retried
+ *  every minute. */
+let channelAutoFetchRunning = false;
+async function runChannelAutoFetchTick() {
+  if (!IS_PRODUCTION || channelAutoFetchRunning) return;
+  channelAutoFetchRunning = true;
+  try {
+    await mergeBridgeTablesFromPostgres().catch((e) => console.error("[channel-auto] merge failed:", e instanceof Error ? e.message : String(e)));
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(now);
+    const get = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+    const today = `${get("year")}-${get("month")}-${get("day")}`;
+    const hhmm = `${get("hour") === "24" ? "00" : get("hour")}:${get("minute")}`;
+    for (const settings of listChannelAutoFetchSettings()) {
+      const target = /^([01]\d|2[0-3]):[0-5]\d$/.test(settings.channel_auto_time || "") ? settings.channel_auto_time : "07:00";
+      if (settings.channel_auto_last_run === today || hhmm < target) continue;
+      // Stamp first: one attempt per day even if TikTok errors.
+      updateUserSettings(settings.email, { channel_auto_last_run: today });
+      if (!getTikTokConnection(settings.email)) {
+        console.error(`[channel-auto] ${settings.email}: bật tự lấy nhưng chưa kết nối TikTok API — bỏ qua hôm nay.`);
+        continue;
+      }
+      try {
+        const { snapshot } = await syncTikTokStats(settings.email);
+        console.log(`[channel-auto] ${settings.email}: đã tự cập nhật số liệu kênh ${today} ${hhmm} (follow ${snapshot.followers ?? "—"}).`);
+      } catch (error) {
+        console.error(`[channel-auto] ${settings.email}: tự lấy số liệu kênh THẤT BẠI:`, error instanceof Error ? error.message : String(error));
+      }
+    }
+  } catch (error) {
+    console.error("[channel-auto] tick failed:", error instanceof Error ? error.message : String(error));
+  } finally {
+    channelAutoFetchRunning = false;
+  }
+}
+function startChannelAutoFetchScheduler() {
+  if (!IS_PRODUCTION) return;
+  setInterval(() => { void runChannelAutoFetchTick(); }, 60_000);
+  // Catch-up shortly after boot (deploy/sleep wake past the set time).
+  setTimeout(() => { void runChannelAutoFetchTick(); }, 30_000);
+  console.log("[channel-auto] scheduler on (check mỗi phút, giờ Asia/Ho_Chi_Minh)");
+}
+
 async function handleTikTokStatus(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -7591,6 +7643,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         notif_sound: typeof (body as { notifSound?: unknown }).notifSound === "boolean"
           ? ((body as { notifSound: boolean }).notifSound ? 1 : 0)
           : undefined,
+        channel_auto_fetch: typeof (body as { channelAutoFetch?: unknown }).channelAutoFetch === "boolean"
+          ? ((body as { channelAutoFetch: boolean }).channelAutoFetch ? 1 : 0)
+          : undefined,
+        channel_auto_time: (() => {
+          const raw = (body as { channelAutoTime?: unknown }).channelAutoTime;
+          return typeof raw === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw) ? raw : undefined;
+        })(),
         product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
           ? ((body as { productRules: string }).productRules.trim() || null)
           : undefined,
@@ -8970,6 +9029,7 @@ createServer((req, res) => {
   // Desktop instances only (no-op on production): hold the push line to
   // the web backend so Muse's results flow back in on their own.
   startDesktopEventsConsumer();
+  startChannelAutoFetchScheduler();
   // Desktop instances only (no-op on production / when the file is
   // already here): pull the owner's minan_admin clone reference from
   // the server copy so a fresh machine can synthesize with it.
