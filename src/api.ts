@@ -6144,10 +6144,16 @@ async function handleDevLogin(req: IncomingMessage, res: ServerResponse) {
   sendJson(res, 200, { ok: true, user });
 }
 
-/** Account picker on the login screen — every account that has a local
- *  password or authenticator set up, no secrets included. */
+/** Account picker on the login screen — metadata ONLY for the emails
+ *  this device remembers having logged in (sent in the POST body from
+ *  frontend localStorage). The server must never enumerate every user
+ *  to the unauthenticated picker: an account that never logged in on
+ *  this device must not appear here. No secrets included. */
 async function handleListLocalAccounts(req: IncomingMessage, res: ServerResponse) {
-  sendJson(res, 200, { ok: true, accounts: listLocalAuthAccounts() });
+  const body = await readJsonBody(req).catch(() => ({}));
+  const raw = Array.isArray((body as { emails?: unknown }).emails) ? (body as { emails: unknown[] }).emails : [];
+  const emails = [...new Set(raw.map((e) => String(e ?? "").trim().toLowerCase()).filter((e) => e && isAllowedEmail(e)))].slice(0, 10);
+  sendJson(res, 200, { ok: true, accounts: listLocalAuthAccounts(emails) });
 }
 
 /** Removes an entry from the account picker (password/TOTP credential
@@ -6946,8 +6952,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
-    if (req.method === "GET" && url.pathname === "/api/auth/local/accounts") {
+    if (req.method === "POST" && url.pathname === "/api/auth/local/accounts") {
       await handleListLocalAccounts(req, res);
+      return;
+    }
+
+    // Legacy GET (older cached frontend/exe): never enumerate accounts.
+    if (req.method === "GET" && url.pathname === "/api/auth/local/accounts") {
+      sendJson(res, 200, { ok: true, accounts: [] });
       return;
     }
 
