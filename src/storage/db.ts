@@ -4188,34 +4188,42 @@ export function getLocalAuth(email: string): LocalAuthRecord | undefined {
   return db.prepare("SELECT * FROM local_auth WHERE email = ?").get(email) as LocalAuthRecord | undefined;
 }
 
-/** Account picker on the login screen — every local account that has ever
- *  set a password or an authenticator, minus the actual secrets. */
-export function listLocalAuthAccounts(): Array<{ email: string; display_name: string; has_password: boolean; has_totp: boolean; picture: string | null }> {
-  // Union of local-login rows AND every known user account: someone who
-  // only ever signed in with Google has no local_auth row, and used to
-  // vanish from the picker after logout ("Chưa có tài khoản nào").
-  // Known users can still sign in with the Gmail code / Google.
+/** Account-picker metadata for SPECIFIC emails only — the ones this
+ *  device/browser remembers having logged in (frontend localStorage
+ *  `avs_known_accounts`). Never enumerate every user in the DB to the
+ *  unauthenticated login screen: the picker must show only accounts
+ *  that have logged in on THIS device, persisting across logout.
+ *  Returns login-method flags + display info, minus the actual secrets. */
+export function listLocalAuthAccounts(emails: string[]): Array<{ email: string; display_name: string; has_password: boolean; has_totp: boolean; picture: string | null }> {
+  const wanted = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
+  if (!wanted.length) return [];
+  const placeholders = wanted.map(() => "?").join(", ");
   const rows = db.prepare(`
     SELECT COALESCE(local_auth.email, users.email) AS email,
            COALESCE(local_auth.display_name, users.name) AS display_name,
            local_auth.password_hash, local_auth.totp_secret, users.picture
     FROM users
     LEFT JOIN local_auth ON local_auth.email = users.email
+    WHERE users.email IN (${placeholders})
     UNION
     SELECT local_auth.email, local_auth.display_name,
            local_auth.password_hash, local_auth.totp_secret, NULL
     FROM local_auth
     LEFT JOIN users ON users.email = local_auth.email
-    WHERE users.email IS NULL
-    ORDER BY display_name
-  `).all() as Array<{ email: string; display_name: string; password_hash: string | null; totp_secret: string | null; picture: string | null }>;
-  return rows.map((r) => ({
-    email: r.email,
-    display_name: r.display_name,
-    has_password: Boolean(r.password_hash),
-    has_totp: Boolean(r.totp_secret),
-    picture: r.picture,
-  }));
+    WHERE users.email IS NULL AND local_auth.email IN (${placeholders})
+  `).all(...wanted, ...wanted) as Array<{ email: string; display_name: string; password_hash: string | null; totp_secret: string | null; picture: string | null }>;
+  const byEmail = new Map(rows.map((r) => [r.email.toLowerCase(), r]));
+  // Preserve the device's remembered order (most recent first).
+  return wanted.flatMap((email) => {
+    const r = byEmail.get(email);
+    return r ? [{
+      email: r.email,
+      display_name: r.display_name,
+      has_password: Boolean(r.password_hash),
+      has_totp: Boolean(r.totp_secret),
+      picture: r.picture,
+    }] : [];
+  });
 }
 
 function upsertLocalAuth(email: string, displayName: string, patch: { password_hash?: string | null; totp_secret?: string | null }): LocalAuthRecord {
