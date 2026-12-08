@@ -5351,6 +5351,41 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
  * status ∈ todo|doing|waiting|done|error. The card updates in place
  * via the desktop push channel; the bell entry links back to the
  * project so the owner can read the summary or open the detail. */
+/** 1.2.8: realtime performance of the machine running this backend.
+ * On the exe this is the user's PC (where voice actually runs); the
+ * web UI only shows it in desktop mode. CPU figures are deltas since
+ * the previous call, so the first call after boot reports 0. */
+let lastPerfSample: { at: number; cpu: NodeJS.CpuUsage; totalIdle: number; totalTick: number } | null = null;
+function handleSystemPerf(res: ServerResponse) {
+  const cpus = os.cpus();
+  let totalIdle = 0;
+  let totalTick = 0;
+  for (const cpu of cpus) {
+    totalIdle += cpu.times.idle;
+    totalTick += cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.idle + cpu.times.irq;
+  }
+  const now = Date.now();
+  const cpuUsage = process.cpuUsage();
+  let appCpuPercent = 0;
+  let totalCpuPercent = 0;
+  if (lastPerfSample && now > lastPerfSample.at) {
+    const elapsedMs = now - lastPerfSample.at;
+    const appMicros = (cpuUsage.user - lastPerfSample.cpu.user) + (cpuUsage.system - lastPerfSample.cpu.system);
+    appCpuPercent = Math.min(100, Math.round((appMicros / 1000 / elapsedMs / Math.max(1, cpus.length)) * 100));
+    const idleDelta = totalIdle - lastPerfSample.totalIdle;
+    const tickDelta = totalTick - lastPerfSample.totalTick;
+    if (tickDelta > 0) totalCpuPercent = Math.min(100, Math.round((1 - idleDelta / tickDelta) * 100));
+  }
+  lastPerfSample = { at: now, cpu: cpuUsage, totalIdle, totalTick };
+  sendJson(res, 200, {
+    ok: true,
+    appCpuPercent,
+    totalCpuPercent,
+    appRamMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+    cpuCores: cpus.length,
+  });
+}
+
 async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse, projectId: string) {
   if (!(await requireBridgeToken(req, res))) return;
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
@@ -6638,6 +6673,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "GET" && (url.pathname === "/privacy" || url.pathname === "/privacy/")) {
       sendHtml(res, 200, privacyPageHtml());
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/system/perf") {
+      handleSystemPerf(res);
       return;
     }
 
