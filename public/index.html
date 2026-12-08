@@ -12904,6 +12904,15 @@
       // Muse. Lưu trong parts_json.workConfig của dự án (server chuẩn
       // hoá lại bằng sanitizeWorkConfig — danh sách lựa chọn ở đây phải
       // khớp WORK_CONFIG_ALLOWED phía server).
+      // Tỉ lệ khung hình của dự án quyết định cả video lẫn thumbnail
+      // (chủ chốt 2026-12-09): thẻ dự án hiện rõ tỉ lệ + kích thước
+      // thumbnail chuẩn để không giao nhầm thumbnail ngang cho dự án dọc.
+      function projectAspect(project) {
+        return ["16:9", "9:16", "1:1"].includes(project.aspect_ratio) ? project.aspect_ratio : "9:16";
+      }
+      function thumbnailSizeFor(aspect) {
+        return aspect === "16:9" ? "1280×720" : aspect === "1:1" ? "1080×1080" : "1080×1920";
+      }
       const WORK_PART_DEFS = [
         { key: "script", label: "✍️ Kịch bản", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
         { key: "illustrations", label: "🎨 Dàn nhân vật + tranh từng cảnh", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
@@ -13401,17 +13410,18 @@
           // Kết quả Muse đã giao vào dự án (file + text) — xem/tải ngay
           // tại đây, không phải qua chat. File đi qua /api/files (đăng
           // nhập + đúng chủ dự án mới mở được; exe ưu tiên bản local).
-          const deliveredFiles = Array.isArray(part.files) ? part.files : [];
-          const filesHtml = deliveredFiles.length ? `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${deliveredFiles.map((f) => {
+          const deliveredFiles = Array.isArray(part.files) && part.files.length ? part.files
+            : (def.key === "voice" && project.voiceAsset ? [project.voiceAsset] : []);
+          const filesHtml = deliveredFiles.length ? `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:center;text-align:center;">${deliveredFiles.map((f) => {
             const isImg = String(f.mimeType || "").startsWith("image/");
             const isVideo = String(f.mimeType || "").startsWith("video/");
             const isAudio = String(f.mimeType || "").startsWith("audio/");
             const href = fileUrl(f.filePath || "");
-            return `<span style="display:inline-flex;gap:4px;align-items:center;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 ${escapeHtml(f.fileName || "file")}</a><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;">⬇ Tải</a></span>`;
+            return `<span style="display:inline-flex;gap:4px;align-items:center;justify-content:center;text-align:center;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;">👁 ${escapeHtml(f.fileName || "file")}</a><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;">⬇ Tải</a></span>`;
           }).join("")}</span>` : "";
           const textHtml = part.text ? `<details style="flex-basis:100%;"><summary class="tiny" style="cursor:pointer;font-weight:700;">📄 Nội dung Muse đã giao — bấm để xem / sao chép</summary><textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea></details>` : "";
           return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
-              <span style="min-width:150px;font-weight:600;">${def.label}</span>${partStatusPill(part.status)}
+              <span style="min-width:150px;font-weight:600;">${def.label}${def.key === "thumbnail" ? ` <span class="tiny" style="color:var(--muted,#94a3b8);">${projectAspect(project)} · ${thumbnailSizeFor(projectAspect(project))}</span>` : ""}</span>${partStatusPill(part.status)}
               ${part.note ? `<span class="tiny" style="color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}${part.updatedAt ? ` · ${formatDateTime(part.updatedAt)}` : ""}</span>` : ""}
               ${filesHtml}${textHtml}
               <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
@@ -13433,7 +13443,7 @@
               <p class="tiny">Muse chỉ làm các phần đang giao cho Muse. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn.</p>
             </div>` : "";
         return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
@@ -13518,7 +13528,7 @@
             const p = info.project;
             const isSel = !!selected && p.id === selected.project.id;
             return `<tr data-prod-select="${p.id}" class="${isSel ? "selected" : ""}" style="--row-accent:${info.aggColor};" title="Bấm để mở khu xử lý của dự án này">
-              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong></td>
+              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong> <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(p)}</span></td>
               ${kind === "affiliate" ? `<td>${info.product ? escapeHtml(info.product.product_name) : '<span class="tiny">—</span>'}</td>` : ""}
               <td>${info.aggTag}</td>
               <td><span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span></td>
