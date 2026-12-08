@@ -6216,16 +6216,16 @@ function loginCodeHash(email: string, code: string): string {
 }
 function loginCodeEmailHtml(name: string, code: string): string {
   const esc = name.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#0b1f1d;border-radius:20px;padding:30px;color:#eef7f4">
-<div style="text-align:center;margin-bottom:24px"><img src="https://www.hukiai258.com/minan/icon-192.png" alt="AI Video Studio" width="72" height="72" style="border-radius:18px"><div style="font-weight:700;font-size:18px;margin-top:12px">AI Video Studio</div><div style="opacity:.6;font-size:12px;margin-top:2px">hukiai258.com</div></div>
-<div style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:24px">
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;overflow:hidden;color:#111827">
+<div style="height:6px;background:linear-gradient(90deg,#14b8a6,#0ea5e9,#f59e0b);font-size:0;line-height:0">&nbsp;</div>
+<div style="padding:28px">
+<div style="margin-bottom:22px"><img src="https://www.hukiai258.com/minan/icon-192.png" alt="AI Video Studio" width="48" height="48" style="border-radius:12px;vertical-align:middle"><span style="display:inline-block;vertical-align:middle;margin-left:12px"><span style="display:block;font-weight:700;font-size:16px">AI Video Studio</span><span style="display:block;color:#0f766e;font-size:12.5px;margin-top:2px">hukiai258.com</span></span></div>
 <div style="font-size:17px;font-weight:700;margin-bottom:8px">Xác minh đăng nhập</div>
-<p style="opacity:.82;font-size:14px;line-height:1.6;margin:0 0 18px">Chào ${esc},<br>Bạn vừa yêu cầu đăng nhập AI Video Studio. Nhập mã xác minh dưới đây để tiếp tục:</p>
-<div style="background:rgba(20,184,166,.14);border:1px solid rgba(20,184,166,.4);border-radius:14px;padding:18px;text-align:center;font-size:36px;font-weight:800;letter-spacing:10px;color:#5eead4">${code}</div>
-<p style="opacity:.7;font-size:13px;line-height:1.6;margin:16px 0 0">Mã có hiệu lực trong <b>10 phút</b> và chỉ dùng được một lần.</p>
+<p style="color:#374151;font-size:14px;line-height:1.6;margin:0 0 18px">Chào ${esc},<br>Bạn vừa yêu cầu đăng nhập AI Video Studio. Nhập mã xác minh dưới đây để tiếp tục:</p>
+<div style="background:linear-gradient(135deg,#ecfdf5,#eff6ff);border:1px solid #99f6e4;border-radius:14px;padding:18px;text-align:center;font-size:34px;font-weight:800;letter-spacing:10px;color:#0f766e">${code}</div>
+<p style="color:#6b7280;font-size:13px;line-height:1.6;margin:16px 0 0">Mã có hiệu lực trong <b>10 phút</b> và chỉ dùng được một lần. Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là hỗ trợ kỹ thuật. Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email và đổi mật khẩu tài khoản.</p>
+<div style="border-top:1px solid #e5e7eb;margin-top:22px;padding-top:14px;color:#9ca3af;font-size:11.5px;text-align:center">AI Video Studio · Hukiai · Email tự động, vui lòng không trả lời</div>
 </div>
-<p style="opacity:.55;font-size:12px;line-height:1.6;margin:20px 0 0;text-align:center">Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là hỗ trợ kỹ thuật.<br>Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email và đổi mật khẩu tài khoản.</p>
-<div style="border-top:1px solid rgba(255,255,255,.12);margin-top:22px;padding-top:16px;text-align:center;opacity:.5;font-size:11.5px">AI Video Studio · Hukiai · Email tự động, vui lòng không trả lời</div>
 </div>`;
 }
 async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerResponse) {
