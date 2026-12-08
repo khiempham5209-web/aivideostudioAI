@@ -2482,7 +2482,7 @@
       .main { width:100%; max-width:100%; overflow-x:hidden; }
       .page { width:100%; max-width:100%; overflow-x:hidden; }
       .timeline-v3 { position:relative; width:100%; max-width:100%; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); color:var(--text); margin-top:12px; }
-      .timeline-inner { position:relative; }
+      .timeline-inner { position:relative; min-width:100%; }
       .timeline-tools-v3 { position:sticky; left:0; z-index:8; display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
       .timeline-tools-v3 .zoom-slider { width:150px; }
       .time-ruler-v3 { display:flex; height:38px; border-bottom:1px solid var(--line); color:var(--muted); font-size:11px; background:var(--panel-2); }
@@ -2570,7 +2570,7 @@
       .history-row { display:grid; grid-template-columns:42px minmax(0,1fr) auto; gap:10px; align-items:center; padding:11px 0; border-bottom:1px solid var(--line); }
       .history-dot { width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:color-mix(in srgb, var(--accent) 20%, transparent); color:color-mix(in srgb, var(--accent-light) 60%, white); }
       @media(max-width:1280px){.source-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.asset-browser-grid{grid-template-columns:1fr}.asset-item-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-check-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      @media(max-width:860px){.source-grid,.asset-item-grid,.ai-check-grid{grid-template-columns:1fr}.sidebar{overflow-y:auto}.sidebar .nav{overflow:visible}.timeline-inner{min-width:0}}
+      @media(max-width:860px){.source-grid,.asset-item-grid,.ai-check-grid{grid-template-columns:1fr}.sidebar{overflow-y:auto}.sidebar .nav{overflow:visible}.timeline-inner{min-width:100%}}
 
       /* ---- Theme colors (Cài đặt → Giao diện → Màu giao diện) ---- */
       .theme-color-row {
@@ -5172,6 +5172,25 @@
         if (page === "channels") loadChannels().catch(showError);
         if (page === "aff-projects" || page === "story-projects") { loadProducts().catch(() => {}); loadProductionProjects().catch(showError); }
         if (page === "dashboard") loadQuickOverview().catch(() => {});
+        if (page === "timeline") {
+          // Timeline first renders while page hidden (clientWidth=0) so it
+          // was stuck narrow until zoom re-rendered it. Re-render once
+          // visible, and whenever container width grows (resize/scale).
+          requestAnimationFrame(() => renderTimelineV3($("#timelineV3Root")));
+          const tlBox = document.querySelector(".timeline-v3");
+          if (tlBox && !tlBox.dataset.roWired && "ResizeObserver" in window) {
+            tlBox.dataset.roWired = "1";
+            let roTimer = 0;
+            new ResizeObserver(() => {
+              if (!document.querySelector("#timeline.page.active")) return;
+              clearTimeout(roTimer);
+              roTimer = setTimeout(() => {
+                const root = $("#timelineV3Root");
+                if (root && root.offsetWidth < tlBox.clientWidth - 2) renderTimelineV3(root);
+              }, 120);
+            }).observe(tlBox);
+          }
+        }
         if (page === "stats") { loadOpsStats().catch(() => {}); loadSupabaseStorageCard().catch(() => {}); }
         if (page === "create") loadProducts().catch(showError);
 
@@ -12972,7 +12991,7 @@
           box.textContent = `⚠️ Không kiểm tra được trạng thái TikTok API: ${err.message || err}`;
         }
       }
-      async function loadChannels() {
+      async function loadChannels(silent = false) {
         fillNichePresets();
         if (channelPlatform !== "tiktok") return;
         loadTikTokStatus().catch(() => {});
@@ -13001,7 +13020,7 @@
             statusBox.style.display = "none";
             statusBox.innerHTML = "";
           }
-        } catch (err) { showError(err); }
+        } catch (err) { if (!silent) showError(err); }
       }
 
       /* ---------- Mục 3 + 4: sản xuất chia phần + Final ---------- */
@@ -15088,6 +15107,11 @@
           initDesktopDownloadButton();
           await Promise.all([loadVoices(), loadProjects(), loadStats(), loadSettings(), loadJobs().catch(() => {})]);
           dismissBootLoading();
+          // Preload Thống kê + Quản lý kênh in idle time so first click
+          // shows data instantly instead of a loading state.
+          const preloadPages = () => { loadOpsStats().catch(() => {}); loadChannels(true).catch(() => {}); loadQuickOverview().catch(() => {}); loadSupabaseStorageCard().catch(() => {}); };
+          if ("requestIdleCallback" in window) requestIdleCallback(preloadPages, { timeout: 3000 });
+          else setTimeout(preloadPages, 800);
         } catch (error) {
           setServer(false, "Server offline");
           renderAssetsRich([]);
