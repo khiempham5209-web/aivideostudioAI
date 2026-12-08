@@ -968,19 +968,55 @@
       #syncStatusText { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
       /* Voice page: Cài đặt voice (left) and Tiến trình xử lý (right)
-         share row 1 and stretch to the same height; Voice Library sits
-         below Tiến trình in the right column, so the left column ends
-         after Áp dụng cấu hình. */
+         share row 1 and stretch to the same height while settings are
+         open; Voice Library spans the full width below both. When
+         settings collapse, both top panels take their natural height
+         (no stretched empty void) and the library moves up. */
       .voice-page-grid {
         grid-template-columns: 460px minmax(0, 1fr);
         grid-template-areas:
           "voice-settings voice-progress"
-          ". voice-library";
+          "voice-library voice-library";
         align-items: stretch;
       }
+      .voice-page-grid.voice-settings-collapsed { align-items: start; }
       .voice-settings-panel { grid-area: voice-settings; min-width: 0; }
       .voice-progress-panel { grid-area: voice-progress; min-width: 0; }
       .voice-library-panel { grid-area: voice-library; min-width: 0; }
+      .voice-settings-head { align-items: flex-start; }
+      .voice-settings-titlewrap { min-width: 0; }
+      .voice-settings-summary {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: var(--muted);
+      }
+      .voice-settings-summary .voice-summary-chip {
+        padding: 3px 9px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--accent-soft);
+        white-space: nowrap;
+      }
+      .voice-settings-summary .voice-summary-chip strong { color: var(--text); font-weight: 700; }
+      .voice-settings-arrow {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--text);
+        transition: transform 0.2s ease, background 0.2s ease;
+      }
+      .voice-settings-head:hover .voice-settings-arrow { background: var(--accent-soft); filter: brightness(1.12); }
+      .voice-settings-panel.voice-settings-is-collapsed .voice-settings-arrow { transform: rotate(-90deg); }
 
       .voice-table {
         width: 100%;
@@ -3117,7 +3153,7 @@
           </div>
           <div class="grid voice-page-grid">
             <div class="panel voice-settings-panel">
-              <div class="panel-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice"><h3>⚙️ Cài đặt voice <span class="tiny" id="voiceSettingsSummary" style="font-weight:500;"></span></h3><span id="voiceSettingsArrow">▾</span></div>
+              <div class="panel-head voice-settings-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice" role="button" aria-expanded="true"><div class="voice-settings-titlewrap"><h3>⚙️ Cài đặt voice</h3><div class="voice-settings-summary" id="voiceSettingsSummary"></div></div><span class="voice-settings-arrow" id="voiceSettingsArrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></div>
               <div class="panel-body field-stack" id="voiceSettingsBody">
                 <div><label for="voiceName">Giọng đang chọn</label><select id="voiceName"></select><p class="tiny" id="selectedVoiceMeta" style="margin-top:8px;"></p></div>
                 <div>
@@ -9378,13 +9414,32 @@
         if (!el) return;
         const voice = (state.voices || []).find((v) => v.id === $("#voiceName")?.value);
         const name = voice ? (voice.label || voice.name) : "chưa chọn giọng";
-        el.textContent = `— ${name} · ${Number($("#speed")?.value || 1).toFixed(2)}x · Pitch ${$("#pitch")?.value || 0} · Âm lượng ${$("#volume")?.value || 100}%`;
+        const chips = [
+          [name, true],
+          [`Tốc độ ${Number($("#speed")?.value || 1).toFixed(2)}x`, false],
+          [`Pitch ${$("#pitch")?.value || 0}`, false],
+          [`Âm lượng ${$("#volume")?.value || 100}%`, false],
+        ];
+        el.replaceChildren(...chips.map(([text, strong]) => {
+          const chip = document.createElement("span");
+          chip.className = "voice-summary-chip";
+          if (strong) {
+            const b = document.createElement("strong");
+            b.textContent = text;
+            chip.append(b);
+          } else chip.textContent = text;
+          return chip;
+        }));
       }
       function setVoiceSettingsOpen(open) {
         const body = $("#voiceSettingsBody");
-        const arrow = $("#voiceSettingsArrow");
+        const head = $("#voiceSettingsHead");
+        const panel = body?.closest(".voice-settings-panel");
+        const grid = body?.closest(".voice-page-grid");
         if (body) body.style.display = open ? "" : "none";
-        if (arrow) arrow.textContent = open ? "▾" : "▸";
+        panel?.classList.toggle("voice-settings-is-collapsed", !open);
+        grid?.classList.toggle("voice-settings-collapsed", !open);
+        head?.setAttribute("aria-expanded", open ? "true" : "false");
         try { localStorage.setItem("voiceSettingsOpen", open ? "1" : "0"); } catch {}
         updateVoiceSettingsSummary();
       }
