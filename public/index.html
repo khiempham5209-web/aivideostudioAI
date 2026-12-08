@@ -13202,9 +13202,20 @@
         const product = info.product;
         const rows = PART_DEFS.map((def) => {
           const part = parts[def.key] || { status: "todo" };
+          // Kết quả Muse đã giao vào dự án (file + text) — xem/tải ngay
+          // tại đây, không phải qua chat. File đi qua /api/files (đăng
+          // nhập + đúng chủ dự án mới mở được; exe ưu tiên bản local).
+          const deliveredFiles = Array.isArray(part.files) ? part.files : [];
+          const filesHtml = deliveredFiles.length ? `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${deliveredFiles.map((f) => {
+            const isImg = String(f.mimeType || "").startsWith("image/");
+            const href = fileUrl(f.filePath || "");
+            return `<span style="display:inline-flex;gap:4px;align-items:center;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 ${escapeHtml(f.fileName || "file")}</a><a class="btn" href="${href}" download="${escapeHtml(f.fileName || "file")}" style="text-decoration:none;">⬇ Tải</a></span>`;
+          }).join("")}</span>` : "";
+          const textHtml = part.text ? `<details style="flex-basis:100%;"><summary class="tiny" style="cursor:pointer;font-weight:700;">📄 Nội dung Muse đã giao — bấm để xem / sao chép</summary><textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea></details>` : "";
           return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
               <span style="min-width:150px;font-weight:600;">${def.label}</span>${partStatusPill(part.status)}
               ${part.note ? `<span class="tiny" style="color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}${part.updatedAt ? ` · ${formatDateTime(part.updatedAt)}` : ""}</span>` : ""}
+              ${filesHtml}${textHtml}
               <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="doing">Đang làm</button>
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="waiting">Chờ duyệt</button>
@@ -13246,6 +13257,10 @@
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <input data-posted-url="${project.id}" placeholder="Dán link bài đã đăng (TikTok / YouTube)…" value="${escapeHtml(postedUrl)}" style="flex:1;min-width:220px;" />
                   <button class="btn primary" type="button" data-mark-posted="${project.id}">✔ Đã đăng</button>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button class="btn" type="button" data-pull-part-files="${project.id}">⬇ Kéo file Muse đã giao về máy này (exe)</button>
+                  <span class="tiny">Trên web bấm Tải từng file ở từng phần phía trên.</span>
                 </div>
                 <p class="tiny">Final chính lưu ở máy của bạn — app chỉ nhắc qua ô "Đã lưu final ở máy", không tự đẩy final lên R2/Drive.</p>
               </div>
@@ -13412,6 +13427,16 @@
         box.querySelectorAll("[data-part-redo]").forEach((btn) => btn.addEventListener("click", async () => {
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partRedo]: { status: "todo", note: "" } } }) }); toast("Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
           catch (err) { showError(err); }
+        }));
+        box.querySelectorAll("[data-pull-part-files]").forEach((btn) => btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const r = await api(`/api/projects/${btn.dataset.pullPartFiles}/part-files/pull-local`, { method: "POST", body: "{}" });
+            const n = (r.pulled || []).length;
+            toast(n ? `Đã kéo ${n} file Muse giao về máy này (storage/projects/${btn.dataset.pullPartFiles}/claude-parts).` : "Chưa có file nào để kéo — Muse giao file vào dự án trước đã.");
+            if ((r.failed || []).length) showError(new Error("Một số file kéo lỗi: " + r.failed.map((f) => f.fileName).join(", ")));
+          } catch (err) { showError(err); }
+          btn.disabled = false;
         }));
         box.querySelectorAll("[data-final-save]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.finalSave;
