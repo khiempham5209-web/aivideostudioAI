@@ -82,6 +82,7 @@ import {
   getScene,
   getTrack,
   getLatestJobForProject,
+  cleanupStaleRenderJobs,
   getProject,
   getStats,
   getPgWriteHealth,
@@ -2264,6 +2265,29 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
     const project = getProject(projectId);
     if (!project) return;
     const isCancelled = () => getRenderJob(jobId)?.status === "cancelled";
+    // Batch 2026-12-08 watchdog + engine log: a voice job whose engine
+    // never starts used to sit at 0% forever (CPU idle, no error). Log
+    // which voice/engine the job picked, and fail the job with a clear
+    // reason if no progress is reported for 3 minutes.
+    console.log(`[render-job ${jobId}] start project=${projectId} voice=${project.voice_id || project.voice_name || "(default)"} speed=${project.voice_speed}`);
+    let lastProgressAt = Date.now();
+    const watchdog = setInterval(() => {
+      const job = getRenderJob(jobId);
+      if (!job || ["completed", "failed", "cancelled"].includes(job.status)) {
+        clearInterval(watchdog);
+        return;
+      }
+      if (Date.now() - lastProgressAt > 10 * 60 * 1000) {
+        clearInterval(watchdog);
+        console.error(`[render-job ${jobId}] watchdog: no progress for 10 minutes at step "${job.current_step}" progress=${job.progress} — marking failed`);
+        updateRenderJob(jobId, {
+          status: "failed",
+          current_step: "Failed",
+          error_message: "Job không tiến triển hơn 10 phút (treo ở " + (job.progress || 0) + "%) — đã tự hủy, bấm tạo lại.",
+          finished_at: new Date().toISOString(),
+        });
+      }
+    }, 15000);
     try {
       if (isCancelled()) return;
       updateProject(projectId, { status: "generating_script", error_message: null });
@@ -2314,11 +2338,13 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         backgroundAudioPath,
         burnSubtitles,
         onProgress: (step, progress) => {
+          lastProgressAt = Date.now();
           if (isCancelled()) return;
           updateRenderJob(jobId, { current_step: step, progress: Math.min(95, 25 + Math.round((progress / 100) * 70)) });
         },
       });
-      if (isCancelled()) return;
+      clearInterval(watchdog);
+      if (isCancelled() || getRenderJob(jobId)?.status === "failed") return;
       if (pipelineResult?.sceneDurations) persistSceneDurations(projectId, pipelineResult.sceneDurations);
 
       const paths = await publishResultPaths(project.owner_email, projectId, resultPaths(generated.outputDir));
@@ -2426,6 +2452,43 @@ function startAudioJob(projectId: string, jobId: string) {
     const project = getProject(projectId);
     if (!project) return;
     const isCancelled = () => getRenderJob(jobId)?.status === "cancelled";
+    // Batch 2026-12-08 watchdog + engine log (see startRenderJob): a
+    // voice job whose engine never starts sat at 0% forever this
+    // morning. Fail it clearly after 3 minutes without progress.
+    console.log(`[voice-job ${jobId}] start project=${projectId} voice=${project.voice_id || project.voice_name || "(default)"} speed=${project.voice_speed}`);
+    // Batch 2026-12-08 (item 10): voice start joins done/failed/cancelled
+    // (already notified on terminal transition) in the bell.
+    try {
+      createNotification({
+        ownerEmail: project.owner_email,
+        kind: "voice_started",
+        title: `🎙️ Đang tạo voice: ${project.title || project.topic || "Dự án"}`,
+        body: `Giọng ${project.voice_name || project.voice_id || "mặc định"} · tốc độ ${project.voice_speed}x`,
+        linkPage: "project",
+        linkId: projectId,
+        dedupeKey: `voice-started:${jobId}`,
+      });
+    } catch (error) {
+      console.error("Notification create failed (voice start):", error instanceof Error ? error.message : String(error));
+    }
+    let lastProgressAt = Date.now();
+    const watchdog = setInterval(() => {
+      const job = getRenderJob(jobId);
+      if (!job || ["completed", "failed", "cancelled"].includes(job.status)) {
+        clearInterval(watchdog);
+        return;
+      }
+      if (Date.now() - lastProgressAt > 3 * 60 * 1000) {
+        clearInterval(watchdog);
+        console.error(`[voice-job ${jobId}] watchdog: no TTS progress for 3 minutes at step "${job.current_step}" progress=${job.progress} — marking failed`);
+        updateRenderJob(jobId, {
+          status: "failed",
+          current_step: "Failed",
+          error_message: "Engine tạo voice không phản hồi hơn 3 phút (treo ở " + (job.progress || 0) + "%) — đã tự hủy, bấm tạo lại. Nếu lặp lại, kiểm tra engine giọng trên máy.",
+          finished_at: new Date().toISOString(),
+        });
+      }
+    }, 15000);
     try {
       updateRenderJob(jobId, {
         status: "running",
@@ -2460,11 +2523,13 @@ function startAudioJob(projectId: string, jobId: string) {
         // video render) — pass it through directly instead of re-squashing
         // it into a second, narrower band on top of that.
         onProgress: (step, progress) => {
+          lastProgressAt = Date.now();
           if (isCancelled()) return;
           updateRenderJob(jobId, { current_step: step, progress: Math.min(97, Math.round(progress)) });
         },
       });
-      if (isCancelled()) return;
+      clearInterval(watchdog);
+      if (isCancelled() || getRenderJob(jobId)?.status === "failed") return;
       if (pipelineResult?.sceneDurations) persistSceneDurations(projectId, pipelineResult.sceneDurations);
       const localPaths = await copyResultToSaveRoot(project.owner_email, projectId, resultPaths(generated.outputDir));
       const audioInfo = await stat(localPaths.audio).catch(() => null);
@@ -2492,7 +2557,9 @@ function startAudioJob(projectId: string, jobId: string) {
         finished_at: new Date().toISOString(),
       });
     } catch (error) {
+      clearInterval(watchdog);
       const message = error instanceof Error ? error.message : String(error);
+      console.error(`[voice-job ${jobId}] failed: ${message}`);
       updateRenderJob(jobId, {
         status: "failed",
         progress: 100,
@@ -2697,8 +2764,21 @@ async function handleStartProjectAudio(req: IncomingMessage, res: ServerResponse
   }
   const runningJob = getLatestJobForProject(projectId);
   if (runningJob && (runningJob.status === "queued" || runningJob.status === "running")) {
-    sendJson(res, 409, { error: "Project already has a running job", job: runningJob });
-    return;
+    // Batch 2026-12-08: a job with no progress update for 3+ minutes is
+    // hung (engine never started / app was killed) — fail it and let
+    // this retry proceed instead of 409-blocking the project forever.
+    const staleMs = Date.now() - new Date(runningJob.updated_at).getTime();
+    if (staleMs > 3 * 60 * 1000) {
+      updateRenderJob(runningJob.id, {
+        status: "failed",
+        current_step: "Failed",
+        error_message: "Job tạo voice bị treo (không tiến triển hơn 3 phút) — đã tự hủy để tạo lại.",
+        finished_at: new Date().toISOString(),
+      });
+    } else {
+      sendJson(res, 409, { error: "Dự án đang có job chạy thật — đợi xong hoặc bấm Hủy tạo voice rồi tạo lại.", job: runningJob });
+      return;
+    }
   }
   const job = createRenderJob(projectId);
   startAudioJob(projectId, job.id);
@@ -5264,6 +5344,55 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
  *  "draft", the parts_json "script" marker flips waiting → done, and the
  *  linked aff_script request (explicit requestId, or the pending one whose
  *  payload names this project) is completed. */
+/** Batch 2026-12-08 (items 7+10): Muse reports live part progress into
+ * the project card and the notification bell. POST
+ * /api/bridge/projects/:id/part-status { part, status, note } where
+ * part ∈ script|illustrations|voice|video|thumbnail|title|tags and
+ * status ∈ todo|doing|waiting|done|error. The card updates in place
+ * via the desktop push channel; the bell entry links back to the
+ * project so the owner can read the summary or open the detail. */
+async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getProject(projectId);
+  if (!project) {
+    sendJson(res, 404, { error: "Project not found" });
+    return;
+  }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const part = typeof body.part === "string" ? body.part : "";
+  const status = typeof body.status === "string" ? body.status : "";
+  const note = typeof body.note === "string" ? body.note.slice(0, 500) : "";
+  const PARTS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"];
+  const STATUSES = ["todo", "doing", "waiting", "done", "error"];
+  if (!PARTS.includes(part) || !STATUSES.includes(status)) {
+    sendJson(res, 400, { error: `part phải thuộc ${PARTS.join("|")}, status thuộc ${STATUSES.join("|")}` });
+    return;
+  }
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  parts[part] = { ...prev, status, note, provider: "Muse", updatedAt: new Date().toISOString() };
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  const PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
+  const STATUS_LABELS: Record<string, string> = { todo: "chưa làm", doing: "đang làm", waiting: "chờ duyệt", done: "xong", error: "lỗi" };
+  try {
+    createNotification({
+      ownerEmail: project.owner_email,
+      kind: `claude_part_${status}`,
+      title: `🤖 Muse · ${PART_LABELS[part]} ${STATUS_LABELS[status]}: ${project.title || project.topic || "Dự án"}`,
+      body: note || null,
+      linkPage: "project",
+      linkId: projectId,
+      dedupeKey: `claude-part:${projectId}:${part}:${status}:${note}`,
+    });
+  } catch (error) {
+    console.error("Notification create failed (claude part):", error instanceof Error ? error.message : String(error));
+  }
+  sendJson(res, 200, { ok: true, project: updated, part, status });
+}
+
 async function handleBridgeProjectScript(req: IncomingMessage, res: ServerResponse, projectId: string) {
   if (!(await requireBridgeToken(req, res))) return;
   // The project may have been created in the desktop exe and only exist
@@ -7270,6 +7399,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    const bridgePartStatusMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/part-status$/);
+    if (req.method === "POST" && bridgePartStatusMatch) {
+      await handleBridgePartStatus(req, res, bridgePartStatusMatch[1]);
+      return;
+    }
+
     const bridgeProjectScriptMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/script$/);
     if (req.method === "POST" && bridgeProjectScriptMatch) {
       await handleBridgeProjectScript(req, res, bridgeProjectScriptMatch[1]);
@@ -8688,6 +8823,14 @@ createServer((req, res) => {
   console.log(`AI video API listening on http://127.0.0.1:${PORT}`);
   console.log("POST /create-video with JSON body: { \"prompt\": \"...\" }");
   void warmVoicePreviewCache();
+  // Batch 2026-12-08: clear voice/render jobs left "running" by a
+  // previous process so they stop blocking retries with 409.
+  try {
+    const cleaned = cleanupStaleRenderJobs();
+    if (cleaned) console.log(`[jobs] cleaned ${cleaned} stale queued/running job(s) on boot`);
+  } catch (error) {
+    console.error("[jobs] stale cleanup failed:", error instanceof Error ? error.message : String(error));
+  }
   // Desktop instances only (no-op on production): hold the push line to
   // the web backend so Muse's results flow back in on their own.
   startDesktopEventsConsumer();
