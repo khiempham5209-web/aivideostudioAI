@@ -1943,8 +1943,17 @@
       /* Settings modal only: wide on desktop, near-fullscreen on small screens.
          Other modals keep the generic .modal sizing above. */
       #settingsModal .modal {
-        width: min(980px, 95vw);
+        width: min(1100px, 95vw);
         max-height: 92vh;
+      }
+
+      /* Settings header pinned: title + Lưu cài đặt + Đóng stay visible
+         while the settings body scrolls underneath. */
+      #settingsModal .panel-head {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: var(--panel);
       }
 
       @media (max-width: 700px) {
@@ -2841,11 +2850,12 @@
             <h3>Cài đặt tài khoản</h3>
             <p class="tiny">Lưu riêng theo Gmail đang đăng nhập.</p>
           </div>
-          <button class="btn" id="closeSettingsButton" type="button">Đóng</button>
+          <div style="display:flex;gap:10px;flex:none;">
+            <button class="btn primary" id="saveSettingsButton" type="button">Lưu cài đặt</button>
+            <button class="btn" id="closeSettingsButton" type="button">Đóng</button>
+          </div>
         </div>
         <div class="panel-body field-stack">
-          <div><label for="settingsCredits">Credits AI</label><input id="settingsCredits" type="number" min="0" step="1" value="0" /></div>
-          <div><label for="settingsQuota">Quota dung lượng (GB)</label><input id="settingsQuota" type="number" min="1" step="1" value="50" /></div>
           <div><label for="settingsLanguage">Ngôn ngữ mặc định</label><select id="settingsLanguage"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
           <div><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
           <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
@@ -2888,7 +2898,6 @@
         </div>
         <footer>
           <button class="btn" id="cancelSettingsButton" type="button">Hủy</button>
-          <button class="btn primary" id="saveSettingsButton" type="button">Lưu cài đặt</button>
         </footer>
       </section>
     </div>
@@ -10089,13 +10098,13 @@
           renderRecentProjects();
           renderProjects();
         }
-        $("#settingsCredits").value = String(data.settings.credits ?? 0);
+        if ($("#settingsCredits")) $("#settingsCredits").value = String(data.settings.credits ?? 0);
         if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
         if ($("#settingsNotifSound")) $("#settingsNotifSound").checked = data.settings.notif_sound !== 0;
         wireChannelAutoConfig();
         adoptChannelAutoConfig(data.settings);
         if ($("#settingsProductRules")) $("#settingsProductRules").value = data.settings.product_rules || "";
-        $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
+        if ($("#settingsQuota")) $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
         $("#settingsLanguage").value = data.settings.default_language || "Tiếng Việt";
         $("#settingsRatio").value = data.settings.default_ratio || "9:16";
         $("#settingsQuality").value = data.settings.default_quality || "1080p";
@@ -11457,8 +11466,10 @@
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            credits: Number($("#settingsCredits").value),
-            storageQuotaGb: Number($("#settingsQuota").value),
+            // Credits AI / Quota đã bỏ khỏi giao diện: không gửi hai
+            // trường này nữa để server giữ nguyên giá trị đang lưu.
+            ...($("#settingsCredits") ? { credits: Number($("#settingsCredits").value) } : {}),
+            ...($("#settingsQuota") ? { storageQuotaGb: Number($("#settingsQuota").value) } : {}),
             defaultLanguage: $("#settingsLanguage").value,
             defaultRatio: $("#settingsRatio").value,
             defaultQuality: $("#settingsQuality").value,
