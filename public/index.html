@@ -3962,7 +3962,7 @@
     </div>
 
     <script>
-      const state = { projects: [], voices: [], assets: [], activeProjectId: "", activeJobId: "", currentJob: null, selectedVoiceId: "", voiceMode: "1", selectedVoice2Id: "", pollTimer: 0, user: null, stats: null, settings: null, scenes: [], editingSceneId: "", editingSceneMode: "add", selectedTimelineSceneId: "", selectedTimelineAssetId: "", lastVideoPath: "", lastAudioPath: "", saveDirectoryHandle: null, pendingUploadKind: "", timelineTracks: [], timelineClips: [], selectedClipId: "", timelineZoom: 100, timelinePlayhead: 0, voicePreviewUrl: "", jobs: [], assetCategory: "all", selectedAssetId: "", previewFit: "contain" };
+      const state = { projects: [], voices: [], assets: [], activeProjectId: "", activeJobId: "", currentJob: null, selectedVoiceId: "", voiceMode: "1", selectedVoice2Id: "", pollTimer: 0, user: null, stats: null, settings: null, scenes: [], editingSceneId: "", editingSceneMode: "add", selectedTimelineSceneId: "", selectedTimelineAssetId: "", lastVideoPath: "", lastAudioPath: "", deletedMediaPaths: [], assetsProjectId: "", saveDirectoryHandle: null, pendingUploadKind: "", timelineTracks: [], timelineClips: [], selectedClipId: "", timelineZoom: 100, timelinePlayhead: 0, voicePreviewUrl: "", jobs: [], assetCategory: "all", selectedAssetId: "", previewFit: "contain" };
       // "1 giọng" mode omits voice2Id entirely (single-voice, unchanged from before this feature existed).
       function activeVoice2Id() {
         return state.voiceMode === "2" ? state.selectedVoice2Id || "" : "";
@@ -9776,10 +9776,92 @@
         }
       }
 
+      // Deleted-media consistency (2026-12-08): the big MP3 player above
+      // the output list (#voiceAudioPreview, mirrored by
+      // #exportAudioPreview) is fed from the latest job's audio_path,
+      // while the deletable rows come from assets. Deleting the asset
+      // only re-rendered the list, so the player + "Đã tạo xong MP3"
+      // status kept showing the deleted file — and refreshVoicePageStatus
+      // re-set it from the job row, resurrecting it. The asset list of
+      // the active project is now the authority for both players.
+      function clearMediaPlayer(player) {
+        if (!player) return;
+        try { player.pause(); } catch (error) {}
+        player.removeAttribute("src");
+        player.querySelectorAll("source").forEach((source) => source.removeAttribute("src"));
+        try { player.load(); } catch (error) {}
+        player.style.display = "none";
+      }
+      function setMediaPlayerPath(player, path) {
+        if (!player || !path) return;
+        const url = fileUrl(path);
+        // Only touch src when it actually changes — renderVoiceOutputs
+        // runs on every poll tick and resetting src would restart
+        // playback the owner is listening to.
+        if (player.getAttribute("src") !== url) {
+          try { player.pause(); } catch (error) {}
+          player.src = url;
+          attachMediaErrorHandlers(player.parentElement || document);
+        }
+        player.style.display = "block";
+      }
+      function syncVoiceAudioPreview(audioAssets) {
+        // Trust the asset list only when it belongs to the active
+        // project; mid project-switch it still holds the previous
+        // project's assets and loadAssets() re-renders right after.
+        if ((state.assetsProjectId || "") !== (state.activeProjectId || "")) return;
+        const preferredPaths = [state.currentJob?.audio_path, state.lastAudioPath].filter(Boolean);
+        const chosen = preferredPaths
+          .map((path) => audioAssets.find((asset) => asset.file_path === path))
+          .find(Boolean) || audioAssets[audioAssets.length - 1] || null;
+        // The export preview follows the job's own audio (a full
+        // render's audio_path is not registered as an asset), while
+        // the voice-page player follows the MP3 assets themselves —
+        // so deleting the last MP3 clears the voice player/status
+        // even though the job row still names the deleted file.
+        const jobAudioPath = state.currentJob?.audio_path && !(state.deletedMediaPaths || []).includes(state.currentJob.audio_path)
+          ? state.currentJob.audio_path
+          : "";
+        if (!chosen) {
+          state.lastAudioPath = "";
+          clearMediaPlayer($("#voiceAudioPreview"));
+          if (jobAudioPath && state.currentJob?.video_path) setMediaPlayerPath($("#exportAudioPreview"), jobAudioPath);
+          else clearMediaPlayer($("#exportAudioPreview"));
+          return;
+        }
+        state.lastAudioPath = chosen.file_path;
+        setMediaPlayerPath($("#voiceAudioPreview"), chosen.file_path);
+        setMediaPlayerPath($("#exportAudioPreview"), jobAudioPath || chosen.file_path);
+      }
+      // Pause/clear every player still pointing at a just-deleted asset
+      // (output rows, media grid, bulk-voice result rows, preview
+      // frames) and drop its download link, so nothing keeps playing
+      // or offering a file that no longer exists.
+      function clearStaleMediaForDeletedAsset(asset) {
+        if (!asset?.file_path) return;
+        const urls = [asset.file_path, asset.proxy_path].filter(Boolean).map((path) => fileUrl(path));
+        document.querySelectorAll("audio, video").forEach((media) => {
+          const src = media.getAttribute("src") || media.querySelector("source")?.getAttribute("src");
+          if (!urls.includes(src)) return;
+          const frame = media.closest("#exportPreviewFrame, #dashboardPreviewFrame, #timelinePreviewFrame");
+          clearMediaPlayer(media);
+          if (frame) frame.innerHTML = '<div class="empty">Chưa có video nào đang render.</div>';
+        });
+        document.querySelectorAll("#resultLinks a").forEach((link) => {
+          if (!urls.includes(link.getAttribute("href"))) return;
+          link.nextElementSibling?.remove();
+          link.remove();
+        });
+        state.deletedMediaPaths = [...new Set([...(state.deletedMediaPaths || []), asset.file_path, asset.proxy_path].filter(Boolean))];
+        if (state.lastAudioPath === asset.file_path) state.lastAudioPath = "";
+        if (state.lastVideoPath === asset.file_path) state.lastVideoPath = "";
+      }
+
       function renderVoiceOutputs() {
         ensureVoiceRealtimePoll();
         updateVoiceSettingsSummary();
         const audioAssets = projectAudioAssets();
+        syncVoiceAudioPreview(audioAssets);
         const currentJob = state.currentJob;
         if ($("#audioJobStatus")) {
           const isActiveVoiceJob = currentJob?.status === "running" || currentJob?.status === "queued";
@@ -9962,6 +10044,10 @@
 
       function resetJobPanel() {
         state.currentJob = null;
+        state.lastAudioPath = "";
+        state.lastVideoPath = "";
+        clearMediaPlayer($("#voiceAudioPreview"));
+        clearMediaPlayer($("#exportAudioPreview"));
         if ($("#jobBadge")) { $("#jobBadge").textContent = "Chưa có job"; $("#jobBadge").className = "pill warn"; }
         setProgress(0, "Sẵn sàng render");
         if ($("#dashboardPreviewFrame")) $("#dashboardPreviewFrame").innerHTML = '<div class="empty" id="dashboardPreviewEmpty">Chưa có video nào đang render.</div>';
@@ -9971,7 +10057,15 @@
       function setJob(project, job) {
         state.currentJob = job;
         applyPreviewAspect();
-        if (!job.video_path && $("#dashboardPreviewFrame") && !$("#dashboardPreviewFrame").querySelector("video")) {
+        // The job row keeps audio_path/video_path after the owner
+        // deletes that asset; never resurrect a deleted file's
+        // player, status or download link from it. (After a reload,
+        // syncVoiceAudioPreview covers the voice-only case from the
+        // asset list itself.)
+        const deletedPaths = state.deletedMediaPaths || [];
+        const jobAudioPath = job.audio_path && !deletedPaths.includes(job.audio_path) ? job.audio_path : "";
+        const jobVideoPath = job.video_path && !deletedPaths.includes(job.video_path) ? job.video_path : "";
+        if (!jobVideoPath && $("#dashboardPreviewFrame") && !$("#dashboardPreviewFrame").querySelector("video")) {
           $("#dashboardPreviewFrame").innerHTML = '<div class="empty" id="dashboardPreviewEmpty">Chưa có video nào đang render.</div>';
         }
         if ($("#jobBadge")) {
@@ -9987,16 +10081,16 @@
             $("#exportErrorMessage").style.display = "none";
           }
         }
-        state.lastVideoPath = job.video_path || state.lastVideoPath || "";
-        state.lastAudioPath = job.audio_path || state.lastAudioPath || "";
+        state.lastVideoPath = jobVideoPath || (deletedPaths.includes(state.lastVideoPath) ? "" : state.lastVideoPath || "");
+        state.lastAudioPath = jobAudioPath || (deletedPaths.includes(state.lastAudioPath) ? "" : state.lastAudioPath || "");
         if ($("#audioJobStatus")) {
-          $("#audioJobStatus").innerHTML = job.audio_path
-            ? `Đã tạo xong MP3: ${job.audio_path}`
+          $("#audioJobStatus").innerHTML = jobAudioPath
+            ? `Đã tạo xong MP3: ${jobAudioPath}`
             : job.status === "running"
               ? jobProgressHtml(job, "Đang tạo voice MP3")
               : "Chưa tạo voice MP3 cho dự án này.";
         }
-        const links = [["Tải/Xem Video MP4", job.video_path], ["Nghe/Tải Audio MP3", job.audio_path], ["Script JSON", job.script_path]].filter((x) => x[1]).map(([name, path]) => `<a class="btn" href="${fileUrl(path)}" target="_blank" download>${name}</a><span class="tiny">${path}</span>`);
+        const links = [["Tải/Xem Video MP4", jobVideoPath], ["Nghe/Tải Audio MP3", jobAudioPath], ["Script JSON", job.script_path]].filter((x) => x[1]).map(([name, path]) => `<a class="btn" href="${fileUrl(path)}" target="_blank" download>${name}</a><span class="tiny">${path}</span>`);
         if (job.output_dir) {
           links.push(`<button class="btn" id="openOutputFolderButton" type="button" data-path="${job.output_dir.replace(/"/g, "&quot;")}">Mở thư mục output</button>`);
           if ($("#exportFolderHint")) $("#exportFolderHint").textContent = `Folder output: ${job.output_dir}`;
@@ -10007,18 +10101,17 @@
             ? "Bước hiện tại: đã có file kết quả. Có thể nghe MP3, xem MP4, tải xuống hoặc mở thư mục output."
             : `Bước hiện tại: ${job.current_step || label(job.status)} (${job.progress || 0}%).`;
         }
-        if (job.audio_path && $("#exportAudioPreview")) {
-          $("#exportAudioPreview").src = fileUrl(job.audio_path);
-          $("#exportAudioPreview").style.display = "block";
-          attachMediaErrorHandlers($("#exportAudioPreview").parentElement || document);
+        if (jobAudioPath) {
+          setMediaPlayerPath($("#exportAudioPreview"), jobAudioPath);
+          setMediaPlayerPath($("#voiceAudioPreview"), jobAudioPath);
+        } else if (job.audio_path) {
+          // Deleted MP3: clear both players now; renderVoiceOutputs()
+          // below re-points them at a remaining MP3 if one exists.
+          clearMediaPlayer($("#exportAudioPreview"));
+          clearMediaPlayer($("#voiceAudioPreview"));
         }
-        if (job.audio_path && $("#voiceAudioPreview")) {
-          $("#voiceAudioPreview").src = fileUrl(job.audio_path);
-          $("#voiceAudioPreview").style.display = "block";
-          attachMediaErrorHandlers($("#voiceAudioPreview").parentElement || document);
-        }
-        if (job.video_path && $("#exportPreviewFrame")) {
-          const player = `<video controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;border-radius:8px;"><source src="${fileUrl(job.video_path)}" type="video/mp4" /></video>`;
+        if (jobVideoPath && $("#exportPreviewFrame")) {
+          const player = `<video controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;border-radius:8px;"><source src="${fileUrl(jobVideoPath)}" type="video/mp4" /></video>`;
           $("#exportPreviewFrame").innerHTML = player;
           if ($("#dashboardPreviewFrame")) $("#dashboardPreviewFrame").innerHTML = player;
           if ($("#timelinePreviewFrame")) $("#timelinePreviewFrame").innerHTML = player;
@@ -10323,10 +10416,12 @@
       async function loadAssets(projectId) {
         if (!projectId) {
           state.assets = [];
+          state.assetsProjectId = "";
           return renderAssetsRich([]);
         }
         const data = await api(`/api/projects/${projectId}/assets`);
         state.assets = data.assets || [];
+        state.assetsProjectId = projectId;
         renderAssetsRich(state.assets);
         renderVoiceOutputs();
         renderTimelineScenes((state.scenes || []).map((s, i) => ({ ...s, label: `Scene ${i + 1}` })));
@@ -11893,8 +11988,14 @@
         if (!assetId) return;
         if (!confirm("Xoá file voice này? Không thể hoàn tác.")) return;
         target.disabled = true;
+        const deletedAsset = (state.assets || []).find((asset) => asset.id === assetId);
         try {
           await api(`/api/assets/${assetId}`, { method: "DELETE" });
+          // Drop it locally first so the big player/status clear even
+          // if the reload below fails, then reload authoritatively.
+          state.assets = (state.assets || []).filter((asset) => asset.id !== assetId);
+          clearStaleMediaForDeletedAsset(deletedAsset);
+          renderAssetsRich(state.assets);
           await loadAssets(state.activeProjectId);
           toast("Đã xoá file voice cũ. Bấm \"Tạo voice MP3 từ kịch bản\" để tạo lại.");
         } catch (error) {
@@ -11908,7 +12009,11 @@
         if (target.classList.contains("delete-asset")) {
           const assetId = target.dataset.id;
           if (!assetId) return;
+          const deletedAsset = (state.assets || []).find((asset) => asset.id === assetId);
           await api(`/api/assets/${assetId}`, { method: "DELETE" }).then(async () => {
+            state.assets = (state.assets || []).filter((asset) => asset.id !== assetId);
+            clearStaleMediaForDeletedAsset(deletedAsset);
+            renderAssetsRich(state.assets);
             await loadAssets(state.activeProjectId);
             await loadStats();
             renderEditorWorkspace();
