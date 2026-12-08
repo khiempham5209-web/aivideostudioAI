@@ -86,9 +86,12 @@ export async function downloadR2Buffer(uri: string): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-export async function signedR2Url(uri: string, expiresIn = 900) {
+export async function signedR2Url(uri: string, expiresIn = 900, downloadName?: string) {
   const { bucket, key } = parseR2Uri(uri);
-  return getSignedUrl(client(), new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn });
+  return getSignedUrl(client(), new GetObjectCommand({
+    Bucket: bucket, Key: key,
+    ...(downloadName ? { ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}` } : {}),
+  }), { expiresIn });
 }
 
 export async function signedR2UploadUrl(key: string, contentType = "application/octet-stream", expiresIn = 900) {
