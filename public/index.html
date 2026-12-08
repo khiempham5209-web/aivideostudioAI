@@ -4252,7 +4252,7 @@
             try { localStorage.setItem("avs_device_name", e.target.value.trim().slice(0, 80)); } catch {}
             if (typeof registerDevice === "function") registerDevice().then(() => renderDeviceRegistry());
           });
-          $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = "/api/auth/google/drive"; });
+          $("#connectDriveButton")?.addEventListener("click", () => { window.location.href = `/api/auth/google/drive?returnTo=${encodeURIComponent(location.origin + location.pathname)}`; });
           // Màu giao diện: swatch rows open the shared palette picker and
           // live-preview via applyThemeColors; persistence happens in the
           // settings Save flow (themeColors field), revert on Đóng/Hủy.
@@ -6514,7 +6514,13 @@
       function showLogin(me) {
         $("#loginScreen").classList.add("show");
         const authBase = location.protocol === "file:" ? "http://127.0.0.1:8787" : "";
-        $("#googleLoginButton").href = `${authBase}/api/auth/google/start`;
+        // Tell the server which domain login started on: the Google
+        // callback's registered redirect_uri is fixed (old domain),
+        // so without returnTo the session cookie + remembered
+        // account only ever land there and this domain's picker
+        // stays empty. Server allowlists the value.
+        const returnTo = location.protocol === "file:" ? "" : `?returnTo=${encodeURIComponent(location.origin + location.pathname)}`;
+        $("#googleLoginButton").href = `${authBase}/api/auth/google/start${returnTo}`;
         $("#googleLoginButton").style.display = me.googleConfigured ? "grid" : "none";
         $("#devLoginBox").style.display = me.devLoginEnabled ? "grid" : "none";
         const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -15390,6 +15396,24 @@
           return;
         }
         try {
+          // Google login started on this domain but the callback
+          // landed on the registered redirect_uri domain: it sent
+          // us back with a one-time handoff code in the fragment.
+          // Exchange it for the session cookie on THIS domain, then
+          // boot normally (setUser remembers the account here, so
+          // the picker shows it after logout). Failure just falls
+          // through to the normal logged-out/login flow.
+          const handoffMatch = location.hash.match(/authHandoff=([A-Za-z0-9_-]+)/);
+          if (handoffMatch) {
+            history.replaceState(null, "", location.pathname + location.search);
+            try {
+              await apiWithTimeout("/api/auth/handoff", 12000, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ code: handoffMatch[1] }),
+              });
+            } catch {}
+          }
           // Retry through the Render boot window (network error / timeout /
           // 502-503-504) behind the "Máy chủ đang khởi động" overlay. A
           // reachable server answers 200 here — authenticated or not — and
