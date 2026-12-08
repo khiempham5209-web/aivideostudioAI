@@ -470,7 +470,7 @@ function isAllowedFilePath(pathname: string, extraRoots: string[] = []): boolean
   return allowedRoots.some((root) => target === root || target.startsWith(`${root}\\`));
 }
 
-async function sendFileByPath(req: IncomingMessage, res: ServerResponse, pathname: string, headOnly = false, extraRoots: string[] = []) {
+async function sendFileByPath(req: IncomingMessage, res: ServerResponse, pathname: string, headOnly = false, extraRoots: string[] = [], downloadName?: string) {
   const filePath = resolve(pathname);
   if (!isAllowedFilePath(filePath, extraRoots)) {
     sendJson(res, 403, { error: "File path is not allowed" });
@@ -487,7 +487,9 @@ async function sendFileByPath(req: IncomingMessage, res: ServerResponse, pathnam
     const baseHeaders = {
       "Accept-Ranges": "bytes",
       "Content-Type": type,
-      "Content-Disposition": `inline; filename="${filePath.split(/[\\/]/).pop() ?? "file"}"`,
+      "Content-Disposition": downloadName
+        ? `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+        : `inline; filename="${filePath.split(/[\\/]/).pop() ?? "file"}"`,
       "Cache-Control": "private, max-age=0, no-store",
     };
     if (range) {
@@ -2925,20 +2927,91 @@ async function handleListContentQueueAll(req: IncomingMessage, res: ServerRespon
   }
   try {
     const items = await fetchAllContentQueue();
-    sendJson(res, 200, { ok: true, items });
+    // Owner rule (2026-12-09): a Sheet row that already has a script
+    // (Muse wrote it into KichBanYTB) must already BE a project in the
+    // app lists — not wait for a manual "Tạo dự án" click. Auto-import
+    // written rows with no linked project on every sync (capped per
+    // sync; the rest import on the next sync). A project already linked
+    // by content_queue_row is reused even if Sheet column H is blank,
+    // so this never duplicates.
+    let autoImported = 0;
+    const byRow = new Map(listProjects(user.email).filter((pr) => pr.content_queue_row).map((pr) => [pr.content_queue_row as number, pr]));
+    for (const item of items) {
+      if (item.projectId || !item.hasScript) continue;
+      const existing = byRow.get(item.row);
+      if (existing) { item.projectId = existing.id; continue; }
+      if (autoImported >= 30) break;
+      try {
+        const created = await createProjectFromQueueItem(user.email, item);
+        item.projectId = created.project.id;
+        autoImported += 1;
+      } catch (error) {
+        console.warn(`[content-queue] auto-import row ${item.row} failed:`, error instanceof Error ? error.message : error);
+      }
+    }
+    sendJson(res, 200, { ok: true, items, autoImported });
   } catch (error) {
     sendJson(res, 502, { error: error instanceof Error ? error.message : "Đồng bộ Google Sheet thất bại" });
   }
 }
 
-/** One-click "🎬 Tạo dự án từ kịch bản này": the script already exists in
- *  the Sheet (written by Muse through the bridge, or by hand) — import it
- *  VERBATIM as the new project's scenes instead of regenerating with the
- *  in-app AI, then stamp the project id back into the row (Sheet column H)
- *  so the queue card and Quản lý Story stay linked. Scene conventions match
- *  the bridge script endpoint: first scene "hook", last "outro", middle
- *  "body"; templateId defaults frame-liquid-bg-hero / frame-build-minimal /
- *  frame-logo-outro. */
+/** Imports one KichBanYTB row's script VERBATIM as a new project's
+ *  scenes (never regenerated), stamps the project id back into Sheet
+ *  column H. Throws {statusCode, message} on a missing script. */
+async function createProjectFromQueueItem(ownerEmail: string, item: { row: number; deTai: string }) {
+  const row = item.row;
+  let scriptText = "";
+  try {
+    scriptText = (await fetchContentQueueRowScript(row)).kichBan?.trim() ?? "";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw Object.assign(new Error(message), { statusCode: message.includes("Chưa có kịch bản") ? 400 : 502 });
+  }
+  const paragraphs = scriptText.split(/\r?\n\s*\r?\n/).map((x) => x.trim()).filter(Boolean);
+  if (!paragraphs.length) throw Object.assign(new Error("Dòng này chưa có kịch bản"), { statusCode: 400 });
+  const TEMPLATE_BY_TYPE: Record<string, string> = {
+    hook: "frame-liquid-bg-hero",
+    body: "frame-build-minimal",
+    outro: "frame-logo-outro",
+  };
+  const scenes = paragraphs.map((text, index) => {
+    const type = index === 0 ? "hook" : index === paragraphs.length - 1 && paragraphs.length > 1 ? "outro" : "body";
+    return {
+      id: type === "body" ? `body-${index}` : type,
+      type,
+      voiceText: text,
+      templateId: TEMPLATE_BY_TYPE[type],
+      speaker: "A",
+    };
+  });
+  const selectedVoice = findVoiceOption(undefined);
+  const project = createProject({
+    ownerEmail,
+    topic: item.deTai,
+    voiceId: selectedVoice.id,
+    voiceName: selectedVoice.runtimeVoiceName,
+    voiceSpeed: 1,
+    voice2Id: null,
+    voice2Name: null,
+    contentQueueRow: row,
+    mode: "content",
+  });
+  updateProject(project.id, { title: item.deTai });
+  project.title = item.deTai;
+  replaceProjectScenes(project.id, scenes);
+  stampProjectWorkConfig(project.id, sanitizeWorkConfig({ script: "off" }));
+  let sheetWarning: string | undefined;
+  try {
+    await writeContentQueueResult(row, scriptText, project.id);
+  } catch (error) {
+    sheetWarning = error instanceof Error ? error.message : String(error);
+  }
+  invalidateStatsCache(ownerEmail);
+  return { project: getProject(project.id) ?? project, scenes: scenes.length, sheetWarning };
+}
+
+/** One-click "🎬 Tạo dự án từ kịch bản này" — manual path, same importer
+ *  the sync auto-import uses. */
 async function handleCreateProjectFromContentQueue(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -2963,75 +3036,26 @@ async function handleCreateProjectFromContentQueue(req: IncomingMessage, res: Se
     sendJson(res, 404, { error: "Không tìm thấy dòng nội dung này trên Sheet" });
     return;
   }
-  let scriptText = "";
-  try {
-    scriptText = (await fetchContentQueueRowScript(row)).kichBan?.trim() ?? "";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("Chưa có kịch bản")) {
-      sendJson(res, 400, { error: "Dòng này chưa có kịch bản" });
-      return;
-    }
-    sendJson(res, 502, { error: message });
+  // Already imported (auto-sync or earlier click): return the existing
+  // project instead of creating a duplicate.
+  const existing = listProjects(user.email).find((pr) => pr.content_queue_row === row)
+    || (item.projectId ? getUserProject(user.email, item.projectId) : undefined);
+  if (existing) {
+    sendJson(res, 200, { ok: true, project: existing, scenes: listScenes(existing.id).length, alreadyExisted: true });
     return;
   }
-  const paragraphs = scriptText.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter(Boolean);
-  if (!paragraphs.length) {
-    sendJson(res, 400, { error: "Dòng này chưa có kịch bản" });
-    return;
-  }
-  const TEMPLATE_BY_TYPE: Record<string, string> = {
-    hook: "frame-liquid-bg-hero",
-    body: "frame-build-minimal",
-    outro: "frame-logo-outro",
-  };
-  const scenes = paragraphs.map((text, index) => {
-    const type = index === 0 ? "hook" : index === paragraphs.length - 1 && paragraphs.length > 1 ? "outro" : "body";
-    return {
-      id: type === "body" ? `body-${index}` : type,
-      type,
-      voiceText: text,
-      templateId: TEMPLATE_BY_TYPE[type],
-      speaker: "A",
-    };
-  });
-  // Same createProject shape as handleCreateProject's content path, with
-  // the default voice (the owner can switch voice on the Voice page before
-  // generating — project creation itself synthesizes nothing).
-  const selectedVoice = findVoiceOption(undefined);
-  const project = createProject({
-    ownerEmail: user.email,
-    topic: item.deTai,
-    voiceId: selectedVoice.id,
-    voiceName: selectedVoice.runtimeVoiceName,
-    voiceSpeed: 1,
-    voice2Id: null,
-    voice2Name: null,
-    contentQueueRow: row,
-    mode: "content",
-  });
-  updateProject(project.id, { title: item.deTai });
-  project.title = item.deTai;
-  replaceProjectScenes(project.id, scenes);
-  // The script already exists (imported verbatim above), so this
-  // project's work config defaults to script "off"; the rest follows
-  // the standard Story defaults and stays editable in Quản lý Story.
-  stampProjectWorkConfig(project.id, sanitizeWorkConfig({ script: "off" }));
-  // Best-effort: stamp the project id into the Sheet row so the queue
-  // shows "Đã tạo dự án" — a Sheet hiccup must not lose the project.
-  let sheetWarning: string | undefined;
   try {
-    await writeContentQueueResult(row, scriptText, project.id);
+    const created = await createProjectFromQueueItem(user.email, item);
+    sendJson(res, 201, {
+      ok: true,
+      project: created.project,
+      scenes: created.scenes,
+      ...(created.sheetWarning ? { sheetWarning: created.sheetWarning } : {}),
+    });
   } catch (error) {
-    sheetWarning = error instanceof Error ? error.message : String(error);
+    const statusCode = (error as { statusCode?: number }).statusCode || 502;
+    sendJson(res, statusCode, { error: error instanceof Error ? error.message : String(error) });
   }
-  invalidateStatsCache(user.email);
-  sendJson(res, 201, {
-    ok: true,
-    project: getProject(project.id) ?? project,
-    scenes: scenes.length,
-    ...(sheetWarning ? { sheetWarning } : {}),
-  });
 }
 
 /** Starts real voice generation for a project that came from the content
@@ -7897,6 +7921,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sendJson(res, 400, { error: "Missing path" });
         return;
       }
+      // ?download=1 forces a real download (Content-Disposition:
+      // attachment) instead of the browser opening the image/video
+      // inline — the download attribute alone is ignored cross-origin
+      // after the R2 redirect. Optional &name= sets the saved filename.
+      const wantDownload = url.searchParams.get("download") === "1";
+      const rawName = (url.searchParams.get("name") || "").replace(/[\\/:*?"<>|\r\n]/g, "").trim().slice(0, 180);
+      const downloadName = wantDownload ? (rawName || path.split(/[\\/]/).pop() || "file") : undefined;
       if (isR2Path(path)) {
         if (!isUserFile(user.email, path)) {
           sendJson(res, 403, { error: "File does not belong to the current user" });
@@ -7915,12 +7946,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           if (asset?.local_path) {
             const localExists = await stat(asset.local_path).then((info) => info.isFile()).catch(() => false);
             if (localExists) {
-              await sendFileByPath(req, res, asset.local_path, req.method === "HEAD", []);
+              await sendFileByPath(req, res, asset.local_path, req.method === "HEAD", [], downloadName);
               return;
             }
           }
         }
-        const url = await signedR2Url(path, 900);
+        const url = await signedR2Url(path, 900, downloadName);
         res.writeHead(302, { Location: url, "Cache-Control": "private, max-age=0, no-store" });
         res.end();
         return;
@@ -7932,7 +7963,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       const settings = getUserSettings(user.email);
       const extraRoots = settings.save_root ? [settings.save_root] : [];
-      await sendFileByPath(req, res, resolvedPath, req.method === "HEAD", extraRoots);
+      await sendFileByPath(req, res, resolvedPath, req.method === "HEAD", extraRoots, downloadName);
       return;
     }
 
