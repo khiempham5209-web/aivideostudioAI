@@ -204,6 +204,13 @@ export interface UserSettingsRecord {
   channel_auto_fetch: number;
   channel_auto_time: string;
   channel_auto_last_run: string | null;
+  /** Cấu hình tự lấy số liệu 2 nguồn JSON:
+   *  {api:{enabled,times[]},bot:{enabled,times[]}} — null = chưa set,
+   *  suy từ channel_auto_fetch/time cũ (API). */
+  channel_auto_config: string | null;
+  /** Map "api:HH:MM"|"bot:HH:MM" -> "YYYY-MM-DD" đã chạy, chống trùng
+   *  theo từng khung giờ trong ngày. */
+  channel_auto_runs: string | null;
   /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
    *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
   product_rules: string | null;
@@ -537,6 +544,8 @@ db.exec(`
     channel_auto_fetch INTEGER NOT NULL DEFAULT 0,
     channel_auto_time TEXT NOT NULL DEFAULT '07:00',
     channel_auto_last_run TEXT,
+    channel_auto_config TEXT,
+    channel_auto_runs TEXT,
     product_rules TEXT,
     theme_colors TEXT,
     client_prefs TEXT,
@@ -972,6 +981,8 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN channel_auto_fetch INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_time TEXT NOT NULL DEFAULT '07:00'",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_last_run TEXT",
+  "ALTER TABLE user_settings ADD COLUMN channel_auto_config TEXT",
+  "ALTER TABLE user_settings ADD COLUMN channel_auto_runs TEXT",
 ]) {
   try {
     db.exec(statement);
@@ -1172,6 +1183,8 @@ async function initPostgresMirror() {
         channel_auto_fetch INTEGER NOT NULL DEFAULT 0,
         channel_auto_time TEXT NOT NULL DEFAULT '07:00',
         channel_auto_last_run TEXT,
+        channel_auto_config TEXT,
+        channel_auto_runs TEXT,
         product_rules TEXT,
         theme_colors TEXT,
         client_prefs TEXT,
@@ -1570,6 +1583,8 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_auto_fetch", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_fetch INTEGER NOT NULL DEFAULT 0` },
     { label: "user_settings.channel_auto_time", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_time TEXT NOT NULL DEFAULT '07:00'` },
     { label: "user_settings.channel_auto_last_run", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_last_run TEXT` },
+    { label: "user_settings.channel_auto_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_config TEXT` },
+    { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
@@ -4451,12 +4466,12 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "product_rules" | "theme_colors" | "client_prefs">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "theme_colors" | "client_prefs">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -4476,6 +4491,8 @@ export function updateUserSettings(
     data.channel_auto_fetch ?? current.channel_auto_fetch ?? 0,
     data.channel_auto_time ?? current.channel_auto_time ?? "07:00",
     data.channel_auto_last_run === undefined ? (current.channel_auto_last_run ?? null) : data.channel_auto_last_run,
+    data.channel_auto_config === undefined ? (current.channel_auto_config ?? null) : data.channel_auto_config,
+    data.channel_auto_runs === undefined ? (current.channel_auto_runs ?? null) : data.channel_auto_runs,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
@@ -4489,7 +4506,7 @@ export function updateUserSettings(
 
 /** Accounts with daily channel auto-fetch enabled (server scheduler). */
 export function listChannelAutoFetchSettings(): UserSettingsRecord[] {
-  return db.prepare("SELECT * FROM user_settings WHERE channel_auto_fetch = 1").all() as UserSettingsRecord[];
+  return db.prepare("SELECT * FROM user_settings WHERE channel_auto_fetch = 1 OR channel_auto_config IS NOT NULL").all() as UserSettingsRecord[];
 }
 
 export { DB_PATH };
