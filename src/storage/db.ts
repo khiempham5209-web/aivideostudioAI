@@ -3275,7 +3275,7 @@ export function createRenderJob(projectId: string): RenderJobRecord {
 }
 
 export function listProjects(ownerEmail: string): ProjectRecord[] {
-  return db.prepare("SELECT * FROM projects WHERE owner_email = ? ORDER BY created_at DESC LIMIT 50").all(ownerEmail) as ProjectRecord[];
+  return db.prepare("SELECT * FROM projects WHERE owner_email = ? ORDER BY created_at DESC LIMIT 500").all(ownerEmail) as ProjectRecord[];
 }
 
 export function getProject(projectId: string): ProjectRecord | undefined {
