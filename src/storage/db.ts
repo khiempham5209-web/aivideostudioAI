@@ -3713,6 +3713,15 @@ export function setAssetProxyPath(assetId: string, proxyPath: string): void {
   if (row) mirrorUpsert("assets", row as unknown as DbRow, "id");
 }
 
+/** Records where the exe pulled an R2 asset down to this PC (Claude part
+ *  files delivered through the bridge). /api/files then serves the local
+ *  copy on desktop instead of redirecting to R2. */
+export function setAssetLocalPath(assetId: string, localPath: string): void {
+  db.prepare("UPDATE assets SET local_path = ?, local_saved = 1 WHERE id = ?").run(localPath, assetId);
+  const row = db.prepare("SELECT * FROM assets WHERE id = ?").get(assetId) as AssetRecord | undefined;
+  if (row) mirrorUpsert("assets", row as unknown as DbRow, "id");
+}
+
 export function deleteTrack(trackId: string): TimelineTrackRecord | undefined {
   const current = getTrack(trackId);
   if (!current) return undefined;
@@ -4484,6 +4493,11 @@ export function getStats(ownerEmail: string) {
 }
 
 export function isUserFile(ownerEmail: string, filePath: string): boolean {
+  // Muse chat attachments live under the owner's own prefix
+  // (R2: <owner-seg>/chat/...; local: storage/chat/<owner-seg>/...).
+  const ownerSeg = ownerEmail.replace("@", "_at_").replace(/[/\\?%*:|"<>]/g, "-").replace(/\s+/g, "-");
+  if (filePath.startsWith("r2://") && filePath.split("/")[3] === ownerSeg) return true;
+  if (filePath.replace(/\\/g, "/").includes(`/chat/${ownerSeg}/`)) return true;
   const asset = db.prepare(`
     SELECT assets.id
     FROM assets
