@@ -3891,14 +3891,40 @@ async function syncTikTokStats(ownerEmail: string) {
 
 
 /** Daily channel auto-fetch (Cài đặt → Tự động lấy số liệu kênh):
- *  server checks every minute; when Asia/Saigon time reaches the
- *  account's chosen HH:MM and it has not run today, refresh TikTok
- *  stats once (syncTikTokStats already writes snapshot + bell
- *  notification). Production only — the secret lives on Render, and
- *  Render free may sleep: if the server wakes after the set time the
- *  catch-up run fires then, still once per day. Failures log loudly
- *  and still stamp the day so a broken connection is not retried
- *  every minute. */
+ *  two independent sources, each with own ON/OFF + up to 6 daily times
+ *  (Asia/Ho_Chi_Minh). API = server refreshes TikTok stats directly
+ *  (snapshot + bell). BOT AI = file a channel_reload claude_request
+ *  for Muse to read via the owner's Chrome. Server checks every
+ *  minute; catch-up after sleep/deploy past a slot still runs that
+ *  slot once. Dedupe per slot/day via channel_auto_runs map, stamped
+ *  BEFORE running so failures are not retried every minute; failures
+ *  log loudly. Production only (secret + bridge live on Render). */
+type ChannelAutoSource = { enabled: boolean; times: string[] };
+type ChannelAutoConfig = { api: ChannelAutoSource; bot: ChannelAutoSource };
+const CHANNEL_AUTO_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function sanitizeChannelAutoSource(raw: unknown, fallbackTime: string): ChannelAutoSource {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; times?: unknown };
+  const times = Array.isArray(obj.times)
+    ? [...new Set(obj.times.filter((t): t is string => typeof t === "string" && CHANNEL_AUTO_TIME_RE.test(t)))].sort().slice(0, 6)
+    : [];
+  return { enabled: obj.enabled === true, times: times.length ? times : [fallbackTime] };
+}
+function parseChannelAutoConfig(settings: { channel_auto_config?: string | null; channel_auto_fetch?: number; channel_auto_time?: string }): ChannelAutoConfig {
+  if (settings.channel_auto_config) {
+    try {
+      const raw = JSON.parse(settings.channel_auto_config) as Record<string, unknown>;
+      return { api: sanitizeChannelAutoSource(raw.api, "07:00"), bot: sanitizeChannelAutoSource(raw.bot, "19:00") };
+    } catch (e) {
+      console.error("[channel-auto] channel_auto_config hỏng, dùng mặc định:", e instanceof Error ? e.message : String(e));
+    }
+  }
+  // Migration from the old single checkbox+time: that was API-only.
+  const oldTime = settings.channel_auto_time && CHANNEL_AUTO_TIME_RE.test(settings.channel_auto_time) ? settings.channel_auto_time : "07:00";
+  return {
+    api: { enabled: settings.channel_auto_fetch === 1, times: [oldTime] },
+    bot: { enabled: false, times: ["19:00"] },
+  };
+}
 let channelAutoFetchRunning = false;
 async function runChannelAutoFetchTick() {
   if (!IS_PRODUCTION || channelAutoFetchRunning) return;
@@ -3911,19 +3937,50 @@ async function runChannelAutoFetchTick() {
     const today = `${get("year")}-${get("month")}-${get("day")}`;
     const hhmm = `${get("hour") === "24" ? "00" : get("hour")}:${get("minute")}`;
     for (const settings of listChannelAutoFetchSettings()) {
-      const target = /^([01]\d|2[0-3]):[0-5]\d$/.test(settings.channel_auto_time || "") ? settings.channel_auto_time : "07:00";
-      if (settings.channel_auto_last_run === today || hhmm < target) continue;
-      // Stamp first: one attempt per day even if TikTok errors.
-      updateUserSettings(settings.email, { channel_auto_last_run: today });
-      if (!getTikTokConnection(settings.email)) {
-        console.error(`[channel-auto] ${settings.email}: bật tự lấy nhưng chưa kết nối TikTok API — bỏ qua hôm nay.`);
-        continue;
+      const config = parseChannelAutoConfig(settings);
+      let runs: Record<string, string> = {};
+      try { runs = settings.channel_auto_runs ? JSON.parse(settings.channel_auto_runs) as Record<string, string> : {}; } catch { runs = {}; }
+      // Migration: old single-run stamp counts as today's API slot done.
+      if (!settings.channel_auto_config && settings.channel_auto_last_run === today) {
+        runs[`api:${config.api.times[0]}`] = today;
       }
-      try {
-        const { snapshot } = await syncTikTokStats(settings.email);
-        console.log(`[channel-auto] ${settings.email}: đã tự cập nhật số liệu kênh ${today} ${hhmm} (follow ${snapshot.followers ?? "—"}).`);
-      } catch (error) {
-        console.error(`[channel-auto] ${settings.email}: tự lấy số liệu kênh THẤT BẠI:`, error instanceof Error ? error.message : String(error));
+      const due: Array<{ source: "api" | "bot"; time: string }> = [];
+      for (const source of ["api", "bot"] as const) {
+        if (!config[source].enabled) continue;
+        for (const time of config[source].times) {
+          if (hhmm >= time && runs[`${source}:${time}`] !== today) due.push({ source, time });
+        }
+      }
+      if (!due.length) continue;
+      for (const d of due) runs[`${d.source}:${d.time}`] = today;
+      // Prune stale days, stamp first: one attempt per slot per day.
+      for (const k of Object.keys(runs)) if (runs[k] !== today) delete runs[k];
+      updateUserSettings(settings.email, { channel_auto_runs: JSON.stringify(runs), channel_auto_last_run: today });
+      for (const d of due) {
+        if (d.source === "api") {
+          if (!getTikTokConnection(settings.email)) {
+            console.error(`[channel-auto] ${settings.email} API ${d.time}: bật tự lấy nhưng chưa kết nối TikTok API — bỏ qua khung này hôm nay.`);
+            continue;
+          }
+          try {
+            const { snapshot } = await syncTikTokStats(settings.email);
+            console.log(`[channel-auto] ${settings.email} API ${d.time}: đã tự cập nhật số liệu kênh ${today} ${hhmm} (follow ${snapshot.followers ?? "—"}).`);
+          } catch (error) {
+            console.error(`[channel-auto] ${settings.email} API ${d.time}: tự lấy số liệu kênh THẤT BẠI:`, error instanceof Error ? error.message : String(error));
+          }
+        } else {
+          try {
+            const request = createClaudeRequest({
+              ownerEmail: settings.email,
+              kind: "channel_reload",
+              payload: { platform: "tiktok", source: "auto-bot", slot: d.time, date: today },
+            });
+            emitDesktopDataChanged();
+            console.log(`[channel-auto] ${settings.email} BOT AI ${d.time}: đã tạo lệnh channel_reload ${request.id} cho Muse lấy số liệu qua Chrome.`);
+          } catch (error) {
+            console.error(`[channel-auto] ${settings.email} BOT AI ${d.time}: tạo lệnh channel_reload THẤT BẠI:`, error instanceof Error ? error.message : String(error));
+          }
+        }
       }
     }
   } catch (error) {
@@ -7655,12 +7712,31 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         notif_sound: typeof (body as { notifSound?: unknown }).notifSound === "boolean"
           ? ((body as { notifSound: boolean }).notifSound ? 1 : 0)
           : undefined,
-        channel_auto_fetch: typeof (body as { channelAutoFetch?: unknown }).channelAutoFetch === "boolean"
-          ? ((body as { channelAutoFetch: boolean }).channelAutoFetch ? 1 : 0)
-          : undefined,
-        channel_auto_time: (() => {
-          const raw = (body as { channelAutoTime?: unknown }).channelAutoTime;
-          return typeof raw === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw) ? raw : undefined;
+        // Two-source auto-fetch config; old fields kept in sync for
+        // older exe builds (API enabled + first API time).
+        ...(() => {
+          const raw = (body as { channelAutoConfig?: unknown }).channelAutoConfig;
+          if (raw === undefined) {
+            return {
+              channel_auto_fetch: typeof (body as { channelAutoFetch?: unknown }).channelAutoFetch === "boolean"
+                ? ((body as { channelAutoFetch: boolean }).channelAutoFetch ? 1 : 0)
+                : undefined,
+              channel_auto_time: (() => {
+                const t = (body as { channelAutoTime?: unknown }).channelAutoTime;
+                return typeof t === "string" && CHANNEL_AUTO_TIME_RE.test(t) ? t : undefined;
+              })(),
+            };
+          }
+          const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+          const config: ChannelAutoConfig = {
+            api: sanitizeChannelAutoSource(obj.api, "07:00"),
+            bot: sanitizeChannelAutoSource(obj.bot, "19:00"),
+          };
+          return {
+            channel_auto_config: JSON.stringify(config),
+            channel_auto_fetch: config.api.enabled ? 1 : 0,
+            channel_auto_time: config.api.times[0],
+          };
         })(),
         product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
           ? ((body as { productRules: string }).productRules.trim() || null)
