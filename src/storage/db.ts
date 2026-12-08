@@ -170,6 +170,10 @@ export interface SessionRecord {
   email: string;
   expires_at: string;
   created_at: string;
+  /** Device-registry row this session was bound to at register time
+   *  (remote logout). NULL = not bound yet (fresh login, or a session
+   *  from before device binding existed). */
+  device_id: string | null;
 }
 
 export interface UserSettingsRecord {
@@ -486,6 +490,7 @@ db.exec(`
     email TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    device_id TEXT,
     FOREIGN KEY(email) REFERENCES users(email)
   );
 
@@ -747,7 +752,8 @@ db.exec(`
     app_version TEXT,
     last_seen_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    revoked_at TEXT
   );
 
   -- Unified notifications (2026-12-07): ONE bell for every event —
@@ -976,6 +982,8 @@ for (const statement of [
   "ALTER TABLE render_jobs ADD COLUMN local_saved INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE render_jobs ADD COLUMN trashed_at TEXT",
   "ALTER TABLE devices ADD COLUMN local_ip TEXT",
+  "ALTER TABLE devices ADD COLUMN revoked_at TEXT",
+  "ALTER TABLE sessions ADD COLUMN device_id TEXT",
   "ALTER TABLE user_settings ADD COLUMN notif_sound INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE user_settings ADD COLUMN client_prefs TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_fetch INTEGER NOT NULL DEFAULT 0",
@@ -1140,7 +1148,8 @@ async function initPostgresMirror() {
         id TEXT PRIMARY KEY,
         email TEXT NOT NULL,
         expires_at TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        device_id TEXT
       )`,
     },
     {
@@ -1450,10 +1459,13 @@ async function initPostgresMirror() {
         app_version TEXT,
         last_seen_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        revoked_at TEXT
       )`,
     },
     { label: "devices.local_ip", sql: `ALTER TABLE devices ADD COLUMN IF NOT EXISTS local_ip TEXT` },
+    { label: "devices.revoked_at", sql: `ALTER TABLE devices ADD COLUMN IF NOT EXISTS revoked_at TEXT` },
+    { label: "sessions.device_id", sql: `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device_id TEXT` },
     {
       // Unified notifications: light metadata, merged/restored on
       // purpose so read state follows the account across machines.
@@ -2671,6 +2683,12 @@ export interface DeviceRecord {
   last_seen_at: string;
   created_at: string;
   updated_at: string;
+  /** Remote logout stamp. The row is MARKED, never deleted: the
+   *  bridge merge never deletes, so a deleted row would resurrect
+   *  from Postgres; the mark merges to every machine instead and
+   *  invalidates sessions bound to this device. A fresh login on
+   *  the machine (session created after this stamp) reactivates it. */
+  revoked_at: string | null;
 }
 
 /**
@@ -2714,6 +2732,10 @@ export function upsertDevice(data: {
   /** Web only: "Chrome — Windows"-style label used when no custom
    *  name was ever set; never spawns a separate row. */
   browserIdentity?: string | null;
+  /** Fresh login on a remotely-logged-out machine: clear the revoke
+   *  mark. Only set by the register handler after it verified the
+   *  session was created AFTER the revoke stamp. */
+  reactivate?: boolean;
 }): DeviceRecord {
   const now = nowIso();
   const isWeb = data.platform === "web";
@@ -2761,14 +2783,15 @@ export function upsertDevice(data: {
     last_seen_at: now,
     created_at: existing?.created_at ?? now,
     updated_at: now,
+    revoked_at: data.reactivate ? null : existing?.revoked_at ?? null,
   };
   db.prepare(`
-    INSERT INTO devices (id, owner_email, name, platform, display_scale, local_ip, app_version, last_seen_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO devices (id, owner_email, name, platform, display_scale, local_ip, app_version, last_seen_at, created_at, updated_at, revoked_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET owner_email=excluded.owner_email, name=excluded.name, platform=excluded.platform,
       display_scale=excluded.display_scale, local_ip=excluded.local_ip, app_version=excluded.app_version, last_seen_at=excluded.last_seen_at,
-      updated_at=excluded.updated_at
-  `).run(record.id, record.owner_email, record.name, record.platform, record.display_scale, record.local_ip, record.app_version, record.last_seen_at, record.created_at, record.updated_at);
+      updated_at=excluded.updated_at, revoked_at=excluded.revoked_at
+  `).run(record.id, record.owner_email, record.name, record.platform, record.display_scale, record.local_ip, record.app_version, record.last_seen_at, record.created_at, record.updated_at, record.revoked_at);
   mirrorUpsert("devices", record as unknown as DbRow, "id");
   return record;
 }
@@ -2798,6 +2821,47 @@ export function listDevices(ownerEmail: string): DeviceRecord[] {
   const dropIds = webRows.filter((r) => r.id !== keep.id).map((r) => r.id);
   deleteDeviceRows(dropIds);
   return rows2.filter((r) => !dropIds.includes(r.id));
+}
+
+export function getDevice(ownerEmail: string, deviceId: string): DeviceRecord | undefined {
+  return db.prepare("SELECT * FROM devices WHERE id = ? AND owner_email = ?").get(deviceId, ownerEmail) as DeviceRecord | undefined;
+}
+
+/** Canonical registry id for a register call (web collapses to one
+ *  row per account) — exported so the register handler can check the
+ *  revoke mark BEFORE upserting. */
+export function canonicalDeviceId(ownerEmail: string, deviceId: string, platform: string | null): string {
+  return platform === "web" ? canonicalWebDeviceId(ownerEmail) : deviceId;
+}
+
+/**
+ * Remote logout: mark the device revoked and delete every session
+ * bound to it (local + Postgres). The mark travels to the exe via
+ * the devices bridge merge, where getSession() then rejects its
+ * bound session on the next request — even if the session row
+ * itself never got deleted there (sessions are not merged).
+ * Data/settings/projects are untouched. Returns null when the
+ * device does not belong to this account.
+ */
+export function revokeDevice(ownerEmail: string, deviceId: string): { device: DeviceRecord; sessionsDeleted: number } | null {
+  const existing = getDevice(ownerEmail, deviceId);
+  if (!existing) return null;
+  const now = nowIso();
+  const device: DeviceRecord = { ...existing, revoked_at: existing.revoked_at ?? now, updated_at: now };
+  db.prepare("UPDATE devices SET revoked_at = ?, updated_at = ? WHERE id = ? AND owner_email = ?")
+    .run(device.revoked_at, now, deviceId, ownerEmail);
+  mirrorUpsert("devices", device as unknown as DbRow, "id");
+  const result = db.prepare("DELETE FROM sessions WHERE email = ? AND device_id = ?").run(ownerEmail, deviceId);
+  void pgExec("DELETE FROM sessions WHERE email = $1 AND device_id = $2", [ownerEmail, deviceId]);
+  return { device, sessionsDeleted: Number(result.changes ?? 0) };
+}
+
+/** Bind the caller's session to the device it just registered from,
+ *  so a later remote logout of that device kills exactly this
+ *  session. Mirrored to Postgres like the session row itself. */
+export function bindSessionToDevice(sessionId: string, deviceId: string) {
+  db.prepare("UPDATE sessions SET device_id = ? WHERE id = ?").run(deviceId, sessionId);
+  void pgExec("UPDATE sessions SET device_id = $1 WHERE id = $2", [deviceId, sessionId]);
 }
 
 export interface NotificationRecord {
@@ -4156,12 +4220,14 @@ export function createSession(email: string, ttlDays = 30): SessionRecord {
     email,
     expires_at: expires,
     created_at: created,
+    device_id: null,
   };
-  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at) VALUES (?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id) VALUES (?, ?, ?, ?, ?)").run(
     session.id,
     session.email,
     session.expires_at,
     session.created_at,
+    session.device_id,
   );
   mirrorUpsert("sessions", session as unknown as DbRow, "id");
   return session;
@@ -4179,12 +4245,14 @@ export function createMidnightSession(email: string): SessionRecord {
     email,
     expires_at: nextMidnight.toISOString(),
     created_at: nowIso(),
+    device_id: null,
   };
-  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at) VALUES (?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id) VALUES (?, ?, ?, ?, ?)").run(
     session.id,
     session.email,
     session.expires_at,
     session.created_at,
+    session.device_id,
   );
   mirrorUpsert("sessions", session as unknown as DbRow, "id");
   return session;
@@ -4299,6 +4367,21 @@ export function getSession(sessionId: string): (SessionRecord & { name: string; 
     JOIN users ON users.email = sessions.email
     WHERE sessions.id = ? AND sessions.expires_at > ?
   `).get(sessionId, nowIso()) as (SessionRecord & { name: string; picture: string | null }) | undefined;
+  if (!session) return undefined;
+  // Remote logout: a session bound to a revoked device dies here.
+  // The revoked_at mark merges into this backend via the devices
+  // bridge merge, so an exe that never saw the session deletion
+  // still logs out on its next request after reconnecting. A
+  // session created AFTER the revoke stamp is a fresh login on
+  // that machine and stays valid (register reactivates the row).
+  if (session.device_id) {
+    const device = db.prepare("SELECT revoked_at FROM devices WHERE id = ? AND owner_email = ?")
+      .get(session.device_id, session.email) as { revoked_at: string | null } | undefined;
+    if (device?.revoked_at && session.created_at <= device.revoked_at) {
+      deleteSession(session.id);
+      return undefined;
+    }
+  }
   return session;
 }
 
