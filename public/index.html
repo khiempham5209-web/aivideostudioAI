@@ -6274,10 +6274,10 @@
 
       // api() with a hard per-attempt timeout, so a connection that hangs
       // (instead of failing fast) still counts as one failed attempt.
-      function apiWithTimeout(url, timeoutMs = 12000) {
+      function apiWithTimeout(url, timeoutMs = 12000, options = {}) {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-        return api(url, { signal: controller.signal }).finally(() => window.clearTimeout(timer));
+        return api(url, { ...options, signal: controller.signal }).finally(() => window.clearTimeout(timer));
       }
 
       function updateServerWaitStatus() {
@@ -6390,50 +6390,123 @@
         $("#localAddAccountView").style.display = "none";
       }
 
+      // ---- Tài khoản đã đăng nhập trên MÁY NÀY ----
+      // Màn chọn tài khoản chỉ liệt kê tài khoản từng đăng nhập thành
+      // công trên chính trình duyệt/máy này (nhớ ở localStorage, giữ
+      // nguyên qua đăng xuất) — KHÔNG liệt kê mọi tài khoản trên server.
+      // Tài khoản chưa từng đăng nhập ở máy này không được xuất hiện.
+      function readKnownAccounts() {
+        let list = [];
+        try {
+          const parsed = JSON.parse(localStorage.getItem("avs_known_accounts") || "[]");
+          if (Array.isArray(parsed)) list = parsed;
+        } catch {}
+        // Di trú khóa cũ avs_last_account (cũng là nhớ trên máy này).
+        try {
+          const last = JSON.parse(localStorage.getItem("avs_last_account") || "null");
+          if (last?.email && !list.some((a) => a?.email?.toLowerCase() === String(last.email).toLowerCase())) {
+            list = [{ email: last.email, name: last.name || "", picture: last.picture || "" }, ...list];
+          }
+        } catch {}
+        const seen = new Set();
+        return list.filter((a) => {
+          const email = String(a?.email || "").trim().toLowerCase();
+          if (!email || seen.has(email)) return false;
+          seen.add(email);
+          a.email = email;
+          return true;
+        }).slice(0, 10);
+      }
+
+      function rememberKnownAccount(user) {
+        if (!user?.email) return;
+        const email = String(user.email).trim().toLowerCase();
+        const entry = { email, name: user.name || user.display_name || "", picture: user.picture || "" };
+        const rest = readKnownAccounts().filter((a) => a.email !== email);
+        try {
+          localStorage.setItem("avs_known_accounts", JSON.stringify([entry, ...rest].slice(0, 10)));
+          localStorage.setItem("avs_last_account", JSON.stringify(entry));
+        } catch {}
+      }
+
+      function forgetKnownAccount(email) {
+        const target = String(email || "").trim().toLowerCase();
+        try {
+          localStorage.setItem("avs_known_accounts", JSON.stringify(readKnownAccounts().filter((a) => a.email !== target)));
+          const last = JSON.parse(localStorage.getItem("avs_last_account") || "null");
+          if (last?.email?.toLowerCase() === target) localStorage.removeItem("avs_last_account");
+        } catch {}
+      }
+
       async function loadLocalAccounts() {
+        const list = $("#localAccountList");
+        // Nguồn sự thật là danh sách nhớ trên máy này. Server chỉ bổ
+        // sung cờ phương thức đăng nhập (mật khẩu/Authenticator) cho
+        // đúng các email đó — không bao giờ thêm tài khoản lạ.
+        const known = readKnownAccounts();
+        if (!known.length) {
+          list.innerHTML = '<p class="tiny muted">Chưa có tài khoản nào — bấm "Thêm tài khoản khác" bên dưới để tạo.</p>';
+          return;
+        }
         try {
           // While the server is still starting, wait + retry instead of
-          // letting the picker sit empty (or worse, rendering the genuine
-          // "Chưa có tài khoản nào" state for what is really a boot window).
-          // file:// mode has no server at all — keep the old best-effort
-          // behaviour there. A successful response with zero accounts is a
-          // genuine empty list and renders exactly as before.
+          // letting the picker sit empty. file:// mode has no server at
+          // all — keep the old best-effort behaviour there.
+          const request = {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ emails: known.map((a) => a.email) }),
+          };
           const data = location.protocol === "file:"
-            ? await api("/api/auth/local/accounts")
-            : await withServerWaitRetry(() => apiWithTimeout("/api/auth/local/accounts"));
-          const list = $("#localAccountList");
-          let accounts = data.accounts || [];
-          // Tài khoản đã dùng trên máy này luôn hiện lại được kể cả khi
-          // server chưa có dòng đăng nhập cục bộ (đăng nhập Google).
-          try {
-            const remembered = JSON.parse(localStorage.getItem("avs_last_account") || "null");
-            if (remembered?.email && !accounts.some((a) => a.email === remembered.email)) {
-              accounts = [...accounts, { email: remembered.email, display_name: remembered.name || remembered.email, picture: remembered.picture || null, has_password: false, has_totp: false }];
-            }
-          } catch {}
-          if (!accounts.length) {
-            list.innerHTML = '<p class="tiny muted">Chưa có tài khoản nào — bấm "Thêm tài khoản khác" bên dưới để tạo.</p>';
-            return;
-          }
+            ? await api("/api/auth/local/accounts", request)
+            : await withServerWaitRetry(() => apiWithTimeout("/api/auth/local/accounts", 12000, request));
+          const meta = new Map((data.accounts || []).map((a) => [String(a.email).toLowerCase(), a]));
+          const accounts = known.map((a) => {
+            const m = meta.get(a.email) || {};
+            return {
+              email: a.email,
+              display_name: a.name || m.display_name || a.email,
+              picture: a.picture || m.picture || null,
+              has_password: Boolean(m.has_password),
+              has_totp: Boolean(m.has_totp),
+            };
+          });
+          renderKnownAccounts(accounts);
+        } catch {
+          // Server không trả lời: vẫn hiện tài khoản đã nhớ trên máy này
+          // (chưa rõ cờ mật khẩu/Authenticator — mã Gmail vẫn dùng được).
+          renderKnownAccounts(known.map((a) => ({
+            email: a.email,
+            display_name: a.name || a.email,
+            picture: a.picture || null,
+            has_password: false,
+            has_totp: false,
+          })));
+        }
+      }
+
+      function renderKnownAccounts(accounts) {
+        const list = $("#localAccountList");
+        {
           list.innerHTML = accounts
             .map(
               (a) => `
               <div class="local-account-item">
                 <div style="display:flex;align-items:stretch;gap:6px;">
-                  <button type="button" class="btn local-account-row" data-email="${a.email}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${a.display_name}" data-picture="${a.picture || ""}"
+                  <button type="button" class="btn local-account-row" data-email="${escapeHtml(a.email)}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${escapeHtml(a.display_name)}" data-picture="${escapeHtml(a.picture || "")}"
                     style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;">
-                    ${a.picture ? `<img src="${a.picture}" alt="" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0;" onerror="this.outerHTML='<div class=&quot;logo&quot; style=&quot;width:32px;height:32px;font-size:14px;flex-shrink:0;&quot;>${(a.display_name || a.email)[0].toUpperCase()}</div>'" />` : `<div class="logo" style="width:32px;height:32px;font-size:14px;flex-shrink:0;">${(a.display_name || a.email)[0].toUpperCase()}</div>`}
+                    ${a.picture ? `<img src="${escapeHtml(a.picture)}" alt="" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0;" onerror="this.outerHTML='<div class=&quot;logo&quot; style=&quot;width:32px;height:32px;font-size:14px;flex-shrink:0;&quot;>${(a.display_name || a.email)[0].toUpperCase()}</div>'" />` : `<div class="logo" style="width:32px;height:32px;font-size:14px;flex-shrink:0;">${(a.display_name || a.email)[0].toUpperCase()}</div>`}
                     <div style="overflow:hidden;">
-                      <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.display_name}</div>
-                      <div class="tiny muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.email}</div>
+                      <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(a.display_name)}</div>
+                      <div class="tiny muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(a.email)}</div>
                     </div>
                   </button>
-                  <button type="button" class="btn local-account-toggle" data-email="${a.email}" title="Tuỳ chọn khác"
+                  <button type="button" class="btn local-account-toggle" data-email="${escapeHtml(a.email)}" title="Tuỳ chọn khác"
                     style="flex-shrink:0;width:36px;">›</button>
                 </div>
-                <div class="local-account-extra" data-email="${a.email}" data-display-name="${a.display_name}" style="display:none;padding-top:6px;flex-direction:column;gap:6px;">
-                  <button type="button" class="btn local-account-reset" data-email="${a.email}" style="width:100%;">🔑 Đặt lại mật khẩu / mã QR</button>
-                  <button type="button" class="btn local-account-delete" data-email="${a.email}" style="width:100%;color:#f87171;">🗑 Xoá tài khoản này khỏi danh sách</button>
+                <div class="local-account-extra" data-email="${escapeHtml(a.email)}" data-display-name="${escapeHtml(a.display_name)}" style="display:none;padding-top:6px;flex-direction:column;gap:6px;">
+                  <button type="button" class="btn local-account-reset" data-email="${escapeHtml(a.email)}" style="width:100%;">🔑 Đặt lại mật khẩu / mã QR</button>
+                  <button type="button" class="btn local-account-delete" data-email="${escapeHtml(a.email)}" style="width:100%;color:#f87171;">🗑 Xoá tài khoản này khỏi danh sách</button>
                 </div>
               </div>`,
             )
@@ -6458,20 +6531,14 @@
             });
           });
           list.querySelectorAll(".local-account-delete").forEach((btn) => {
-            btn.addEventListener("click", async (e) => {
+            btn.addEventListener("click", (e) => {
               e.stopPropagation();
               const email = btn.dataset.email;
-              if (!confirm(`Xoá tài khoản đăng nhập ${email} khỏi danh sách này?\n\nCác dự án/sản phẩm của tài khoản này KHÔNG bị mất — chỉ xoá mục đăng nhập, có thể thêm lại sau.`)) return;
-              try {
-                await api("/api/auth/local/delete-account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
-                await loadLocalAccounts();
-              } catch (error) {
-                showError(error);
-              }
+              if (!confirm(`Xoá tài khoản ${email} khỏi danh sách trên máy này?\n\nChỉ quên trên máy này — tài khoản, mật khẩu/mã QR và dự án trên server KHÔNG bị mất.`)) return;
+              forgetKnownAccount(email);
+              loadLocalAccounts();
             });
           });
-        } catch {
-          // Best-effort — the picker just stays empty; Google/dev-login fallback still works.
         }
       }
 
@@ -6480,6 +6547,7 @@
         $("#localAddAccountView").style.display = "none";
         $("#localAccountAuthView").style.display = "block";
         $("#localAccountAuthView").dataset.email = account.email;
+        $("#localAccountAuthView").dataset.picture = account.picture || "";
         const authAvatar = $("#localAuthAvatar");
         if (account.picture) {
           authAvatar.innerHTML = `<img src="${account.picture}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block;" />`;
@@ -6494,7 +6562,7 @@
         $$("#localAuthMethodTabs button").forEach((b) => b.style.display = "");
         if (!hasPassword) $('#localAuthMethodTabs button[data-method="password"]').style.display = "none";
         if (!hasTotp) $('#localAuthMethodTabs button[data-method="totp"]').style.display = "none";
-        const defaultMethod = hasPassword ? "password" : "totp";
+        const defaultMethod = hasPassword ? "password" : hasTotp ? "totp" : "email";
         setLocalAuthMethod(defaultMethod);
         $("#localAuthPasswordInput").value = "";
         $("#localAuthTotpInput").value = "";
@@ -6557,6 +6625,7 @@
               : { email, code: $("#localAuthTotpInput").value };
           const endpoint = method === "password" ? "/api/auth/local/login-password" : method === "email" ? "/api/auth/local/login-email-code" : "/api/auth/local/login-totp";
           await api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          rememberKnownAccount({ email, name: $("#localAuthEmailLabel").textContent || "", picture: $("#localAccountAuthView").dataset.picture || "" });
           location.reload();
         } catch (error) {
           $("#loginHint").textContent = error?.error || error?.message || "Đăng nhập thất bại.";
@@ -6623,6 +6692,7 @@
         try {
           await api("/api/auth/local/setup-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, displayName }) });
           await api("/api/auth/local/login-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+          rememberKnownAccount({ email, name: displayName, picture: "" });
           location.reload();
         } catch (error) {
           $("#loginHint").textContent = error?.error || error?.message || "Không tạo được tài khoản.";
@@ -6661,6 +6731,7 @@
         try {
           await api("/api/auth/local/confirm-totp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, secret: pendingTotpSecret, code, displayName }) });
           await api("/api/auth/local/login-totp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, code }) });
+          rememberKnownAccount({ email, name: displayName, picture: "" });
           location.reload();
         } catch (error) {
           $("#loginHint").textContent = error?.error || error?.message || "Xác nhận thất bại.";
@@ -6674,9 +6745,7 @@
         // Nhớ tài khoản trên máy này để sau đăng xuất màn chọn tài
         // khoản vẫn hiện lại đúng người (avatar/tên/email), kể cả khi
         // đăng nhập bằng Google và chưa từng đặt mật khẩu/Authenticator.
-        if (user?.email) {
-          try { localStorage.setItem("avs_last_account", JSON.stringify({ email: user.email, name: user.name || "", picture: user.picture || "" })); } catch {}
-        }
+        if (user?.email) rememberKnownAccount(user);
         // Batch 2026-12-08: real Google profile photo instead of the
         // generic person icon / initial letter, in the top-bar profile
         // button and the account menu header. Falls back to the initial
