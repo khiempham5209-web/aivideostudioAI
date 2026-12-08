@@ -6248,7 +6248,7 @@ async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerRespons
     const resp = await fetch(process.env.RESEND_API_URL || "https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [email], subject: `${code} là mã đăng nhập AI Video Studio`, html: loginCodeEmailHtml(name, code), text: `Chào ${name}, mã đăng nhập AI Video Studio của bạn là ${code}. Mã có hiệu lực trong 10 phút, chỉ dùng một lần. Không chia sẻ mã này với bất kỳ ai.` }),
+      body: JSON.stringify({ from, to: [email], subject: "Mã đăng nhập AI Video Studio", html: loginCodeEmailHtml(name, code), text: `Chào ${name}, mã đăng nhập AI Video Studio của bạn là ${code}. Mã có hiệu lực trong 10 phút, chỉ dùng một lần. Không chia sẻ mã này với bất kỳ ai.` }),
       signal: AbortSignal.timeout(15000),
     });
     if (!resp.ok) {
