@@ -691,6 +691,18 @@
         cursor: not-allowed;
       }
 
+      /* Tự động lấy số liệu kênh: bảng 2 cột API TikTok | BOT AI,
+         mỗi cột thanh gạt riêng, tắt cột nào ẩn khung giờ cột đó. */
+      .channel-auto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+      @media (max-width: 640px) { .channel-auto-grid { grid-template-columns: 1fr; } }
+      .channel-auto-col { border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+      .channel-auto-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+      .channel-auto-times { margin-top: 12px; display: grid; gap: 8px; }
+      .channel-auto-time-row { display: flex; align-items: center; gap: 8px; }
+      .channel-auto-time-row input[type="time"] { flex: 1; min-width: 0; }
+      .channel-auto-remove { border: 0; background: transparent; color: var(--red); font-size: 17px; cursor: pointer; padding: 2px 4px; }
+      .channel-auto-add { margin-top: 10px; }
+
       .mobile-tabs {
         display: none;
         gap: 8px;
@@ -2839,7 +2851,20 @@
           <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
           <div><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsSpeechNormalize" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Tự sửa cách đọc: viết tắt theo từ điển (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa lạ thì đánh vần (TPCN → “tê pê cê nờ”), có chấm thì đọc kiểu Anh (C.A → “xi ây”), tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt = đọc đúng nguyên văn bạn viết.</span></div></div>
           <div><label for="settingsNotifSound">Âm thanh thông báo</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsNotifSound" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Kêu "ding" nhẹ khi có thông báo mới ở chuông hoặc Muse trả lời trong Chat AI. Cài đặt chung cho tài khoản, áp dụng mọi máy.</span></div></div>
-          <div><label for="settingsChannelAutoFetch">Tự động lấy số liệu kênh mỗi ngày</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsChannelAutoFetch" type="checkbox" style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Bật = server tự cập nhật số liệu TikTok qua API một lần mỗi ngày vào giờ đã chọn (giờ Việt Nam), có thông báo ở chuông khi xong. Cần đã kết nối TikTok API trong Quản lý kênh.</span></div><div style="display:flex;gap:8px;align-items:center;margin-top:8px;"><label for="settingsChannelAutoTime" style="margin:0;">Giờ tự lấy</label><input id="settingsChannelAutoTime" type="time" value="07:00" style="width:130px;" /></div></div>
+          <div><label>Tự động lấy số liệu kênh</label><p class="tiny" style="margin-top:4px;">Bật cột nào hiện cột đó, bật cả hai càng chắc số liệu. Giờ Việt Nam, mỗi khung giờ chạy một lần mỗi ngày, có thông báo ở chuông khi xong.</p>
+            <div class="channel-auto-grid">
+              <div class="channel-auto-col">
+                <div class="channel-auto-head"><strong>API TikTok</strong><input class="src-switch" type="checkbox" id="channelAutoApiToggle" /></div>
+                <div class="tiny" style="margin-top:4px;">Server tự lấy qua API chính thức. Cần đã kết nối TikTok API trong Quản lý kênh.</div>
+                <div id="channelAutoApiBody"><div class="channel-auto-times" id="channelAutoApiTimes"></div><button class="btn channel-auto-add" type="button" id="channelAutoApiAdd">+ Thêm khung giờ</button></div>
+              </div>
+              <div class="channel-auto-col">
+                <div class="channel-auto-head"><strong>BOT AI</strong><input class="src-switch" type="checkbox" id="channelAutoBotToggle" /></div>
+                <div class="tiny" style="margin-top:4px;">Muse lấy qua Chrome của bạn (thấy cả video riêng tư).</div>
+                <div id="channelAutoBotBody"><div class="channel-auto-times" id="channelAutoBotTimes"></div><button class="btn channel-auto-add" type="button" id="channelAutoBotAdd">+ Thêm khung giờ</button></div>
+              </div>
+            </div>
+          </div>
           <div><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
           <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Ai xử lý yêu cầu của bạn trong app (Chat AI và các tính năng AI). Gạt bật nguồn nào thì nguồn đó xử lý — bật cái mới, cái cũ tự tắt, và lưu mặc định ngay khi gạt, không cần bấm “Lưu cài đặt”.</p>
             <div class="src-row"><div><strong>Muse</strong><div class="tiny">Chính Muse của bạn, qua cầu nối — hiểu quy tắc của bạn, kiểm tra chất lượng. Không cần API key.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeCode" data-source="claude_code" /></div>
@@ -9951,6 +9976,92 @@
         } catch {}
       }
 
+
+      // Tự động lấy số liệu kênh — 2 nguồn độc lập (API TikTok / BOT AI),
+      // mỗi nguồn thanh gạt + tối đa 6 khung giờ. State giữ ở đây, vẽ lại
+      // mỗi lần đổi; Lưu cài đặt gửi channelAutoConfig lên server.
+      const channelAutoState = {
+        api: { enabled: false, times: ["07:00"] },
+        bot: { enabled: false, times: ["19:00"] },
+      };
+      function sanitizeChannelAutoClient(raw, fallbackTime) {
+        const obj = raw && typeof raw === "object" ? raw : {};
+        const times = Array.isArray(obj.times)
+          ? [...new Set(obj.times.filter((t) => typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort().slice(0, 6)
+          : [];
+        return { enabled: obj.enabled === true, times: times.length ? times : [fallbackTime] };
+      }
+      function adoptChannelAutoConfig(settings) {
+        let parsed = null;
+        if (settings && typeof settings.channel_auto_config === "string" && settings.channel_auto_config.trim()) {
+          try { parsed = JSON.parse(settings.channel_auto_config); } catch { parsed = null; }
+        }
+        if (parsed) {
+          channelAutoState.api = sanitizeChannelAutoClient(parsed.api, "07:00");
+          channelAutoState.bot = sanitizeChannelAutoClient(parsed.bot, "19:00");
+        } else {
+          // Di trú cấu hình cũ (1 checkbox + 1 giờ, chỉ API).
+          const oldTime = settings && /^([01]\d|2[0-3]):[0-5]\d$/.test(settings.channel_auto_time || "") ? settings.channel_auto_time : "07:00";
+          channelAutoState.api = { enabled: Boolean(settings) && settings.channel_auto_fetch === 1, times: [oldTime] };
+          channelAutoState.bot = { enabled: false, times: ["19:00"] };
+        }
+        renderChannelAutoConfig();
+      }
+      function renderChannelAutoConfig() {
+        for (const key of ["api", "bot"]) {
+          const cap = key === "api" ? "Api" : "Bot";
+          const toggle = $("#channelAuto" + cap + "Toggle");
+          const body = $("#channelAuto" + cap + "Body");
+          const box = $("#channelAuto" + cap + "Times");
+          const add = $("#channelAuto" + cap + "Add");
+          if (!toggle || !body || !box) continue;
+          const src = channelAutoState[key];
+          toggle.checked = src.enabled;
+          body.style.display = src.enabled ? "" : "none";
+          box.innerHTML = src.times.map((t, i) =>
+            '<div class="channel-auto-time-row"><input type="time" value="' + t + '" data-channel-auto-time="' + key + ":" + i + '" />' +
+            (src.times.length > 1 ? '<button type="button" class="channel-auto-remove" data-channel-auto-remove="' + key + ":" + i + '" title="Xóa khung giờ">✕</button>' : "") +
+            "</div>").join("");
+          if (add) add.style.display = src.times.length >= 6 ? "none" : "";
+          box.querySelectorAll("[data-channel-auto-time]").forEach((el) => {
+            el.addEventListener("change", () => {
+              const [k, i] = el.dataset.channelAutoTime.split(":");
+              if (/^([01]\d|2[0-3]):[0-5]\d$/.test(el.value)) channelAutoState[k].times[Number(i)] = el.value;
+            });
+          });
+          box.querySelectorAll("[data-channel-auto-remove]").forEach((el) => {
+            el.addEventListener("click", () => {
+              const [k, i] = el.dataset.channelAutoRemove.split(":");
+              channelAutoState[k].times.splice(Number(i), 1);
+              renderChannelAutoConfig();
+            });
+          });
+        }
+      }
+      function wireChannelAutoConfig() {
+        for (const key of ["api", "bot"]) {
+          const cap = key === "api" ? "Api" : "Bot";
+          const toggle = $("#channelAuto" + cap + "Toggle");
+          const add = $("#channelAuto" + cap + "Add");
+          if (toggle && !toggle.dataset.wired) {
+            toggle.dataset.wired = "1";
+            toggle.addEventListener("change", () => {
+              channelAutoState[key].enabled = toggle.checked;
+              renderChannelAutoConfig();
+            });
+          }
+          if (add && !add.dataset.wired) {
+            add.dataset.wired = "1";
+            add.addEventListener("click", () => {
+              if (channelAutoState[key].times.length < 6) {
+                channelAutoState[key].times.push("12:00");
+                renderChannelAutoConfig();
+              }
+            });
+          }
+        }
+      }
+
       async function loadSettings() {
         const data = await api("/api/settings");
         state.settings = data.settings;
@@ -9981,8 +10092,8 @@
         $("#settingsCredits").value = String(data.settings.credits ?? 0);
         if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
         if ($("#settingsNotifSound")) $("#settingsNotifSound").checked = data.settings.notif_sound !== 0;
-        if ($("#settingsChannelAutoFetch")) $("#settingsChannelAutoFetch").checked = data.settings.channel_auto_fetch === 1;
-        if ($("#settingsChannelAutoTime")) $("#settingsChannelAutoTime").value = data.settings.channel_auto_time || "07:00";
+        wireChannelAutoConfig();
+        adoptChannelAutoConfig(data.settings);
         if ($("#settingsProductRules")) $("#settingsProductRules").value = data.settings.product_rules || "";
         $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
         $("#settingsLanguage").value = data.settings.default_language || "Tiếng Việt";
@@ -11357,8 +11468,7 @@
             saveRoot: $("#settingsSaveRoot").value,
             speechNormalize: $("#settingsSpeechNormalize") ? $("#settingsSpeechNormalize").checked : true,
             notifSound: $("#settingsNotifSound") ? $("#settingsNotifSound").checked : true,
-            channelAutoFetch: $("#settingsChannelAutoFetch") ? $("#settingsChannelAutoFetch").checked : false,
-            channelAutoTime: $("#settingsChannelAutoTime") ? $("#settingsChannelAutoTime").value : "07:00",
+            channelAutoConfig: JSON.parse(JSON.stringify(channelAutoState)),
             productRules: $("#settingsProductRules") ? $("#settingsProductRules").value : "",
             // Màu giao diện đi cùng chuyến PUT này (kèm clientSavedAt ở
             // trên) nên hưởng chung cơ chế lưu bền + tự chữa của F1c.
