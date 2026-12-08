@@ -492,6 +492,17 @@ db.exec(`
     FOREIGN KEY(email) REFERENCES users(email)
   );
 
+  -- Email login codes (Resend): hashed 6-digit code, 10-min expiry.
+  -- Local only, never mirrored: request + verify hit the same backend.
+  CREATE TABLE IF NOT EXISTS login_email_codes (
+    email TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sent_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
   -- Long-lived, not a session: lets an already-connected desktop install
   -- silently re-sync its own config (new secrets, updated keys) on every
   -- launch, without repeating the interactive browser handshake each time.
@@ -4216,6 +4227,18 @@ export function deleteLocalAuth(email: string): boolean {
   if ((result.changes ?? 0) > 0) void pgExec("DELETE FROM local_auth WHERE email = $1", [email]);
   return (result.changes ?? 0) > 0;
 }
+
+export interface LoginEmailCodeRecord { email: string; code_hash: string; expires_at: string; attempts: number; last_sent_at: string; created_at: string; }
+export function getLoginEmailCode(email: string): LoginEmailCodeRecord | undefined {
+  return db.prepare("SELECT * FROM login_email_codes WHERE email = ?").get(email) as LoginEmailCodeRecord | undefined;
+}
+export function saveLoginEmailCode(email: string, codeHash: string, expiresAt: string) {
+  const ts = nowIso();
+  db.prepare(`INSERT INTO login_email_codes (email, code_hash, expires_at, attempts, last_sent_at, created_at) VALUES (?, ?, ?, 0, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0, last_sent_at=excluded.last_sent_at`).run(email, codeHash, expiresAt, ts, ts);
+}
+export function bumpLoginEmailCodeAttempts(email: string) { db.prepare("UPDATE login_email_codes SET attempts = attempts + 1 WHERE email = ?").run(email); }
+export function deleteLoginEmailCode(email: string) { db.prepare("DELETE FROM login_email_codes WHERE email = ?").run(email); }
 
 export function getSession(sessionId: string): (SessionRecord & { name: string; picture: string | null }) | undefined {
   const session = db.prepare(`
