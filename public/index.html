@@ -2590,7 +2590,7 @@
     
       /* 1.2.8: bỏ thanh cuộn mặc định Windows — overlay mảnh theo theme,
          chỉ hiện khi cuộn/hover; chặn tràn ngang tận gốc. */
-      html, body { overflow-x: hidden; }
+      html, body { overflow-x: clip; }
       * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
       *:hover { scrollbar-color: rgba(127,127,127,.45) transparent; }
       ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -4874,7 +4874,7 @@
           $("#regenerateButton").insertAdjacentHTML("afterend", `<button class="btn primary" id="createAudioButton" type="button">🎬 Xuất video (MP4)</button>`);
         }
         if (!$("#voiceAudioPreview")) {
-          $("#previewVoiceButton").insertAdjacentHTML("afterend", `<div class="field-stack"><label>⏳ Tiến trình xử lý</label><div class="empty" id="audioJobStatus" style="text-align:left;">Chưa tạo voice MP3 cho dự án này.</div><audio id="voiceAudioPreview" controls style="display:none;width:100%;"></audio><div class="top-actions"><button class="btn primary" id="createVoiceMp3Button" type="button">Tạo voice MP3 từ kịch bản</button><button class="btn" id="openExportFromVoiceButton" type="button">Mở màn Edit video</button><button class="btn" id="downloadSceneTimelineButton" type="button" title="Tải file .txt liệt kê từng scene kèm thời gian bắt đầu/kết thúc trong voice.mp3 — để edit dễ hơn">📄 Tải thời gian scene (.txt)</button></div><button class="btn" id="voicePerfToggle" type="button" style="align-self:flex-start;">Chi tiết ▾</button><div id="voicePerfPanel" style="display:none;"></div><div id="voiceOutputList" class="field-stack"></div></div>`);
+          $("#previewVoiceButton").closest(".panel").insertAdjacentHTML("afterend", `<div class="panel" style="margin-top:16px;"><div class="panel-head"><h3>⏳ Tiến trình xử lý</h3></div><div class="panel-body field-stack"><div class="empty" id="audioJobStatus" style="text-align:left;">Chưa tạo voice MP3 cho dự án này.</div><audio id="voiceAudioPreview" controls style="display:none;width:100%;"></audio><div class="top-actions"><button class="btn primary" id="createVoiceMp3Button" type="button">Tạo voice MP3 từ kịch bản</button><button class="btn" id="openExportFromVoiceButton" type="button">Mở màn Edit video</button><button class="btn" id="downloadSceneTimelineButton" type="button" title="Tải file .txt liệt kê từng scene kèm thời gian bắt đầu/kết thúc trong voice.mp3 — để edit dễ hơn">📄 Tải thời gian scene (.txt)</button></div><button class="btn" id="voicePerfToggle" type="button" style="align-self:flex-start;">Chi tiết ▾</button><div id="voicePerfPanel" style="display:none;"></div><div id="voiceOutputList" class="field-stack"></div></div></div>`);
         }
         // Bulk voice: apply the currently-configured giọng/tốc độ/pitch/âm
         // lượng to several projects at once. Purely additive — untouched
@@ -6287,9 +6287,9 @@
               (a) => `
               <div class="local-account-item">
                 <div style="display:flex;align-items:stretch;gap:6px;">
-                  <button type="button" class="btn local-account-row" data-email="${a.email}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${a.display_name}"
+                  <button type="button" class="btn local-account-row" data-email="${a.email}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${a.display_name}" data-picture="${a.picture || ""}"
                     style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;">
-                    <div class="logo" style="width:32px;height:32px;font-size:14px;flex-shrink:0;">${(a.display_name || a.email)[0].toUpperCase()}</div>
+                    ${a.picture ? `<img src="${a.picture}" alt="" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0;" onerror="this.outerHTML='<div class=&quot;logo&quot; style=&quot;width:32px;height:32px;font-size:14px;flex-shrink:0;&quot;>${(a.display_name || a.email)[0].toUpperCase()}</div>'" />` : `<div class="logo" style="width:32px;height:32px;font-size:14px;flex-shrink:0;">${(a.display_name || a.email)[0].toUpperCase()}</div>`}
                     <div style="overflow:hidden;">
                       <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.display_name}</div>
                       <div class="tiny muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.email}</div>
@@ -6347,7 +6347,13 @@
         $("#localAddAccountView").style.display = "none";
         $("#localAccountAuthView").style.display = "block";
         $("#localAccountAuthView").dataset.email = account.email;
-        $("#localAuthAvatar").textContent = (account.displayName || account.email)[0].toUpperCase();
+        const authAvatar = $("#localAuthAvatar");
+        if (account.picture) {
+          authAvatar.innerHTML = `<img src="${account.picture}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block;" />`;
+          authAvatar.style.background = "transparent";
+        } else {
+          authAvatar.textContent = (account.displayName || account.email)[0].toUpperCase();
+        }
         $("#localAuthEmailLabel").textContent = account.displayName;
         $("#localAuthSubLabel").textContent = account.email;
         const hasPassword = account.hasPassword === "true";
