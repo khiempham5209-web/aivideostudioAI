@@ -116,6 +116,8 @@ async function autoSyncConfig() {
       `PEXELS_API_KEY=${str("pexelsApiKey", "PEXELS_API_KEY")}`,
       `PIXABAY_API_KEY=${str("pixabayApiKey", "PIXABAY_API_KEY")}`,
       `VERCEL_SHOP_DEPLOY_HOOK_URL=${str("vercelShopDeployHookUrl", "VERCEL_SHOP_DEPLOY_HOOK_URL")}`,
+      `RESEND_API_KEY=${str("resendApiKey", "RESEND_API_KEY")}`,
+      `RESEND_FROM=${str("resendFrom", "RESEND_FROM")}`,
       `DEVICE_SYNC_TOKEN=${token}`,
       // This machine's identity for multi-PC task visibility; set once
       // from the hostname, preserved across config refreshes.
