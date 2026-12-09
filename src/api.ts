@@ -65,6 +65,7 @@ import {
   deleteLoginEmailCode,
   createDeviceToken,
   getDeviceTokenEmail,
+  resolveDeviceTokenEmail,
   addProjectScene,
   addTrack,
   createAsset,
@@ -1059,7 +1060,7 @@ async function providerUsage(reset: string) {
 async function handleDesktopStorageServers(req: IncomingMessage, res: ServerResponse) {
   const auth = String(req.headers.authorization ?? "");
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = token ? await resolveDeviceTokenEmail(token) : null;
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   const now = new Date();
   const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
@@ -4525,7 +4526,7 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
 async function handleDesktopTikTokRefresh(req: IncomingMessage, res: ServerResponse) {
   const auth = String(req.headers.authorization ?? "");
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = token ? await resolveDeviceTokenEmail(token) : null;
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
   if (!getTikTokConnection(email)) { sendJson(res,409,{error:"Chưa kết nối TikTok"}); return; }
@@ -4904,12 +4905,12 @@ async function readMinanVoiceMeta(): Promise<MinanVoiceMeta | null> {
 /** Session user, or a desktop instance presenting its device token
  *  (same credential as config sync / push channel) — lets an exe whose
  *  local R2 config is missing still push/pull through production. */
-function minanVoiceAuth(req: IncomingMessage, url: URL): { email: string } | null {
+async function minanVoiceAuth(req: IncomingMessage, url: URL): Promise<{ email: string } | null> {
   const user = currentUser(req);
   if (user) return { email: user.email };
   const auth = req.headers.authorization ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : url.searchParams.get("token") ?? "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = token ? await resolveDeviceTokenEmail(token) : null;
   return email && isAllowedEmail(email) ? { email } : null;
 }
 
@@ -4948,7 +4949,7 @@ async function minanVoiceStatus(email: string) {
 }
 
 async function handleMinanVoiceStatus(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const auth = minanVoiceAuth(req, url);
+  const auth = await minanVoiceAuth(req, url);
   if (!auth) {
     sendJson(res, 401, { error: "Authentication required" });
     return;
@@ -4960,7 +4961,7 @@ async function handleMinanVoiceStatus(req: IncomingMessage, res: ServerResponse,
  *  R2 configured). The Voice-page button normally goes through
  *  push-local instead, so the browser never handles the raw file. */
 async function handleMinanVoiceUpload(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const auth = minanVoiceAuth(req, url);
+  const auth = await minanVoiceAuth(req, url);
   if (!auth) {
     sendJson(res, 401, { error: "Authentication required" });
     return;
@@ -4983,7 +4984,7 @@ async function handleMinanVoiceUpload(req: IncomingMessage, res: ServerResponse,
 }
 
 async function handleMinanVoiceDownload(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const auth = minanVoiceAuth(req, url);
+  const auth = await minanVoiceAuth(req, url);
   if (!auth) {
     sendJson(res, 401, { error: "Authentication required" });
     return;
@@ -7521,7 +7522,7 @@ async function handleDesktopProvisionConfig(req: IncomingMessage, res: ServerRes
  *  endpoint above — presenting it is equivalent to having completed that
  *  interactive handshake once already. */
 async function handleDesktopSyncConfig(req: IncomingMessage, res: ServerResponse, token: string) {
-  const email = getDeviceTokenEmail(token);
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) {
     sendJson(res, 401, { error: "Invalid or unknown device token" });
     return;
@@ -7625,7 +7626,7 @@ function openSseStream(req: IncomingMessage, res: ServerResponse, onClose: () =>
 /** Production side of the push channel: a desktop instance subscribes
  *  with its device token and holds the stream open. */
 async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, token: string) {
-  const email = getDeviceTokenEmail(token);
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) {
     sendJson(res, 401, { error: "Invalid or unknown device token" });
     return;
