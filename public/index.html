@@ -2858,6 +2858,7 @@
             <div class="field-stack" id="localAuthPasswordView">
               <input id="localAuthPasswordInput" type="password" placeholder="Nhập mật khẩu" autocomplete="current-password" />
               <button class="btn primary" id="localAuthPasswordSubmit" type="button">Đăng nhập</button>
+              <p class="tiny muted" style="text-align:center;"><a href="#" id="localForgotPasswordLink" style="color:inherit;text-decoration:underline;">Quên mật khẩu?</a></p>
             </div>
             <div class="field-stack" id="localAuthTotpView" style="display:none;">
               <p class="tiny">Mở app Authenticator (Google Authenticator/Authy...), nhập mã 6 số hiện tại.</p>
@@ -2870,8 +2871,20 @@
               <input id="localAuthEmailInput" type="text" inputmode="numeric" maxlength="6" placeholder="Nhập mã trong email" />
               <button class="btn primary" id="localAuthEmailSubmit" type="button">Đăng nhập</button>
             </div>
+            <div class="field-stack" id="localResetView" style="display:none;margin-top:14px;">
+              <p class="tiny">Đặt lại mật khẩu: bấm gửi, mã 6 số sẽ về Gmail của tài khoản này, hiệu lực 10 phút. Nhập mã để vào phiên tạm rồi đặt mật khẩu mới.</p>
+              <button class="btn" id="localResetSend" type="button">Gửi mã đặt lại về Gmail</button>
+              <input id="localResetCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Nhập mã trong email" />
+              <button class="btn primary" id="localResetSubmit" type="button">Xác nhận mã</button>
+            </div>
+            <div class="field-stack" id="localChangePasswordView" style="display:none;margin-top:14px;">
+              <p class="tiny"><b>Đặt mật khẩu mới</b> — cố định cho tài khoản này, dùng cho web và exe. Lưu xong sẽ có email xác nhận gửi về Gmail.</p>
+              <input id="localNewPasswordInput" type="password" placeholder="Mật khẩu mới (từ 6 ký tự)" autocomplete="new-password" />
+              <input id="localConfirmPasswordInput" type="password" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password" />
+              <button class="btn primary" id="localChangePasswordSubmit" type="button">Lưu mật khẩu</button>
+            </div>
             <p class="tiny muted" style="margin-top:14px;text-align:center;">
-              Quên mật khẩu / mất mã QR? <a href="#" id="localAuthResetLink" style="color:inherit;text-decoration:underline;">Đặt lại tại đây</a>
+              Mất mã QR? <a href="#" id="localAuthResetLink" style="color:inherit;text-decoration:underline;">Đặt lại tại đây</a>
             </p>
           </div>
           <div id="localAddAccountView" style="display:none;">
@@ -2887,6 +2900,7 @@
             </div>
             <div class="field-stack" id="localSetupPasswordView">
               <input id="localSetupPassword" type="password" placeholder="Đặt mật khẩu mới (từ 6 ký tự)" autocomplete="new-password" />
+              <input id="localSetupPasswordConfirm" type="password" placeholder="Nhập lại mật khẩu" autocomplete="new-password" />
               <button class="btn primary" id="localSetupPasswordSubmit" type="button">Tạo tài khoản</button>
             </div>
             <div class="field-stack" id="localSetupTotpView" style="display:none;">
@@ -6836,6 +6850,8 @@
         $$("#localAuthMethodTabs button").forEach((b) => b.style.display = "");
         const defaultMethod = hasTotp ? "totp" : hasPassword ? "password" : "email";
         setLocalAuthMethod(defaultMethod);
+        $("#localResetView").style.display = "none";
+        $("#localChangePasswordView").style.display = "none";
         $("#localAuthPasswordInput").value = "";
         $("#localAuthTotpInput").value = "";
       }
@@ -6918,6 +6934,57 @@
         }
       });
       $("#localAuthEmailSubmit")?.addEventListener("click", () => submitLocalLogin("email"));
+      // Quên mật khẩu: mã Gmail -> phiên tạm -> bắt đặt mật khẩu mới.
+      $("#localForgotPasswordLink")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        $("#localChangePasswordView").style.display = "none";
+        $("#localResetView").style.display = "grid";
+        $("#localResetCodeInput").value = "";
+        $("#loginHint").textContent = "Bấm Gửi mã đặt lại về Gmail, rồi nhập mã trong email.";
+      });
+      $("#localResetSend")?.addEventListener("click", async () => {
+        const email = $("#localAccountAuthView").dataset.email;
+        const button = $("#localResetSend");
+        button.disabled = true;
+        try {
+          const data = await api("/api/auth/local/forgot-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+          $("#loginHint").textContent = data.message || "Đã gửi mã đặt lại về Gmail.";
+          $("#localResetCodeInput").focus();
+        } catch (error) {
+          $("#loginHint").textContent = error?.error || error?.message || "Không gửi được mã.";
+        } finally {
+          setTimeout(() => { button.disabled = false; }, 60000);
+        }
+      });
+      async function submitResetCode() {
+        const email = $("#localAccountAuthView").dataset.email;
+        try {
+          await api("/api/auth/local/verify-reset-code", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, code: $("#localResetCodeInput").value.trim().replace(/\s+/g, "") }) });
+          $("#localResetView").style.display = "none";
+          $("#localChangePasswordView").style.display = "grid";
+          $("#loginHint").textContent = "Đã vào phiên tạm — đặt mật khẩu mới để tiếp tục.";
+          setTimeout(() => $("#localNewPasswordInput")?.focus(), 0);
+        } catch (error) {
+          $("#loginHint").textContent = error?.error || error?.message || "Mã không đúng.";
+        }
+      }
+      $("#localResetSubmit")?.addEventListener("click", submitResetCode);
+      $("#localResetCodeInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitResetCode(); } });
+      async function submitChangePassword() {
+        const password = $("#localNewPasswordInput").value;
+        const confirmPassword = $("#localConfirmPasswordInput").value;
+        if (password.length < 6) return ($("#loginHint").textContent = "Mật khẩu cần ít nhất 6 ký tự.");
+        if (confirmPassword !== password) return ($("#loginHint").textContent = "Mật khẩu xác nhận không khớp.");
+        try {
+          const data = await api("/api/auth/local/change-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password, confirmPassword }) });
+          $("#loginHint").textContent = data.message || "Đã lưu mật khẩu.";
+          location.reload();
+        } catch (error) {
+          $("#loginHint").textContent = error?.error || error?.message || "Không lưu được mật khẩu.";
+        }
+      }
+      $("#localChangePasswordSubmit")?.addEventListener("click", submitChangePassword);
+      $("#localConfirmPasswordInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitChangePassword(); } });
       $("#localAuthEmailInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitLocalLogin("email"); } });
       $("#localAuthPasswordSubmit")?.addEventListener("click", () => submitLocalLogin("password"));
       $("#localAuthTotpSubmit")?.addEventListener("click", () => submitLocalLogin("totp"));
@@ -6957,12 +7024,14 @@
         const email = $("#localNewEmail").value.trim().toLowerCase();
         const displayName = $("#localNewDisplayName").value.trim();
         const password = $("#localSetupPassword").value;
+        const confirmPassword = $("#localSetupPasswordConfirm").value;
         if (!email || !password) return ($("#loginHint").textContent = "Nhập email và mật khẩu.");
+        if (confirmPassword !== password) return ($("#loginHint").textContent = "Mật khẩu xác nhận không khớp.");
         if (!isValidEmailFormat(email)) return ($("#loginHint").textContent = "Email không đúng định dạng (thiếu @ hoặc thiếu tên miền) — kiểm tra lại.");
         const button = $("#localSetupPasswordSubmit");
         button.disabled = true;
         try {
-          await api("/api/auth/local/setup-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, displayName }) });
+          await api("/api/auth/local/setup-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, confirmPassword, displayName }) });
           await api("/api/auth/local/login-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
           rememberKnownAccount({ email, name: displayName, picture: "" });
           location.reload();
@@ -15730,6 +15799,14 @@
           wireDesktopConnectButton();
           if (!me.authenticated) {
             showLogin(me);
+            dismissBootLoading();
+            return;
+          }
+          if (me.user?.mustChangePassword) {
+            showLogin(me);
+            openLocalAuthView({ email: me.user.email, displayName: me.user.name || me.user.email, picture: me.user.picture || "", hasPassword: "true", hasTotp: "false" });
+            $("#localChangePasswordView").style.display = "grid";
+            $("#loginHint").textContent = "Đã vào phiên tạm — đặt mật khẩu mới để tiếp tục.";
             dismissBootLoading();
             return;
           }
