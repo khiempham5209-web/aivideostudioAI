@@ -1011,6 +1011,19 @@ db.exec(`
     watermark TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+  -- Sync transfer log (2026-12-09): one row per Neon merge pull so the
+  -- owner can SEE what sync actually transfers (time, tables, rows,
+  -- approx bytes) in Quản lý dung lượng instead of guessing why the
+  -- Neon quota burned. Local only, never mirrored, pruned to 30 days.
+  CREATE TABLE IF NOT EXISTS sync_transfer_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    tables_json TEXT NOT NULL,
+    total_rows INTEGER NOT NULL,
+    approx_bytes INTEGER NOT NULL,
+    ok INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_sync_transfer_log_at ON sync_transfer_log(at);
 `);
 try { db.exec("ALTER TABLE assets ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
 db.exec("UPDATE assets SET updated_at = created_at WHERE updated_at IS NULL");
@@ -2045,6 +2058,28 @@ export async function loadPostgresIntoSqlite() {
  * (users, local_auth, device_tokens, sessions) is deliberately NOT
  * merged: each side keeps its own, boot restore handles the rest.
  */
+export interface SyncTransferEntry { id: number; at: string; tables: Array<{ table: string; rows: number; approxBytes: number }>; totalRows: number; approxBytes: number; ok: boolean }
+function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, tombstoneCount: number, ok: boolean) {
+  try {
+    const tables = fetched.map((f) => ({ table: f.table, rows: f.rows.length, approxBytes: f.rows.reduce((sum, r) => sum + Buffer.byteLength(JSON.stringify(r), "utf8"), 0) }));
+    if (tombstoneCount) tables.push({ table: "sync_tombstones", rows: tombstoneCount, approxBytes: tombstoneCount * 120 });
+    const totalRows = tables.reduce((a, t) => a + t.rows, 0);
+    const approxBytes = tables.reduce((a, t) => a + t.approxBytes, 0);
+    db.prepare("INSERT INTO sync_transfer_log (at, tables_json, total_rows, approx_bytes, ok) VALUES (?, ?, ?, ?, ?)").run(new Date().toISOString(), JSON.stringify(tables), totalRows, approxBytes, ok ? 1 : 0);
+    db.prepare("DELETE FROM sync_transfer_log WHERE at < ?").run(new Date(Date.now() - 30 * 86400_000).toISOString());
+  } catch (e) { console.warn("sync transfer log failed:", e instanceof Error ? e.message : String(e)); }
+}
+export function listSyncTransferLog(limit = 100): SyncTransferEntry[] {
+  const rows = db.prepare("SELECT * FROM sync_transfer_log ORDER BY id DESC LIMIT ?").all(Math.min(500, Math.max(1, limit))) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({ id: Number(r.id), at: String(r.at), tables: JSON.parse(String(r.tables_json || "[]")), totalRows: Number(r.total_rows), approxBytes: Number(r.approx_bytes), ok: Number(r.ok) === 1 }));
+}
+export function syncTransferSummary() {
+  const now = new Date(); const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+  const q = (from: string) => db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_transfer_log WHERE at >= ?").get(from) as { n: number; rows: number; bytes: number };
+  const m = q(monthStart), d = q(dayStart);
+  return { month: { merges: m.n, rows: m.rows, approxBytes: m.bytes, since: monthStart }, today: { merges: d.n, rows: d.rows, approxBytes: d.bytes, since: dayStart } };
+}
 let mergeInFlight: Promise<void> | null = null;
 let lastMergeStartedAt = 0;
 let trailingMergeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2259,6 +2294,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   if (tombstoneMax) setWatermark("__tombstones__", tombstoneMax);
   setWatermark("__last_sync__", new Date().toISOString());
   const failed = [...fetchFailures, ...mergeFailures];
+  recordSyncTransfer(fetched, tombstones.length, failed.length === 0);
   if (failed.length) {
     lastMergeError = `tables failed to merge: ${failed.join(", ")}`;
     lastMergeErrorAt = new Date().toISOString();
