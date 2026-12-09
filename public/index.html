@@ -6580,18 +6580,16 @@
         }
       }
 
-      function googleLoginHref() {
-        const authBase = location.protocol === "file:" ? "http://127.0.0.1:8787" : "";
-        // Tell the server which domain login started on so the session
-        // cookie + remembered account land on THIS domain. Server
-        // allowlists the value.
-        const returnTo = location.protocol === "file:" ? "" : `?returnTo=${encodeURIComponent(location.origin + location.pathname)}`;
-        return `${authBase}/api/auth/google/start${returnTo}`;
-      }
-
       function showLogin(me) {
         $("#loginScreen").classList.add("show");
-        $("#googleLoginButton").href = googleLoginHref();
+        const authBase = location.protocol === "file:" ? "http://127.0.0.1:8787" : "";
+        // Tell the server which domain login started on: the Google
+        // callback's registered redirect_uri is fixed (old domain),
+        // so without returnTo the session cookie + remembered
+        // account only ever land there and this domain's picker
+        // stays empty. Server allowlists the value.
+        const returnTo = location.protocol === "file:" ? "" : `?returnTo=${encodeURIComponent(location.origin + location.pathname)}`;
+        $("#googleLoginButton").href = `${authBase}/api/auth/google/start${returnTo}`;
         $("#googleLoginButton").style.display = me.googleConfigured ? "grid" : "none";
         $("#devLoginBox").style.display = me.devLoginEnabled ? "grid" : "none";
         const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -6646,19 +6644,8 @@
       function rememberKnownAccount(user) {
         if (!user?.email) return;
         const email = String(user.email).trim().toLowerCase();
-        const known = readKnownAccounts();
-        const prev = known.find((a) => a.email === email);
-        // Never overwrite a remembered avatar/name with empty values:
-        // local/code logins carry no picture, and blanking it here is
-        // what turned the picker avatar into a letter.
-        const entry = {
-          email,
-          name: user.name || user.display_name || prev?.name || "",
-          picture: user.picture || prev?.picture || "",
-          has_totp: user.has_totp ?? prev?.has_totp ?? false,
-          has_password: user.has_password ?? prev?.has_password ?? false,
-        };
-        const rest = known.filter((a) => a.email !== email);
+        const entry = { email, name: user.name || user.display_name || "", picture: user.picture || "" };
+        const rest = readKnownAccounts().filter((a) => a.email !== email);
         try {
           localStorage.setItem("avs_known_accounts", JSON.stringify([entry, ...rest].slice(0, 10)));
           localStorage.setItem("avs_last_account", JSON.stringify(entry));
@@ -6741,10 +6728,9 @@
               display_name: a.name || m.display_name || a.email,
               picture: a.picture || m.picture || null,
               has_password: Boolean(m.has_password),
-              has_totp: Boolean(m.has_totp || a.has_totp),
+              has_totp: Boolean(m.has_totp),
             };
           });
-          accounts.forEach((a) => rememberKnownAccount({ email: a.email, name: a.display_name, picture: a.picture, has_totp: a.has_totp, has_password: a.has_password }));
           renderKnownAccounts(accounts);
         } catch {
           // Server không trả lời: vẫn hiện tài khoản đã nhớ trên máy này
@@ -6754,7 +6740,7 @@
             display_name: a.name || a.email,
             picture: a.picture || null,
             has_password: false,
-            has_totp: Boolean(a.has_totp),
+            has_totp: false,
           })));
         }
       }
@@ -6778,9 +6764,6 @@
                   <button type="button" class="btn local-account-toggle" data-email="${escapeHtml(a.email)}" title="Tuỳ chọn khác"
                     style="flex-shrink:0;width:36px;">›</button>
                 </div>
-                <div style="display:flex;gap:6px;padding-top:6px;">
-                  <button type="button" class="btn local-account-code" data-email="${escapeHtml(a.email)}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${escapeHtml(a.display_name)}" data-picture="${escapeHtml(a.picture || "")}" style="flex:1;">Dùng mã / mật khẩu</button>
-                </div>
                 <div class="local-account-extra" data-email="${escapeHtml(a.email)}" data-display-name="${escapeHtml(a.display_name)}" style="display:none;padding-top:6px;flex-direction:column;gap:6px;">
                   <button type="button" class="btn local-account-reset" data-email="${escapeHtml(a.email)}" style="width:100%;">🔑 Đặt lại mật khẩu / mã QR</button>
                   <button type="button" class="btn local-account-delete" data-email="${escapeHtml(a.email)}" style="width:100%;color:#f87171;">🗑 Xoá tài khoản này khỏi danh sách</button>
@@ -6788,7 +6771,7 @@
               </div>`,
             )
             .join("");
-          list.querySelectorAll(".local-account-row, .local-account-code").forEach((row) => {
+          list.querySelectorAll(".local-account-row").forEach((row) => {
             row.addEventListener("click", () => openLocalAuthView(row.dataset));
           });
           list.querySelectorAll(".local-account-toggle").forEach((btn) => {
