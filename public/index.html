@@ -6589,9 +6589,7 @@
         return `${authBase}/api/auth/google/start${returnTo}`;
       }
 
-      let loginGoogleConfigured = true;
       function showLogin(me) {
-        loginGoogleConfigured = Boolean(me.googleConfigured);
         $("#loginScreen").classList.add("show");
         $("#googleLoginButton").href = googleLoginHref();
         $("#googleLoginButton").style.display = me.googleConfigured ? "grid" : "none";
@@ -6657,6 +6655,8 @@
           email,
           name: user.name || user.display_name || prev?.name || "",
           picture: user.picture || prev?.picture || "",
+          has_totp: user.has_totp ?? prev?.has_totp ?? false,
+          has_password: user.has_password ?? prev?.has_password ?? false,
         };
         const rest = known.filter((a) => a.email !== email);
         try {
@@ -6741,9 +6741,10 @@
               display_name: a.name || m.display_name || a.email,
               picture: a.picture || m.picture || null,
               has_password: Boolean(m.has_password),
-              has_totp: Boolean(m.has_totp),
+              has_totp: Boolean(m.has_totp || a.has_totp),
             };
           });
+          accounts.forEach((a) => rememberKnownAccount({ email: a.email, name: a.display_name, picture: a.picture, has_totp: a.has_totp, has_password: a.has_password }));
           renderKnownAccounts(accounts);
         } catch {
           // Server không trả lời: vẫn hiện tài khoản đã nhớ trên máy này
@@ -6753,7 +6754,7 @@
             display_name: a.name || a.email,
             picture: a.picture || null,
             has_password: false,
-            has_totp: false,
+            has_totp: Boolean(a.has_totp),
           })));
         }
       }
@@ -6778,7 +6779,6 @@
                     style="flex-shrink:0;width:36px;">›</button>
                 </div>
                 <div style="display:flex;gap:6px;padding-top:6px;">
-                  ${loginGoogleConfigured ? `<a class="btn primary local-account-google" href="${escapeHtml(googleLoginHref())}" style="flex:1;display:grid;place-items:center;text-decoration:none;">Tiếp tục với Google</a>` : ""}
                   <button type="button" class="btn local-account-code" data-email="${escapeHtml(a.email)}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${escapeHtml(a.display_name)}" data-picture="${escapeHtml(a.picture || "")}" style="flex:1;">Dùng mã / mật khẩu</button>
                 </div>
                 <div class="local-account-extra" data-email="${escapeHtml(a.email)}" data-display-name="${escapeHtml(a.display_name)}" style="display:none;padding-top:6px;flex-direction:column;gap:6px;">
