@@ -1879,24 +1879,51 @@ export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
 
 /** Overlap re-pulled behind each watermark: covers rows whose mirror-up
  *  landed late and small clock skew between machines. Re-merged rows are
- *  idempotent and the local-newer check protects in-flight local writes,
- *  so the overlap costs a few KB, never correctness. */
+ *  idempotent and the local-newer check protects in-flight local writes.
+ *  CRITICAL (2026-12-09 live bug): the overlap window must SEAL once
+ *  wall-clock time passes watermark+overlap. Anchoring the floor at
+ *  watermark-overlap forever re-pulled every row stamped inside that
+ *  window on EVERY merge — auto-import created 2,106 scenes within a
+ *  few minutes, so each merge re-transferred all 2,106 (~951KB) and
+ *  the watermark never advanced past the burst. After sealing, only
+ *  rows stamped strictly after the watermark are pulled; a late row
+ *  from an offline machine still lands because its stamp is newer
+ *  than the watermark it missed. */
 const MERGE_OVERLAP_MS = 5 * 60 * 1000;
+
+/** Normalize any stamp shape (ISO text, PG timestamp Date, local-offset
+ *  text) to canonical ISO so string comparison is chronological. */
+function normalizeStamp(value: unknown): string {
+  if (value == null) return "";
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "" : value.toISOString();
+  const s = String(value);
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? s : new Date(t).toISOString();
+}
 
 function getWatermark(table: string): string | null {
   const row = db.prepare("SELECT watermark FROM sync_watermarks WHERE table_name = ?").get(table) as { watermark: string } | undefined;
-  return row?.watermark ?? null;
+  const wm = row?.watermark ? normalizeStamp(row.watermark) : "";
+  return wm || null;
 }
 function setWatermark(table: string, watermark: string) {
+  const next = normalizeStamp(watermark);
+  if (!next) return;
   const current = getWatermark(table);
-  if (current && current >= watermark) return;
+  if (current && current >= next) return;
   db.prepare(
     "INSERT INTO sync_watermarks (table_name, watermark, updated_at) VALUES (?, ?, ?) ON CONFLICT(table_name) DO UPDATE SET watermark = excluded.watermark, updated_at = excluded.updated_at",
-  ).run(table, watermark, new Date().toISOString());
+  ).run(table, next, new Date().toISOString());
 }
-function watermarkFloor(watermark: string): string {
+/** WHERE clause + param for an incremental pull. Inside the overlap
+ *  window (watermark stamp is recent): >= watermark-overlap, catching
+ *  late mirror-ups. Sealed (watermark stamp older than overlap):
+ *  strictly > watermark, so a historical burst is never re-pulled. */
+function watermarkWhere(stampExpr: string, watermark: string): { sql: string; param: string } {
   const t = Date.parse(watermark);
-  return Number.isNaN(t) ? watermark : new Date(t - MERGE_OVERLAP_MS).toISOString();
+  if (Number.isNaN(t)) return { sql: `${stampExpr} >= $1`, param: watermark };
+  if (Date.now() - t > MERGE_OVERLAP_MS) return { sql: `${stampExpr} > $1`, param: watermark };
+  return { sql: `${stampExpr} >= $1`, param: new Date(t - MERGE_OVERLAP_MS).toISOString() };
 }
 
 /** Mirror a delete to Postgres AND leave a tombstone so other machines
@@ -2028,7 +2055,7 @@ export async function loadPostgresIntoSqlite() {
     if (!entry?.ok) continue;
     let max = "";
     for (const row of entry.rows) {
-      const v = row[stamp] != null ? String(row[stamp]) : "";
+      const v = normalizeStamp(row[stamp]);
       if (v > max) max = v;
     }
     if (max) setWatermark(table, max);
@@ -2145,12 +2172,13 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       // have NULL updated_at — COALESCE to created_at so they are not
       // invisible forever.
       const stampExpr = table === "assets" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
-      const rows = watermark
-        ? ((await pool.query(`SELECT * FROM ${table} WHERE ${stampExpr} >= $1`, [watermarkFloor(watermark)])).rows as DbRow[])
+      const where = watermark ? watermarkWhere(stampExpr, watermark) : null;
+      const rows = where
+        ? ((await pool.query(`SELECT * FROM ${table} WHERE ${where.sql}`, [where.param])).rows as DbRow[])
         : ((await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[]);
       let maxStamp = watermark ?? "";
       for (const row of rows) {
-        const v = row[stamp] != null ? String(row[stamp]) : row.created_at != null ? String(row.created_at) : "";
+        const v = normalizeStamp(row[stamp] ?? row.created_at);
         if (v > maxStamp) maxStamp = v;
       }
       fetched.push({ table, rows, maxStamp });
@@ -2167,10 +2195,11 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   let tombstoneMax = getWatermark("__tombstones__") ?? "";
   try {
     const wm = getWatermark("__tombstones__");
-    tombstones = wm
-      ? ((await pool.query(`SELECT table_name, key_json, deleted_at FROM sync_tombstones WHERE deleted_at >= $1 ORDER BY deleted_at ASC`, [watermarkFloor(wm)])).rows as typeof tombstones)
+    const tombWhere = wm ? watermarkWhere("deleted_at", wm) : null;
+    tombstones = tombWhere
+      ? ((await pool.query(`SELECT table_name, key_json, deleted_at FROM sync_tombstones WHERE ${tombWhere.sql} ORDER BY deleted_at ASC`, [tombWhere.param])).rows as typeof tombstones)
       : ((await pool.query(`SELECT table_name, key_json, deleted_at FROM sync_tombstones ORDER BY deleted_at ASC`)).rows as typeof tombstones);
-    for (const t of tombstones) if (String(t.deleted_at) > tombstoneMax) tombstoneMax = String(t.deleted_at);
+    for (const t of tombstones) { const v = normalizeStamp(t.deleted_at); if (v > tombstoneMax) tombstoneMax = v; }
   } catch (error) {
     // Table may not exist yet on an old Neon schema before init ran —
     // loud, but never block the row merge.
@@ -2221,7 +2250,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
         const local = selectLocal
           ? (selectLocal.get(...keyCols.map((col) => row[col])) as { updated_at?: unknown } | undefined)
           : undefined;
-        if (local && row.updated_at != null && local.updated_at != null && String(local.updated_at) > String(row.updated_at)) continue;
+        if (local && row.updated_at != null && local.updated_at != null && normalizeStamp(local.updated_at) > normalizeStamp(row.updated_at)) continue;
         const rowCols = Object.keys(row).filter((col) => localCols.has(col));
         if (rowCols.length === cols.length && rowCols.every((col, i) => col === cols[i])) {
           upsert.run(...cols.map((col) => row[col]));
