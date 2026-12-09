@@ -13649,6 +13649,39 @@
       // Thẻ chi tiết ĐẦY ĐỦ của 1 dự án — đúng nguyên văn thẻ cũ (header +
       // từng phần + gói Final + link đã đăng), chỉ khác là giờ chỉ render
       // cho dự án đang chọn thay vì trải mọi dự án cùng lúc.
+
+      function openPartPreviewModal(partKey, part, files, projectId) {
+        document.querySelector("[data-part-modal]")?.remove();
+        const overlay = document.createElement("div");
+        overlay.dataset.partModal = "1";
+        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;";
+        const items = (files || []).map((f) => {
+          const href = fileUrl(f.filePath || "");
+          const mime = String(f.mimeType || "");
+          const media = mime.startsWith("video/") ? `<video src="${href}" controls autoplay style="width:100%;max-height:55vh;border-radius:8px;background:#000;"></video>`
+            : mime.startsWith("audio/") ? `<audio src="${href}" controls autoplay style="width:100%;"></audio>`
+            : mime.startsWith("image/") ? `<img src="${href}" alt="" style="width:100%;max-height:55vh;object-fit:contain;border-radius:8px;" />` : "";
+          return `<div style="margin-bottom:14px;">${media}<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;"><span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">⬇ Tải</a>${f.assetId ? `<button class="btn" type="button" data-modal-delete="${f.assetId}" data-name="${escapeHtml(f.fileName || "file")}" style="color:#dc2626;">🗑 Xóa</button>` : ""}</div></div>`;
+        }).join("");
+        overlay.innerHTML = `<div role="dialog" aria-modal="true" style="background:var(--panel,#fff);color:var(--text,#111);border-radius:14px;max-width:760px;width:100%;max-height:88vh;overflow:auto;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.35);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;"><strong>Xem trước</strong><button class="btn" type="button" data-modal-close>✕ Đóng</button></div>
+          ${part.note ? `<p class="tiny">${escapeHtml(part.note)}</p>` : ""}${items}${part.text ? `<textarea readonly rows="10" style="width:100%;">${escapeHtml(part.text)}</textarea>` : ""}
+        </div>`;
+        const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
+        const onKey = (e) => { if (e.key === "Escape") close(); };
+        overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+        overlay.querySelector("[data-modal-close]")?.addEventListener("click", close);
+        document.addEventListener("keydown", onKey);
+        overlay.querySelectorAll("[data-modal-delete]").forEach((btn) => btn.addEventListener("click", async () => {
+          if (!confirm(`Xóa bản "${btn.dataset.name}"?`)) return;
+          btn.disabled = true;
+          try {
+            await api(`/api/projects/${projectId}/part-files/${partKey}/${btn.dataset.modalDelete}`, { method: "DELETE" });
+            close(); toast("Đã xóa bản cũ."); await loadProductionProjects();
+          } catch (err) { showError(err); btn.disabled = false; }
+        }));
+        document.body.appendChild(overlay);
+      }
       function productionCardHtml(kind, info) {
         const project = info.project;
         const parts = info.parts;
@@ -13667,33 +13700,31 @@
           // cột Xem, Làm lại ở cột Trạng thái.
           const firstFile = deliveredFiles[0] || null;
           const contentHtml = firstFile
-            ? `<span style="display:inline-flex;gap:6px;align-items:center;max-width:100%;"><span class="tiny" title="${escapeHtml(firstFile.fileName || "file")}" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;">${escapeHtml(firstFile.fileName || "file")}</span>${deliveredFiles.length > 1 ? `<span class="tiny">+${deliveredFiles.length - 1}</span>` : ""}<a class="btn" href="${fileDownloadUrl(firstFile.filePath || "", firstFile.fileName || "file")}" style="text-decoration:none;">⬇ Tải</a></span>`
+            ? `<span class="tiny" title="${escapeHtml(firstFile.fileName || "file")}" style="font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(firstFile.fileName || "file")}${deliveredFiles.length > 1 ? ` <span style="font-weight:400;">+${deliveredFiles.length - 1} bản</span>` : ""}</span>`
             : (part.text ? `<span class="tiny">Nội dung đã giao</span>` : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`);
-          const previewHtml = part.text
-            ? `<button class="btn" type="button" data-part-expand="${def.key}">👁 Xem / chép</button>`
-            : firstFile
-              ? `<button class="btn" type="button" data-part-expand="${def.key}">${String(firstFile.mimeType || "").startsWith("audio/") || String(firstFile.mimeType || "").startsWith("video/") ? "▶ Xem" : "👁 Xem"}</button>`
-              : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
+          const downloadHtml = firstFile
+            ? `<a class="btn" href="${fileDownloadUrl(firstFile.filePath || "", firstFile.fileName || "file")}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:64px;">⬇ Tải</a>`
+            : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
+          const previewHtml = (part.text || firstFile)
+            ? `<button class="btn" type="button" data-part-preview="${def.key}" data-project="${project.id}">${part.text && !firstFile ? "👁 Xem / chép" : (String(firstFile?.mimeType || "").startsWith("audio/") || String(firstFile?.mimeType || "").startsWith("video/") ? "▶ Xem" : "👁 Xem")}</button>`
+            : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
           const detailFiles = deliveredFiles.map((f) => {
             const isImg = String(f.mimeType || "").startsWith("image/");
             const isVideo = String(f.mimeType || "").startsWith("video/");
             const isAudio = String(f.mimeType || "").startsWith("audio/");
             const href = fileUrl(f.filePath || "");
-            return `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 10px 6px 0;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 Xem</a><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;">⬇ Tải</a></span>`;
+            return `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 10px 6px 0;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 Xem</a><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">⬇ Tải</a>${f.assetId ? `<button class="btn" type="button" data-part-file-delete="${def.key}" data-project="${project.id}" data-asset="${f.assetId}" data-name="${escapeHtml(f.fileName || "file")}" title="Xóa bản này" style="color:#dc2626;">🗑 Xóa</button>` : ""}</span>`;
           }).join("");
-          const detailHtml = `${part.note ? `<div class="tiny" style="margin-bottom:6px;color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}</div>` : ""}${detailFiles}${part.text ? `<textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea>` : ""}<span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-                <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="doing">Đang làm</button>
-                <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="waiting">Chờ duyệt</button>
-                <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="done">Xong</button>
-              </span>`;
+          const detailHtml = `${part.note ? `<div class="tiny" style="margin-bottom:6px;color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}</div>` : ""}${detailFiles}${part.text ? `<textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea>` : ""}`;
           const logHtml = part.updatedAt ? `<span class="tiny" style="color:var(--muted,#94a3b8);white-space:nowrap;">${formatDateTime(part.updatedAt)}</span>` : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
-          return `<tr data-part-row="${def.key}" style="border-bottom:1px dashed rgba(127,127,127,.25);vertical-align:middle;cursor:pointer;">
+          return `<tr data-part-row="${def.key}" style="vertical-align:middle;cursor:pointer;">
               <td style="padding:7px 6px;font-weight:600;white-space:nowrap;">${def.label}${def.key === "thumbnail" ? ` <span class="tiny" style="color:var(--muted,#94a3b8);font-weight:400;">${projectAspect(project)} · ${thumbnailSizeFor(projectAspect(project))}</span>` : ""}</td>
-              <td style="padding:7px 6px;">${contentHtml}</td>
-              <td style="padding:7px 6px;">${previewHtml}</td>
+              <td style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
+              <td style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
+              <td style="padding:7px 6px;text-align:center;">${previewHtml}</td>
               <td style="padding:7px 6px;white-space:nowrap;">${partStatusPill(part.status)} <button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại phần này" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span>Làm lại</span></button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
-            </tr><tr data-part-detail="${def.key}" style="display:none;border-bottom:1px dashed rgba(127,127,127,.25);"><td colspan="5" style="padding:8px 6px;">${detailHtml}</td></tr>`;
+            </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="6" style="padding:8px 6px;">${detailHtml}</td></tr>`;
         }).join("");
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
         const wcBlock = kind === "content" ? `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
@@ -13713,8 +13744,9 @@
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
             </span></div>
             <div class="panel-body field-stack">
-              <div style="overflow-x:auto;"><table style="width:100%;min-width:820px;border-collapse:collapse;font-size:13px;">
-                <thead><tr style="color:var(--muted,#94a3b8);text-align:center;border-bottom:1px solid rgba(127,127,127,.35);"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung / Tải</th><th style="padding:8px 6px;">Xem</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Log</th></tr></thead>
+              <div style="overflow-x:auto;"><table style="width:100%;min-width:900px;border-collapse:collapse;font-size:13px;table-layout:fixed;">
+                <colgroup><col style="width:18%"><col style="width:30%"><col style="width:10%"><col style="width:12%"><col style="width:20%"><col style="width:10%"></colgroup>
+                <thead><tr style="color:var(--muted,#94a3b8);text-align:center;"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung</th><th style="padding:8px 6px;">Tải</th><th style="padding:8px 6px;">Xem</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Log</th></tr></thead>
                 <tbody>${rows}</tbody>
               </table></div>
               ${chotBlockHtml(kind, project, parts)}
@@ -13871,13 +13903,31 @@
           toast(`Đã áp dụng dự án "${found.title || ""}" — bấm "Tạo voice MP3 từ kịch bản" để tạo voice.`);
         }));
         box.querySelectorAll("[data-part-row]").forEach((row) => row.addEventListener("click", (ev) => {
-          if (ev.target.closest("a,button") && !ev.target.closest("[data-part-expand]")) return;
+          if (ev.target.closest("a,button")) return;
           const detail = box.querySelector(`[data-part-detail="${row.dataset.partRow}"]`);
           if (detail) detail.style.display = detail.style.display === "none" ? "" : "none";
         }));
-        box.querySelectorAll("[data-part-set]").forEach((btn) => btn.addEventListener("click", async () => {
-          try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partSet]: { status: btn.dataset.status } } }) }); await loadProductionProjects(); }
-          catch (err) { showError(err); }
+        box.querySelectorAll("[data-part-preview]").forEach((btn) => btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const proj = (ui.projects || []).find((x) => x.id === btn.dataset.project);
+          const part = proj ? (parseProjectParts(proj)[btn.dataset.partPreview] || {}) : {};
+          const files = Array.isArray(part.files) && part.files.length ? part.files : (btn.dataset.partPreview === "voice" && proj?.voiceAsset ? [proj.voiceAsset] : []);
+          if (!isDesktopExe()) {
+            if (files[0]) window.open(fileUrl(files[0].filePath || ""), "_blank", "noopener");
+            else { const d = box.querySelector(`[data-part-detail="${btn.dataset.partPreview}"]`); if (d) d.style.display = ""; }
+            return;
+          }
+          openPartPreviewModal(btn.dataset.partPreview, part, files, btn.dataset.project);
+        }));
+        box.querySelectorAll("[data-part-file-delete]").forEach((btn) => btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (!confirm(`Xóa bản "${btn.dataset.name}"? Bản FINAL và các bản khác giữ nguyên.`)) return;
+          btn.disabled = true;
+          try {
+            await api(`/api/projects/${btn.dataset.project}/part-files/${btn.dataset.partFileDelete}/${btn.dataset.asset}`, { method: "DELETE" });
+            toast("Đã xóa bản cũ.");
+            await loadProductionProjects();
+          } catch (err) { showError(err); btn.disabled = false; }
         }));
         box.querySelectorAll("[data-chot-aspect], [data-chot-duration]").forEach((sel) => sel.addEventListener("change", () => {
           const pid = sel.dataset.chotAspect || sel.dataset.chotDuration;
@@ -15399,14 +15449,11 @@
       }
       function openDesktopConnectPage() {
         const port = location.port || "8787";
-        // Main web domain (vercel.json rewrites /minan/app_studio to the
-        // backend's index). The old *.vercel.app domain is behind Vercel
-        // login protection, so opening it showed a Vercel sign-in page.
-        const productionUrl = "https://www.hukiai258.com/minan/app_studio";
+        const productionUrl = "https://videostudioai-iota.vercel.app";
         const identity = desktopMachineIdentity
           ? `&deviceId=${encodeURIComponent(desktopMachineIdentity.machineId)}&tokenFp=${encodeURIComponent(desktopMachineIdentity.tokenFingerprint || "")}`
           : "";
-        window.open(`${productionUrl}?desktopProvision=1&port=${encodeURIComponent(port)}${identity}`, "_blank");
+        window.open(`${productionUrl}/?desktopProvision=1&port=${encodeURIComponent(port)}${identity}`, "_blank");
       }
 
       async function requestAppRefresh() {
