@@ -6311,7 +6311,8 @@
                 voice2Id: activeVoice2Id(),
                 voiceSpeed: Number($("#speed")?.value) || 1,
                 ratio: "9:16",
-                durationSec: activeDurationSec(),
+                style: $("#style")?.value || undefined,
+                durationSec: affiliateDurationSecValue(),
               });
               toast("Đã tạo kịch bản từ sản phẩm — xem lại rồi bấm Xuất video khi ưng ý.");
             } catch (error) {
@@ -11925,6 +11926,7 @@
             voice2Id: activeVoice2Id(),
             voiceSpeed: mode === "affiliate" ? affiliateVoiceSpeedValue() : Number($("#speed").value),
             ratio: activeRatio(),
+            style: $("#style")?.value || undefined,
             durationSec: activeDurationSec(),
             durationMode: activeDurationMode(),
             mode,
@@ -12725,6 +12727,19 @@
             setCreateMode("content");
             if ($("#projectName")) $("#projectName").value = item.ma || item.deTai.slice(0, 40);
             if ($("#prompt")) $("#prompt").value = item.deTai;
+            // Mang theo độ dài gợi ý + phong cách của dòng Nội dung vào
+            // form tạo mới — hai màn phải khớp nhau, không bắt chọn lại.
+            const hintSec = (() => {
+              const t = String(item.doDai || "").toLowerCase();
+              const m = t.match(/(\d+(?:[.,]\d+)?)\s*(phút|phut)/), g = t.match(/(\d+)\s*(giây|giay)/);
+              return m ? Math.round(Number(m[1].replace(",", ".")) * 60) : g ? Number(g[1]) : 0;
+            })();
+            if (hintSec > 0) {
+              const presets = [30, 60, 120, 180, 300, 600, 900, 1200, 1800];
+              const nearest = presets.reduce((a, b) => Math.abs(b - hintSec) < Math.abs(a - hintSec) ? b : a, presets[0]);
+              $$("#durationPicker button").forEach((b) => b.classList.toggle("active", Number(b.dataset.sec) === nearest));
+            }
+            if (item.phongCach && $("#style") && Array.from($("#style").options).some((o) => o.value === item.phongCach)) $("#style").value = item.phongCach;
             updateCreatePreview();
             toast(`Đã điền đề tài "${item.deTai}" — chỉnh độ dài/phong cách rồi bấm AI Tạo Kịch Bản.`);
           });
@@ -12912,6 +12927,49 @@
       }
       function thumbnailSizeFor(aspect) {
         return aspect === "16:9" ? "1280×720" : aspect === "1:1" ? "1080×1080" : "1080×1920";
+      }
+      // Chốt tỉ lệ + độ dài trên thẻ Quản lý (chủ chốt 2026-12-09):
+      // Nội dung tạo dự án từ kịch bản có sẵn, Tạo dự án mới tạo từ
+      // đầu — cả hai gặp nhau ở thẻ Quản lý, nơi tỉ lệ/độ dài chỉnh
+      // được trước khi giao việc và lưu thẳng vào dự án.
+      function projectDurationSec(project) {
+        const v = Number(project.target_duration_sec);
+        return Number.isFinite(v) && v > 0 ? Math.round(v) : 120;
+      }
+      function durationLabel(sec) {
+        if (sec < 60) return `${sec} giây`;
+        const m = Math.floor(sec / 60), r = sec % 60;
+        return r ? `${m} phút ${r} giây` : `${m} phút`;
+      }
+      function chotEstimateText(kind, aspect, sec) {
+        const beats = Math.max(1, Math.round(sec / 5.5));
+        return `Ước lượng: ~${beats} ${kind === "affiliate" ? "cảnh" : "tranh"} · thumbnail ${thumbnailSizeFor(aspect)} theo tỉ lệ ${aspect} · độ dài ${durationLabel(sec)}`;
+      }
+      function chotBlockHtml(kind, project, parts) {
+        const aspect = projectAspect(project);
+        const sec = projectDurationSec(project);
+        const presets = kind === "affiliate" ? [15, 24, 30, 45, 60, 90, 120] : [30, 60, 120, 180, 300, 600, 900, 1200, 1800];
+        const options = [...new Set([...presets, sec])].sort((a, b) => a - b);
+        const metaBits = [
+          parts.style ? `Phong cách: ${escapeHtml(parts.style)}` : "",
+          parts.suggestedDuration ? `Độ dài gợi ý từ Nội dung: ${escapeHtml(parts.suggestedDuration)}` : "",
+          parts.source === "content-queue" ? "Nguồn: kịch bản có sẵn từ Nội dung" : parts.source === "create-form" ? "Nguồn: tạo mới từ đầu" : "",
+        ].filter(Boolean).join(" · ");
+        return `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
+              <strong>📐 Chốt tỉ lệ + độ dài trước khi giao việc</strong>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div><label>Tỉ lệ video</label><select data-chot-aspect="${project.id}">${["9:16", "16:9", "1:1"].map((a) => `<option value="${a}" ${a === aspect ? "selected" : ""}>${a}${a === "9:16" ? " dọc" : a === "16:9" ? " ngang" : " vuông"}</option>`).join("")}</select></div>
+                <div><label>Độ dài mục tiêu</label><select data-chot-duration="${project.id}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select></div>
+              </div>
+              <p class="tiny" data-chot-estimate="${project.id}">${chotEstimateText(kind, aspect, sec)}${metaBits ? ` · ${metaBits}` : ""}</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" type="button" data-chot-save="${project.id}">Lưu tỉ lệ + độ dài</button></div>
+            </div>`;
+      }
+      function readChotFrom(box, pid) {
+        return {
+          aspectRatio: box.querySelector(`[data-chot-aspect="${pid}"]`)?.value || undefined,
+          targetDurationSec: Number(box.querySelector(`[data-chot-duration="${pid}"]`)?.value || 0) || undefined,
+        };
       }
       const WORK_PART_DEFS = [
         { key: "script", label: "✍️ Kịch bản", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
@@ -13443,7 +13501,7 @@
               <p class="tiny">Muse chỉ làm các phần đang giao cho Muse. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn.</p>
             </div>` : "";
         return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · ⏱ ${durationLabel(projectDurationSec(project))} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
@@ -13451,6 +13509,7 @@
             </span></div>
             <div class="panel-body field-stack">
               <div>${rows}</div>
+              ${chotBlockHtml(kind, project, parts)}
               ${wcBlock}
               <div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
                 <strong>📦 Gói Final</strong>
@@ -13528,7 +13587,7 @@
             const p = info.project;
             const isSel = !!selected && p.id === selected.project.id;
             return `<tr data-prod-select="${p.id}" class="${isSel ? "selected" : ""}" style="--row-accent:${info.aggColor};" title="Bấm để mở khu xử lý của dự án này">
-              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong> <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(p)}</span></td>
+              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong> <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(p)} · ⏱ ${durationLabel(projectDurationSec(p))}</span></td>
               ${kind === "affiliate" ? `<td>${info.product ? escapeHtml(info.product.product_name) : '<span class="tiny">—</span>'}</td>` : ""}
               <td>${info.aggTag}</td>
               <td><span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span></td>
@@ -13606,11 +13665,25 @@
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partSet]: { status: btn.dataset.status } } }) }); await loadProductionProjects(); }
           catch (err) { showError(err); }
         }));
+        box.querySelectorAll("[data-chot-aspect], [data-chot-duration]").forEach((sel) => sel.addEventListener("change", () => {
+          const pid = sel.dataset.chotAspect || sel.dataset.chotDuration;
+          const est = box.querySelector(`[data-chot-estimate="${pid}"]`);
+          const chot = readChotFrom(box, pid);
+          if (est && chot.aspectRatio && chot.targetDurationSec) est.textContent = chotEstimateText(kind, chot.aspectRatio, chot.targetDurationSec);
+        }));
+        box.querySelectorAll("[data-chot-save]").forEach((btn) => btn.addEventListener("click", async () => {
+          const pid = btn.dataset.chotSave;
+          try {
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify(readChotFrom(box, pid)) });
+            toast("Đã lưu tỉ lệ + độ dài của dự án.");
+            await loadProductionProjects();
+          } catch (err) { showError(err); }
+        }));
         box.querySelectorAll("[data-wc-save]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.wcSave;
           try {
             const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key");
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg }) });
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...readChotFrom(box, pid) }) });
             toast("Đã lưu phần việc của dự án.");
             await loadProductionProjects();
           } catch (err) { showError(err); }
@@ -13619,7 +13692,8 @@
           const pid = btn.dataset.wcDelegate;
           try {
             const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key");
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg }) });
+            const chot = readChotFrom(box, pid);
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...chot }) });
             const claudeParts = WORK_PART_DEFS.filter((d) => cfg[d.key] === "Muse").map((d) => d.label);
             if (!claudeParts.length) {
               toast("Chưa có phần nào đang giao cho Muse — hãy chọn ít nhất một phần là 'Muse làm' trước.");
@@ -13627,7 +13701,7 @@
               return;
             }
             const proj = (ui.projects || []).find((p) => p.id === pid);
-            await createClaudeRequest("story_production", { projectId: pid, title: proj?.title || proj?.topic || "", parts: cfg });
+            await createClaudeRequest("story_production", { projectId: pid, title: proj?.title || proj?.topic || "", parts: cfg, aspectRatio: chot.aspectRatio, targetDurationSec: chot.targetDurationSec });
             toast(`Đã giao Muse làm: ${claudeParts.join(" · ")}`);
             await loadProductionProjects();
           } catch (err) { showError(err); }
