@@ -6040,7 +6040,11 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
     return;
   }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
-  parts[part] = { ...prev, status, note, provider: "Muse", updatedAt: new Date().toISOString() };
+  const progressFields: Record<string, unknown> = {};
+  for (const key of ["progress", "doneCount", "totalCount", "etaSec", "progressNote"]) {
+    if (body[key] !== undefined) progressFields[key] = typeof body[key] === "string" ? String(body[key]).slice(0, 200) : body[key];
+  }
+  parts[part] = { ...prev, ...progressFields, status, note, provider: "Muse", updatedAt: new Date().toISOString() };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
   emitDesktopDataChanged();
   const PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
