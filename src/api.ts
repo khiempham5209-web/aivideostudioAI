@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, statfsSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, openSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -7810,7 +7810,19 @@ async function handleDesktopReceiveConfig(req: IncomingMessage, res: ServerRespo
 
     setTimeout(() => {
       const distEntry = resolve("dist", "api.js");
-      spawn(process.execPath, [distEntry], { cwd: resolve("."), detached: true, stdio: "ignore", windowsHide: true }).unref();
+      // dotenv never overrides a variable that is already set, and the child
+      // inherits this process's env — which still holds the OLD values
+      // (DEVICE_SYNC_TOKEN above all). Drop every key the new .env.local
+      // defines so the restarted server really loads the new config.
+      const childEnv: NodeJS.ProcessEnv = { ...process.env };
+      for (const key of Object.keys(dotenv.parse(lines))) delete childEnv[key];
+      // Keep writing to logs/server.log like the launcher-started server.
+      let logFd: number | "ignore" = "ignore";
+      try {
+        mkdirSync(resolve("logs"), { recursive: true });
+        logFd = openSync(resolve("logs", "server.log"), "a");
+      } catch {}
+      spawn(process.execPath, [distEntry], { cwd: resolve("."), env: childEnv, detached: true, stdio: ["ignore", logFd, logFd], windowsHide: true }).unref();
       process.exit(0);
     }, 1000);
   } catch (error) {

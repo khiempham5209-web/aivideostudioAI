@@ -1985,6 +1985,28 @@ function mirrorDeleteIds(table: string, ids: string[]) {
   for (const idValue of ids) mirrorDelete(table, { id: idValue });
 }
 
+// The incremental boot merge skips device_tokens (auth material is kept
+// off the desktops). On the production server that meant a redeploy
+// booting from an older local DB never got back the tokens issued since,
+// so every exe got "Invalid or unknown device token" after each deploy.
+// Server only: re-add every mirrored token (INSERT OR IGNORE, never
+// deletes). Desktops still get device_tokens only via full restore.
+async function reloadDeviceTokensFromPostgres(pool: NonNullable<typeof pgPool>) {
+  const env = process.env.APP_ENV ?? process.env.NODE_ENV ?? "development";
+  if (env !== "production") return;
+  try {
+    const rows = (await pool.query("SELECT token, email, created_at FROM device_tokens")).rows as Array<{ token: string; email: string; created_at: string }>;
+    const insert = db.prepare("INSERT OR IGNORE INTO device_tokens (token, email, created_at) VALUES (?, ?, ?)");
+    let added = 0;
+    for (const row of rows) {
+      if (row.token && row.email) added += Number(insert.run(row.token, row.email, String(row.created_at ?? nowIso())).changes);
+    }
+    console.log(`Postgres boot: device_tokens reloaded (${added} new of ${rows.length}).`);
+  } catch (error) {
+    console.error(`Postgres boot: device_tokens reload FAILED — ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
@@ -2002,6 +2024,7 @@ export async function loadPostgresIntoSqlite() {
   if ((localProjects > 0 || localUsers > 0) && !isStale && getWatermark("projects")) {
     console.log("Postgres boot: local data current — incremental merge instead of full restore.");
     await mergeBridgeTablesFromPostgres({ force: true });
+    await reloadDeviceTokensFromPostgres(pool);
     return;
   }
   const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections"] as const;
