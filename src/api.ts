@@ -984,7 +984,7 @@ async function providerFetch(url: string, token: string): Promise<any> {
 
 async function fetchRenderUsage(reset: string): Promise<ProviderUsage> {
   const key = process.env.RENDER_API_KEY?.trim();
-  if (!key) return { plan: "Free", source: "manual", configured: false, error: "Chưa có RENDER_API_KEY trên server — thêm trong Render Environment.", note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.", resetAt: reset };
+  if (!key) return { plan: "Free", source: "manual", configured: false, serviceName: null, serviceCount: 0, deploysToday: 0, deploysThisMonth: 0, latestDeployAt: null, latestDeployStatus: null, error: "Chưa có RENDER_API_KEY trên server — thêm trong Render Environment.", note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.", resetAt: reset };
   try {
     const servicesRaw = await providerFetch("https://api.render.com/v1/services?limit=100", key);
     const services = (Array.isArray(servicesRaw) ? servicesRaw : []).map((x: any) => x?.service ?? x).filter(Boolean);
@@ -1011,13 +1011,13 @@ async function fetchRenderUsage(reset: string): Promise<ProviderUsage> {
     };
   } catch (e) {
     console.error("[storage] Render API failed:", e instanceof Error ? e.message : e);
-    return { plan: "Free", source: "render-api-error", configured: true, error: `Lỗi Render API: ${e instanceof Error ? e.message : String(e)}`, note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.", resetAt: reset };
+    return { plan: "Free", source: "render-api-error", configured: false, serviceName: null, serviceCount: 0, deploysToday: 0, deploysThisMonth: 0, latestDeployAt: null, latestDeployStatus: null, error: `Lỗi Render API: ${e instanceof Error ? e.message : String(e)}`, note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.", resetAt: reset };
   }
 }
 
 async function fetchVercelUsage(): Promise<ProviderUsage> {
   const token = process.env.VERCEL_TOKEN?.trim();
-  if (!token) return { plan: "Hobby (Free)", source: "manual", configured: false, error: "Chưa có VERCEL_TOKEN trên server — thêm trong Render Environment.", note: "Giới hạn 100 deployment/ngày.", resetAt: null };
+  if (!token) return { plan: "Hobby (Free)", source: "manual", configured: false, projectCount: 0, projects: [], deploymentsToday: 0, deploymentsThisMonth: 0, deploymentsSampled: 0, dailyLimit: 100, latestDeployAt: null, latestDeployState: null, error: "Chưa có VERCEL_TOKEN trên server — thêm trong Render Environment.", note: "Giới hạn 100 deployment/ngày.", resetAt: null };
   try {
     const projRaw = await providerFetch("https://api.vercel.com/v9/projects?limit=100", token);
     const projects = Array.isArray(projRaw?.projects) ? projRaw.projects : [];
@@ -1042,7 +1042,7 @@ async function fetchVercelUsage(): Promise<ProviderUsage> {
     };
   } catch (e) {
     console.error("[storage] Vercel API failed:", e instanceof Error ? e.message : e);
-    return { plan: "Hobby (Free)", source: "vercel-api-error", configured: true, error: `Lỗi Vercel API: ${e instanceof Error ? e.message : String(e)}`, note: "Giới hạn 100 deployment/ngày.", resetAt: null };
+    return { plan: "Hobby (Free)", source: "vercel-api-error", configured: false, projectCount: 0, projects: [], deploymentsToday: 0, deploymentsThisMonth: 0, deploymentsSampled: 0, dailyLimit: 100, latestDeployAt: null, latestDeployState: null, error: `Lỗi Vercel API: ${e instanceof Error ? e.message : String(e)}`, note: "Giới hạn 100 deployment/ngày.", resetAt: null };
   }
 }
 
