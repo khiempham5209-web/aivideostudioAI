@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, mkdirSync, openSync, statfsSync } from "node:fs";
+import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -6848,7 +6848,50 @@ async function getShopView(): Promise<ShopView> {
 async function handleGetShopSettings(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
+  // Exe reads through production (device token): its local site_settings
+  // mirror is not part of the incremental merge, so a web-side save could
+  // otherwise leave the exe editor showing the old colour forever.
+  if (!IS_PRODUCTION) {
+    const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+    if (token) {
+      try {
+        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/shop-settings`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
+        sendJson(res, 200, data);
+        return;
+      } catch (error) {
+        console.error("[shop-settings] production read failed, using local mirror:", error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
   sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
+}
+
+/** Production side of the exe shop-settings proxy (device-token auth). */
+async function handleDesktopShopSettings(req: IncomingMessage, res: ServerResponse) {
+  const auth = String(req.headers.authorization ?? "");
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const email = token ? getDeviceTokenEmail(token) : null;
+  if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
+  if (req.method === "GET") {
+    sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
+    return;
+  }
+  let body: { shopView?: unknown; bioProfile?: unknown };
+  try { body = (await readJsonBody(req)) as typeof body; }
+  catch { sendJson(res, 400, { error: "Dữ liệu gửi lên không hợp lệ" }); return; }
+  if (body.shopView !== undefined && !SHOP_VIEWS.includes(body.shopView as ShopView)) {
+    sendJson(res, 400, { error: `shopView phải là một trong: ${SHOP_VIEWS.join(", ")}` }); return;
+  }
+  const results: boolean[] = [];
+  if (body.shopView !== undefined) results.push(await setSiteSetting("shop_view", body.shopView as ShopView));
+  if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(sanitizeBioProfile(body.bioProfile))));
+  if (!results.length) { sendJson(res, 400, { error: "Không có gì để lưu" }); return; }
+  if (results.some((ok) => !ok)) { sendJson(res, 502, { error: "Server chưa ghi được cài đặt lên Neon — thử lưu lại." }); return; }
+  sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
+  emitDesktopDataChanged();
+  void triggerVercelShopRebuild();
 }
 
 // Accepts either or both of shopView / bioProfile, so the layout toggle and
@@ -6871,9 +6914,43 @@ async function handleUpdateShopSettings(req: IncomingMessage, res: ServerRespons
     sendJson(res, 400, { error: `shopView phải là một trong: ${SHOP_VIEWS.join(", ")}` });
     return;
   }
-  if (body.shopView !== undefined) await setSiteSetting("shop_view", body.shopView as ShopView);
-  if (body.bioProfile !== undefined) await setSiteSetting("bio_profile", JSON.stringify(sanitizeBioProfile(body.bioProfile)));
+  const results: boolean[] = [];
+  if (body.shopView !== undefined) results.push(await setSiteSetting("shop_view", body.shopView as ShopView));
+  if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(sanitizeBioProfile(body.bioProfile))));
+  // Exe: local SQLite alone is NOT saved — site_settings is outside the
+  // incremental merge, and pgExec used to swallow Neon failures, so the
+  // editor said "Đã lưu" while web/showcase kept the old colour. Save
+  // through production (which also holds the Vercel rebuild hook); only
+  // report success once production confirms. Web saves directly above.
+  if (!IS_PRODUCTION) {
+    const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+    if (!token) {
+      sendJson(res, 502, { error: "Exe chưa kết nối server (thiếu device token) nên chưa lưu được lên web. Kết nối lại tài khoản rồi lưu lại." });
+      return;
+    }
+    try {
+      const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/shop-settings`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+      });
+      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
+      sendJson(res, 200, data);
+      return;
+    } catch (error) {
+      console.error("[shop-settings] production save failed:", error instanceof Error ? error.message : String(error));
+      sendJson(res, 502, { error: `Chưa lưu được lên server web: ${error instanceof Error ? error.message : String(error)}` });
+      return;
+    }
+  }
+  if (results.some((ok) => !ok)) {
+    sendJson(res, 502, { error: "Server chưa ghi được cài đặt lên Neon — thử lưu lại." });
+    return;
+  }
   sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
+  emitDesktopDataChanged();
   // The static mirror bakes these into products.json, so rebuild it.
   void triggerVercelShopRebuild();
 }
@@ -7474,8 +7551,6 @@ async function handleDesktopSelfUpdate(req: IncomingMessage, res: ServerResponse
 // local receive-config endpoint cross-origin — narrows who can push config
 // into a locally running instance to "pages this app itself serves".
 const DESKTOP_PROVISION_ALLOWED_ORIGINS = new Set([
-  "https://www.hukiai258.com",
-  "https://hukiai258.com",
   "https://videostudioai-iota.vercel.app",
   PRODUCTION_BACKEND_URL,
 ]);
@@ -7849,19 +7924,7 @@ async function handleDesktopReceiveConfig(req: IncomingMessage, res: ServerRespo
 
     setTimeout(() => {
       const distEntry = resolve("dist", "api.js");
-      // dotenv never overrides a variable that is already set, and the child
-      // inherits this process's env — which still holds the OLD values
-      // (DEVICE_SYNC_TOKEN above all). Drop every key the new .env.local
-      // defines so the restarted server really loads the new config.
-      const childEnv: NodeJS.ProcessEnv = { ...process.env };
-      for (const key of Object.keys(dotenv.parse(lines))) delete childEnv[key];
-      // Keep writing to logs/server.log like the launcher-started server.
-      let logFd: number | "ignore" = "ignore";
-      try {
-        mkdirSync(resolve("logs"), { recursive: true });
-        logFd = openSync(resolve("logs", "server.log"), "a");
-      } catch {}
-      spawn(process.execPath, [distEntry], { cwd: resolve("."), env: childEnv, detached: true, stdio: ["ignore", logFd, logFd], windowsHide: true }).unref();
+      spawn(process.execPath, [distEntry], { cwd: resolve("."), detached: true, stdio: "ignore", windowsHide: true }).unref();
       process.exit(0);
     }, 1000);
   } catch (error) {
@@ -7920,6 +7983,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/desktop/tiktok-refresh") {
       await handleDesktopTikTokRefresh(req, res);
+      return;
+    }
+    if ((req.method === "GET" || req.method === "PUT") && url.pathname === "/api/desktop/shop-settings") {
+      await handleDesktopShopSettings(req, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/desktop/storage-servers") {
