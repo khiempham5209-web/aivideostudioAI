@@ -723,13 +723,18 @@
     }
 
     function cardHtml(p) {
+      // Catalog cards obey the same owner toggles as the bio tiles —
+      // unchecking "Hiện giá"/"Hiện tên sản phẩm" must hide them here too,
+      // not only on the Rút gọn screen.
+      const showName = bioProfile.showName !== false;
+      const showPrice = bioProfile.showPrice !== false && p.price_reference;
       return `
-        <a class="card" ${cardLinkAttrs(p)}>
+        <a class="card" ${cardLinkAttrs(p)} title="${escapeAttr(p.product_name || "")}">
           ${thumbHtml(p)}
           <div class="body">
-            <h3>${escapeHtml(p.product_name || "")}</h3>
+            ${showName ? `<h3>${escapeHtml(p.product_name || "")}</h3>` : ""}
             ${p.key_points ? `<p class="points">${escapeHtml(p.key_points)}</p>` : ""}
-            ${p.price_reference ? `<div class="price">Giá tham khảo: ${escapeHtml(formatPrice(p.price_reference))}</div>` : ""}
+            ${showPrice ? `<div class="price">Giá tham khảo: ${escapeHtml(formatPrice(p.price_reference))}</div>` : ""}
             <span class="btn">Mua trên Shopee ↗</span>
           </div>
         </a>
