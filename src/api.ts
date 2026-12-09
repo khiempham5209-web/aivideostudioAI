@@ -52,6 +52,7 @@ import {
   mergeBridgeTablesFromPostgres,
   listSyncTransferLog,
   syncTransferSummary,
+  getSyncLogReport,
   createSession,
   clearMustChangePassword,
   listLocalAuthAccounts,
@@ -1122,6 +1123,25 @@ async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
     vercel: usage.vercel,
     providerMeasuredAt: new Date(usage.at).toISOString(),
   });
+}
+
+/** Sync-log tab (2026-12-09 chốt): account-wide summary today + last
+ *  30 days per machine, filtered/paginated detail. */
+async function handleSyncLog(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const q = new URL(req.url ?? "", "http://localhost").searchParams;
+  const report = await getSyncLogReport({
+    device: q.get("device") ?? undefined,
+    from: q.get("from") ?? undefined,
+    to: q.get("to") ?? undefined,
+    table: q.get("table") ?? undefined,
+    minBytes: Number(q.get("minBytes") || 0) || undefined,
+    onlyErrors: q.get("onlyErrors") === "1",
+    page: Number(q.get("page") || 1),
+    pageSize: Number(q.get("pageSize") || 50),
+  });
+  sendJson(res, 200, { ok: true, ...report });
 }
 
 async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
@@ -6849,6 +6869,20 @@ function sanitizeBioProfile(input: unknown): BioProfile {
   };
 }
 
+/** Merge a partial bioProfile save over the stored profile field by
+ *  field (2026-12-09 audit): a stale editor saving one part must not
+ *  wipe fields it never touched — same whole-blob disease that lost
+ *  the TikTok schedule in user_settings. */
+async function mergeBioProfileSave(input: unknown): Promise<BioProfile> {
+  const current = await getBioProfile();
+  const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...current };
+  for (const key of Object.keys(DEFAULT_BIO_PROFILE)) {
+    if (key in raw && raw[key] !== undefined) merged[key] = raw[key];
+  }
+  return sanitizeBioProfile(merged);
+}
+
 async function getBioProfile(): Promise<BioProfile> {
   const stored = await getSiteSetting("bio_profile");
   if (!stored) return DEFAULT_BIO_PROFILE;
@@ -6928,7 +6962,7 @@ async function handleDesktopShopSettings(req: IncomingMessage, res: ServerRespon
   }
   const results: boolean[] = [];
   if (body.shopView !== undefined) results.push(await setSiteSetting("shop_view", body.shopView as ShopView));
-  if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(sanitizeBioProfile(body.bioProfile))));
+  if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(await mergeBioProfileSave(body.bioProfile))));
   if (!results.length) { sendJson(res, 400, { error: "Không có gì để lưu" }); return; }
   if (results.some((ok) => !ok)) { sendJson(res, 502, { error: "Server chưa ghi được cài đặt lên Neon — thử lưu lại." }); return; }
   publicShopSettingsCache = { shopView: await getShopView(), bioProfile: await getBioProfile() };
@@ -6959,7 +6993,7 @@ async function handleUpdateShopSettings(req: IncomingMessage, res: ServerRespons
   }
   const results: boolean[] = [];
   if (body.shopView !== undefined) results.push(await setSiteSetting("shop_view", body.shopView as ShopView));
-  if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(sanitizeBioProfile(body.bioProfile))));
+  if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(await mergeBioProfileSave(body.bioProfile))));
   // Exe: local SQLite alone is NOT saved — site_settings is outside the
   // incremental merge, and pgExec used to swallow Neon failures, so the
   // editor said "Đã lưu" while web/showcase kept the old colour. Save
@@ -8705,6 +8739,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/storage/servers") {
       await handleServersUsage(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/storage/sync-log") {
+      await handleSyncLog(req, res);
       return;
     }
 
