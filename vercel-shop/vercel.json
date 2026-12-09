@@ -1,6 +1,9 @@
 {
   "buildCommand": "node build.mjs",
   "outputDirectory": "public",
+  "git": {
+    "deploymentEnabled": false
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
