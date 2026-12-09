@@ -100,3 +100,14 @@ sâu: mọi trạng thái, tiến độ, lỗi đều hiện rõ trên thẻ d�
 - Còn treo: kênh TikTok chỉ hiện 2 video công khai (12 video/157.903 view
   ngày 05-12) — chờ Khieme xác nhận có ẩn/xóa video không; quyết định gói
   Render (Starter 7$/tháng để hết ngủ, hoặc giữ Free).
+
+## 8. Chuẩn chuyển cảnh Story (chốt 2026-12-09)
+
+Từ 10 video mẫu (mỗi mẫu 10 cảnh), Khieme chọn 3 loại: **Crossfade**,
+**Circle Open**, **Fade Through Black**. Mix trong cùng một video theo
+khối 10 cảnh luân phiên lặp lại (10 cảnh đầu Crossfade → 10 cảnh tiếp
+Circle Open → 10 cảnh tiếp Fade Through Black → lặp lại). Tốc độ chuyển
+cảnh nhanh hay chậm tùy nội dung từng đoạn. Không zoom ra/vào luân phiên
+gây rung mỏi mắt. Quy tắc này được server gắn vào mọi payload giao việc
+`story_production` (`transitionRule` trong `src/api.ts`) để Muse luôn
+nhận được khi giao việc.
