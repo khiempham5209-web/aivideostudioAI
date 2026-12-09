@@ -7438,6 +7438,8 @@ async function handleDesktopSelfUpdate(req: IncomingMessage, res: ServerResponse
 // local receive-config endpoint cross-origin — narrows who can push config
 // into a locally running instance to "pages this app itself serves".
 const DESKTOP_PROVISION_ALLOWED_ORIGINS = new Set([
+  "https://www.hukiai258.com",
+  "https://hukiai258.com",
   "https://videostudioai-iota.vercel.app",
   PRODUCTION_BACKEND_URL,
 ]);

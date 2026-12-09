@@ -15390,8 +15390,11 @@
 
       function openDesktopConnectPage() {
         const port = location.port || "8787";
-        const productionUrl = "https://videostudioai-iota.vercel.app";
-        window.open(`${productionUrl}/?desktopProvision=1&port=${encodeURIComponent(port)}`, "_blank");
+        // Main web domain (vercel.json rewrites /minan/app_studio to the
+        // backend's index). The old *.vercel.app domain is now behind Vercel
+        // login protection, so opening it showed a Vercel sign-in page.
+        const productionUrl = "https://www.hukiai258.com/minan/app_studio";
+        window.open(`${productionUrl}?desktopProvision=1&port=${encodeURIComponent(port)}`, "_blank");
       }
 
       async function requestAppRefresh() {
