@@ -13189,8 +13189,9 @@
         return cfg;
       }
       const PART_STATUS = {
-        todo: { label: "Chưa làm", bg: "#6b7280", fg: "#fff" },
-        doing: { label: "Đang làm", bg: "#2563eb", fg: "#fff" },
+        todo: { label: "Đang xử lý", bg: "#6b7280", fg: "#fff" },
+        doing: { label: "Đang xử lý", bg: "#2563eb", fg: "#fff" },
+        cancelled: { label: "Đã hủy", bg: "#374151", fg: "#fff" },
         waiting: { label: "Chờ duyệt", bg: "#f59e0b", fg: "#1f2937" },
         done: { label: "Xong", bg: "#16a34a", fg: "#fff" },
         error: { label: "Lỗi", bg: "#dc2626", fg: "#fff" },
@@ -13697,7 +13698,7 @@
             : (def.key === "voice" && project.voiceAsset ? [project.voiceAsset] : []);
           // Bảng cột phần việc gọn (mẫu duyệt 2026-12-09): header căn
           // giữa, mỗi phần 1 hàng gọn, bấm hàng mở chi tiết. Xem/chép ở
-          // cột Xem, Làm lại ở cột Trạng thái.
+          // cột Kết quả, Trạng thái chỉ tag, Làm lại/Hủy icon ở cột Thao tác (mẫu 2).
           const firstFile = deliveredFiles[0] || null;
           const contentHtml = firstFile
             ? `<span class="tiny" title="${escapeHtml(firstFile.fileName || "file")}" style="font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(firstFile.fileName || "file")}${deliveredFiles.length > 1 ? ` <span style="font-weight:400;">+${deliveredFiles.length - 1} bản</span>` : ""}</span>`
@@ -13722,9 +13723,10 @@
               <td style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${previewHtml}</td>
-              <td style="padding:7px 6px;white-space:nowrap;">${partStatusPill(part.status)} <button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại phần này" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span>Làm lại</span></button></td>
+              <td style="padding:7px 6px;text-align:center;white-space:nowrap;">${partStatusPill(part.status)}</td>
+              <td style="padding:7px 6px;text-align:center;white-space:nowrap;"><button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
-            </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="6" style="padding:8px 6px;">${detailHtml}</td></tr>`;
+            </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="7" style="padding:8px 6px;">${detailHtml}</td></tr>`;
         }).join("");
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
         const wcBlock = kind === "content" ? `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
@@ -13745,8 +13747,8 @@
             </span></div>
             <div class="panel-body field-stack">
               <div style="overflow-x:auto;"><table style="width:100%;min-width:900px;border-collapse:collapse;font-size:13px;table-layout:fixed;">
-                <colgroup><col style="width:18%"><col style="width:30%"><col style="width:10%"><col style="width:12%"><col style="width:20%"><col style="width:10%"></colgroup>
-                <thead><tr style="color:var(--muted,#94a3b8);text-align:center;"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung</th><th style="padding:8px 6px;">Tải xuống</th><th style="padding:8px 6px;">Kết quả</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Log</th></tr></thead>
+                <colgroup><col style="width:16%"><col style="width:26%"><col style="width:10%"><col style="width:11%"><col style="width:13%"><col style="width:14%"><col style="width:10%"></colgroup>
+                <thead><tr style="color:var(--muted,#94a3b8);text-align:center;"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung</th><th style="padding:8px 6px;">Tải xuống</th><th style="padding:8px 6px;">Kết quả</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Thao tác</th><th style="padding:8px 6px;">Log</th></tr></thead>
                 <tbody>${rows}</tbody>
               </table></div>
               ${chotBlockHtml(kind, project, parts)}
@@ -13973,6 +13975,27 @@
         box.querySelectorAll("[data-part-redo]").forEach((btn) => btn.addEventListener("click", async () => {
           try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partRedo]: { status: "todo", note: "" } } }) }); toast("Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
           catch (err) { showError(err); }
+        }));
+        box.querySelectorAll("[data-part-cancel]").forEach((btn) => btn.addEventListener("click", async () => {
+          if (!confirm("Hủy phần này? Job đang chạy của phần này (nếu có) sẽ bị dừng.")) return;
+          btn.disabled = true;
+          try {
+            const pid = btn.dataset.project;
+            // Hủy job thật đang chạy nếu có: voice (activeJobs) / render video.
+            const jobIds = new Set();
+            if (state.activeJobs && state.activeJobs[pid]) jobIds.add(state.activeJobs[pid]);
+            try {
+              const jobsData = await api("/api/render-jobs");
+              (jobsData.jobs || []).filter((j) => j.project_id === pid && ["queued", "running"].includes(j.status)).forEach((j) => jobIds.add(j.id));
+            } catch { /* không đọc được job thì vẫn đặt trạng thái hủy */ }
+            for (const jid of jobIds) {
+              try { await api(`/api/render-jobs/${jid}/cancel`, { method: "POST" }); } catch { /* job có thể vừa xong */ }
+              if (state.activeJobs) for (const [p2, j2] of Object.entries(state.activeJobs)) if (j2 === jid) delete state.activeJobs[p2];
+            }
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partCancel]: { status: "cancelled", note: "Đã hủy" } } }) });
+            toast("Đã hủy phần này.");
+            await loadProductionProjects();
+          } catch (err) { showError(err); btn.disabled = false; }
         }));
         box.querySelectorAll("[data-pull-part-files]").forEach((btn) => btn.addEventListener("click", async () => {
           btn.disabled = true;
