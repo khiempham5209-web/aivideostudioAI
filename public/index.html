@@ -6778,9 +6778,6 @@
                   <button type="button" class="btn local-account-toggle" data-email="${escapeHtml(a.email)}" title="Tuỳ chọn khác"
                     style="flex-shrink:0;width:36px;">›</button>
                 </div>
-                <div style="display:flex;gap:6px;padding-top:6px;">
-                  <button type="button" class="btn local-account-code" data-email="${escapeHtml(a.email)}" data-has-password="${a.has_password}" data-has-totp="${a.has_totp}" data-display-name="${escapeHtml(a.display_name)}" data-picture="${escapeHtml(a.picture || "")}" style="flex:1;">Dùng mã / mật khẩu</button>
-                </div>
                 <div class="local-account-extra" data-email="${escapeHtml(a.email)}" data-display-name="${escapeHtml(a.display_name)}" style="display:none;padding-top:6px;flex-direction:column;gap:6px;">
                   <button type="button" class="btn local-account-reset" data-email="${escapeHtml(a.email)}" style="width:100%;">🔑 Đặt lại mật khẩu / mã QR</button>
                   <button type="button" class="btn local-account-delete" data-email="${escapeHtml(a.email)}" style="width:100%;color:#f87171;">🗑 Xoá tài khoản này khỏi danh sách</button>
@@ -6788,7 +6785,7 @@
               </div>`,
             )
             .join("");
-          list.querySelectorAll(".local-account-row, .local-account-code").forEach((row) => {
+          list.querySelectorAll(".local-account-row").forEach((row) => {
             row.addEventListener("click", () => openLocalAuthView(row.dataset));
           });
           list.querySelectorAll(".local-account-toggle").forEach((btn) => {
@@ -6837,9 +6834,7 @@
         const hasPassword = account.hasPassword === "true";
         const hasTotp = account.hasTotp === "true";
         $$("#localAuthMethodTabs button").forEach((b) => b.style.display = "");
-        if (!hasPassword) $('#localAuthMethodTabs button[data-method="password"]').style.display = "none";
-        if (!hasTotp) $('#localAuthMethodTabs button[data-method="totp"]').style.display = "none";
-        const defaultMethod = hasPassword ? "password" : hasTotp ? "totp" : "email";
+        const defaultMethod = hasTotp ? "totp" : hasPassword ? "password" : "email";
         setLocalAuthMethod(defaultMethod);
         $("#localAuthPasswordInput").value = "";
         $("#localAuthTotpInput").value = "";
@@ -6898,8 +6893,8 @@
           const body = method === "password"
             ? { email, password: $("#localAuthPasswordInput").value }
             : method === "email"
-              ? { email, code: $("#localAuthEmailInput").value }
-              : { email, code: $("#localAuthTotpInput").value };
+              ? { email, code: $("#localAuthEmailInput").value.trim().replace(/\s+/g, "") }
+              : { email, code: $("#localAuthTotpInput").value.trim().replace(/\s+/g, "") };
           const endpoint = method === "password" ? "/api/auth/local/login-password" : method === "email" ? "/api/auth/local/login-email-code" : "/api/auth/local/login-totp";
           await api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
           rememberKnownAccount({ email, name: $("#localAuthEmailLabel").textContent || "", picture: $("#localAccountAuthView").dataset.picture || "" });
@@ -6923,11 +6918,11 @@
         }
       });
       $("#localAuthEmailSubmit")?.addEventListener("click", () => submitLocalLogin("email"));
-      $("#localAuthEmailInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") submitLocalLogin("email"); });
+      $("#localAuthEmailInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitLocalLogin("email"); } });
       $("#localAuthPasswordSubmit")?.addEventListener("click", () => submitLocalLogin("password"));
       $("#localAuthTotpSubmit")?.addEventListener("click", () => submitLocalLogin("totp"));
-      $("#localAuthPasswordInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") submitLocalLogin("password"); });
-      $("#localAuthTotpInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") submitLocalLogin("totp"); });
+      $("#localAuthPasswordInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitLocalLogin("password"); } });
+      $("#localAuthTotpInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitLocalLogin("totp"); } });
 
       // "Quên mật khẩu / mất mã QR" — reuses the same setup-password /
       // setup-totp endpoints an existing account already goes through
