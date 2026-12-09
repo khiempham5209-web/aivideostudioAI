@@ -6982,7 +6982,7 @@ async function handleListLocalAccounts(req: IncomingMessage, res: ServerResponse
   const emails = [...new Set(raw.map((e) => String(e ?? "").trim().toLowerCase()).filter((e) => e && isAllowedEmail(e)))].slice(0, 10);
   // Pull auth identity first: after a redeploy the local SQLite may not
   // have local_auth yet, and has_totp=false would hide the QR tab.
-  await mergeBridgeTablesFromPostgres({ tables: ["users", "local_auth"] }).catch((e) => console.error("Auth merge failed:", e instanceof Error ? e.message : String(e)));
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["users", "local_auth"] }).catch((e) => console.error("Auth merge failed:", e instanceof Error ? e.message : String(e)));
   sendJson(res, 200, { ok: true, accounts: listLocalAuthAccounts(emails) });
 }
 
@@ -7070,7 +7070,7 @@ async function handleLocalLoginPassword(req: IncomingMessage, res: ServerRespons
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   const password = String((body as { password?: unknown }).password ?? "");
-  await mergeBridgeTablesFromPostgres({ tables: ["users", "local_auth"] }).catch(() => {});
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["users", "local_auth"] }).catch(() => {});
   const auth = getLocalAuth(email);
   if (!auth || !verifyPassword(password, auth.password_hash)) {
     sendJson(res, 401, { error: "Sai email hoặc mật khẩu" });
@@ -7085,7 +7085,7 @@ async function handleLocalLoginTotp(req: IncomingMessage, res: ServerResponse) {
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   const code = String((body as { code?: unknown }).code ?? "");
-  await mergeBridgeTablesFromPostgres({ tables: ["users", "local_auth"] }).catch(() => {});
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["users", "local_auth"] }).catch(() => {});
   const auth = getLocalAuth(email);
   if (!auth || !auth.totp_secret || !verifyTotpCode(auth.totp_secret, code)) {
     sendJson(res, 401, { error: "Mã xác thực không đúng" });
@@ -7122,6 +7122,7 @@ async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerRespons
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   if (!email || !isAllowedEmail(email)) { sendJson(res, 403, { error: "Email này không được phép dùng app" }); return; }
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["login_email_codes"] }).catch(() => {});
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) { sendJson(res, 503, { error: "Chưa cấu hình gửi email trên server (thiếu RESEND_API_KEY). Dùng mã Authenticator hoặc mật khẩu." }); return; }
   const existing = getLoginEmailCode(email);
@@ -7160,6 +7161,7 @@ async function handleVerifyLoginEmailCode(req: IncomingMessage, res: ServerRespo
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   const code = String((body as { code?: unknown }).code ?? "").trim().replace(/\s+/g, "");
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["login_email_codes", "users"] }).catch(() => {});
   const record = getLoginEmailCode(email);
   if (!record || new Date(record.expires_at).getTime() < Date.now()) {
     if (record) deleteLoginEmailCode(email);
