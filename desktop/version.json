@@ -1,5 +1,5 @@
 {
   "version": "1.3.0",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Dang nhap: phien 30 ngay tren may, gop phien giua cac may, giu avatar, chon tai khoan Google; tab QR luon hien, Enter de gui, ma Gmail khong mat khi server khoi dong lai; dang nhap ten mien moi giong ten mien cu. Mat khau: tao mat khau, quen mat khau qua ma email, bat buoc doi, email xac nhan. Dung luong: do that Render + Vercel qua API. Dong bo Neon dong cua so trung lap; bang phan viec gon hon."
+  "notes": "Dang nhap: phien 30 ngay tren may, gop phien giua cac may, giu avatar, chon tai khoan Google; tab QR luon hien, Enter de gui, ma Gmail khong mat khi server khoi dong lai; dang nhap ten mien moi giong ten mien cu. Mat khau: tao mat khau, quen mat khau qua ma email, bat buoc doi, email xac nhan. Dung luong: do that Render + Vercel qua API. Exe lay so do Render + Vercel tu server web (key chi nam tren server). Dong bo Neon dong cua so trung lap; bang phan viec gon hon."
 }
