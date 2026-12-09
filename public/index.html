@@ -13717,13 +13717,35 @@
             return `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 10px 6px 0;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;">👁 Xem</a><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" title="Tải xuống" aria-label="Tải xuống" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↓</a>${f.assetId ? `<button class="btn" type="button" data-part-file-delete="${def.key}" data-project="${project.id}" data-asset="${f.assetId}" data-name="${escapeHtml(f.fileName || "file")}" title="Xóa bản này" style="color:#dc2626;">🗑 Xóa</button>` : ""}</span>`;
           }).join("");
           const detailHtml = `${part.note ? `<div class="tiny" style="margin-bottom:6px;color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}</div>` : ""}${detailFiles}${part.text ? `<textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea>` : ""}`;
-          const logHtml = part.updatedAt ? `<span class="tiny" style="color:var(--muted,#94a3b8);white-space:nowrap;">${formatDateTime(part.updatedAt)}</span>` : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
+          // Mẫu A chốt 2026-12-09: tiến trình nằm ngay dưới tag Đang xử lý,
+          // hàng tự giãn theo nội dung, không cắt chữ.
+          const job = project.latestJob && ["queued", "running"].includes(project.latestJob.status) ? project.latestJob : null;
+          const jobForPart = job && ((def.key === "voice" && !job.video_path) || (def.key === "video" && job.video_path)) ? job : null;
+          const pctRaw = part.progress ?? part.percent ?? jobForPart?.progress;
+          const pct = pctRaw == null || pctRaw === "" ? null : Math.max(0, Math.min(100, Math.round(Number(pctRaw))));
+          const doneN = part.doneCount ?? part.scenesDone ?? part.done;
+          const totalN = part.totalCount ?? part.scenesTotal ?? part.total;
+          let etaSec = part.etaSec ?? part.etaSeconds;
+          if ((etaSec == null) && jobForPart?.started_at && pct > 2 && pct < 100) {
+            const elapsed = (Date.now() - new Date(jobForPart.started_at).getTime()) / 1000;
+            if (elapsed > 0) etaSec = Math.round(elapsed * (100 - pct) / pct);
+          }
+          const etaText = etaSec == null || etaSec === "" ? "" : (Number(etaSec) >= 60 ? `còn ~${Math.ceil(Number(etaSec) / 60)} phút` : `còn ~${Math.max(1, Math.round(Number(etaSec)))} giây`);
+          const progressBits = [
+            pct != null && Number.isFinite(pct) ? `${pct}%` : "",
+            doneN != null && totalN != null ? `${doneN}/${totalN}` : "",
+            etaText,
+            part.progressNote || jobForPart?.current_step || "",
+          ].filter(Boolean);
+          const progressHtml = ["todo", "doing"].includes(part.status) && progressBits.length
+            ? `<div class="tiny" style="margin-top:4px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;color:var(--muted,#94a3b8);">${escapeHtml(progressBits.join(" · "))}</div>` : "";
+          const logHtml = part.updatedAt ? `<span class="tiny" style="color:var(--muted,#94a3b8);white-space:normal;overflow-wrap:anywhere;">${formatDateTime(part.updatedAt)}</span>` : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
           return `<tr data-part-row="${def.key}" style="vertical-align:middle;cursor:pointer;">
               <td style="padding:7px 6px;font-weight:600;white-space:nowrap;">${def.label}${def.key === "thumbnail" ? ` <span class="tiny" style="color:var(--muted,#94a3b8);font-weight:400;">${projectAspect(project)} · ${thumbnailSizeFor(projectAspect(project))}</span>` : ""}</td>
               <td style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${previewHtml}</td>
-              <td style="padding:7px 6px;text-align:center;white-space:nowrap;">${partStatusPill(part.status)}</td>
+              <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${partStatusPill(part.status)}${progressHtml}</td>
               <td style="padding:7px 6px;text-align:center;white-space:nowrap;"><button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
             </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="7" style="padding:8px 6px;">${detailHtml}</td></tr>`;
@@ -13747,7 +13769,7 @@
             </span></div>
             <div class="panel-body field-stack">
               <div style="overflow-x:auto;"><table style="width:100%;min-width:900px;border-collapse:collapse;font-size:13px;table-layout:fixed;">
-                <colgroup><col style="width:16%"><col style="width:26%"><col style="width:10%"><col style="width:11%"><col style="width:13%"><col style="width:14%"><col style="width:10%"></colgroup>
+                <colgroup><col style="width:14%"><col style="width:24%"><col style="width:10%"><col style="width:10%"><col style="width:18%"><col style="width:12%"><col style="width:12%"></colgroup>
                 <thead><tr style="color:var(--muted,#94a3b8);text-align:center;"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung</th><th style="padding:8px 6px;">Tải xuống</th><th style="padding:8px 6px;">Kết quả</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Thao tác</th><th style="padding:8px 6px;">Log</th></tr></thead>
                 <tbody>${rows}</tbody>
               </table></div>
