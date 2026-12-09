@@ -532,7 +532,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS device_tokens (
     token TEXT PRIMARY KEY,
     email TEXT NOT NULL,
+    device_id TEXT,
     created_at TEXT NOT NULL,
+    updated_at TEXT,
     FOREIGN KEY(email) REFERENCES users(email)
   );
 
@@ -909,6 +911,8 @@ for (const statement of [
   "ALTER TABLE login_email_codes ADD COLUMN updated_at TEXT",
   "ALTER TABLE sessions ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE login_email_codes ADD COLUMN purpose TEXT NOT NULL DEFAULT 'login'",
+  "ALTER TABLE device_tokens ADD COLUMN device_id TEXT",
+  "ALTER TABLE device_tokens ADD COLUMN updated_at TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_link TEXT",
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_size REAL NOT NULL DEFAULT 16",
@@ -1036,6 +1040,17 @@ db.exec(`
 `);
 try { db.exec("ALTER TABLE assets ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
 db.exec("UPDATE assets SET updated_at = created_at WHERE updated_at IS NULL");
+try { db.exec("ALTER TABLE device_tokens ADD COLUMN device_id TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE device_tokens ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
+db.exec("UPDATE device_tokens SET updated_at = created_at WHERE updated_at IS NULL");
+try {
+  // One fixed token per (account, machine). Legacy rows have device_id
+  // NULL and stay outside the index until that machine re-provisions
+  // and adopts its current token (see getOrCreateDeviceToken).
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_device_tokens_email_device ON device_tokens(email, device_id) WHERE device_id IS NOT NULL");
+} catch (error) {
+  console.error("device_tokens unique index failed (duplicate bound tokens?):", error instanceof Error ? error.message : String(error));
+}
 
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_timeline_tracks_project_id_order ON timeline_tracks(project_id, track_order);
@@ -1217,12 +1232,19 @@ async function initPostgresMirror() {
     { label: "login_email_codes.updated_at", sql: `ALTER TABLE login_email_codes ADD COLUMN IF NOT EXISTS updated_at TEXT` },
     { label: "sessions.must_change_password", sql: `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS must_change_password INTEGER NOT NULL DEFAULT 0` },
     { label: "login_email_codes.purpose", sql: `ALTER TABLE login_email_codes ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'login'` },
+    { label: "device_tokens.device_id", sql: `ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS device_id TEXT` },
+    { label: "device_tokens.updated_at", sql: `ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS updated_at TEXT` },
+    { label: "device_tokens.updated_at.backfill", sql: `UPDATE device_tokens SET updated_at = created_at WHERE updated_at IS NULL` },
+    { label: "idx_device_tokens_email_device", sql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_device_tokens_email_device ON device_tokens(email, device_id) WHERE device_id IS NOT NULL` },
+    { label: "idx_device_tokens_updated_at", sql: `CREATE INDEX IF NOT EXISTS idx_device_tokens_updated_at ON device_tokens(updated_at)` },
     {
       label: "device_tokens",
       sql: `CREATE TABLE IF NOT EXISTS device_tokens (
         token TEXT PRIMARY KEY,
         email TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        device_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT
       )`,
     },
     {
@@ -1913,6 +1935,11 @@ const MERGE_TABLE_STAMPS: Record<string, string> = {
   users: "updated_at",
   local_auth: "updated_at",
   login_email_codes: "updated_at",
+  // Device tokens merge too (2026-12-09): one fixed token per machine
+  // must be findable after a Render redeploy (reuse, not re-mint) and
+  // a per-machine revoke/delete must reach every backend. Rows are
+  // tiny; incremental pull only moves changed tokens.
+  device_tokens: "updated_at",
 };
 export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
 
@@ -2120,7 +2147,7 @@ export async function loadPostgresIntoSqlite() {
  * never travel through Postgres — the exe holds the full local copy,
  * the server is the light cloud that says what exists and how far each
  * job got, so the same account on two PCs sees the same projects,
- * timeline, render/voice job status and settings. device_tokens stays local; users/local_auth/sessions merge
+ * timeline, render/voice job status and settings. device_tokens/users/local_auth/sessions merge
  * incrementally (2026-12-09) so logins and the QR/Authenticator tab
  * survive redeploys/reboots.
  */
@@ -2192,8 +2219,9 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   const pool = pgPool;
   if (!pool) return;
   lastMergeAt = new Date().toISOString();
-  // devices: machine registry metadata (no auth material, unlike
-  // device_tokens which stays unmerged). notifications + chat read
+  // devices: machine registry metadata. device_tokens merge so the
+  // one fixed token per machine survives redeploys and revoke deletes
+  // propagate. notifications + chat read
   // markers: read state follows the account. tiktok_connections: OAuth
   // token row merged so every owner machine sees the same state.
   const tables = (onlyTables?.length ? onlyTables : (Object.keys(MERGE_TABLE_STAMPS) as MergeTable[])).filter(
@@ -2210,7 +2238,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       // full pull, then the watermark is seeded. Legacy assets rows may
       // have NULL updated_at — COALESCE to created_at so they are not
       // invisible forever.
-      const stampExpr = table === "assets" || table === "sessions" || table === "login_email_codes" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
+      const stampExpr = table === "assets" || table === "sessions" || table === "login_email_codes" || table === "device_tokens" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
       const where = watermark ? watermarkWhere(stampExpr, watermark) : null;
       const rows = where
         ? ((await pool.query(`SELECT * FROM ${table} WHERE ${where.sql}`, [where.param])).rows as DbRow[])
@@ -3154,7 +3182,7 @@ export function canonicalDeviceId(ownerEmail: string, deviceId: string, platform
  * Data/settings/projects are untouched. Returns null when the
  * device does not belong to this account.
  */
-export function revokeDevice(ownerEmail: string, deviceId: string): { device: DeviceRecord; sessionsDeleted: number } | null {
+export function revokeDevice(ownerEmail: string, deviceId: string): { device: DeviceRecord; sessionsDeleted: number; tokensDeleted: number } | null {
   const existing = getDevice(ownerEmail, deviceId);
   if (!existing) return null;
   const now = nowIso();
@@ -3164,7 +3192,14 @@ export function revokeDevice(ownerEmail: string, deviceId: string): { device: De
   mirrorUpsert("devices", device as unknown as DbRow, "id");
   const result = db.prepare("DELETE FROM sessions WHERE email = ? AND device_id = ?").run(ownerEmail, deviceId);
   mirrorDelete("sessions", { email: ownerEmail, device_id: deviceId });
-  return { device, sessionsDeleted: Number(result.changes ?? 0) };
+  // Cut this machine's fixed device token too: config sync, the push
+  // channel and provider-usage proxy all authenticate with it, so a
+  // remote logout that left it alive would not cut the machine off.
+  // Other machines' tokens are untouched. Reconnecting that machine
+  // (authenticated handshake) mints its one replacement token.
+  const tokenResult = db.prepare("DELETE FROM device_tokens WHERE email = ? AND device_id = ?").run(ownerEmail, deviceId);
+  mirrorDelete("device_tokens", { email: ownerEmail, device_id: deviceId });
+  return { device, sessionsDeleted: Number(result.changes ?? 0), tokensDeleted: Number(tokenResult.changes ?? 0) };
 }
 
 /** Bind the caller's session to the device it just registered from,
@@ -4713,42 +4748,98 @@ export function deleteSession(sessionId: string) {
   mirrorDelete("sessions", { id: sessionId });
 }
 
-export function createDeviceToken(email: string): string {
+interface DeviceTokenRow { token: string; email: string; device_id: string | null; created_at: string; updated_at: string | null }
+
+function deleteDeviceTokenRows(tokens: string[]): void {
+  for (const token of tokens) {
+    db.prepare("DELETE FROM device_tokens WHERE token = ?").run(token);
+    mirrorDelete("device_tokens", { token });
+  }
+}
+
+/**
+ * ONE fixed device token per (account, machine), reused on every
+ * re-provision/handshake instead of minting a new row each time (the
+ * table used to grow by one row per connect, forever, on Neon).
+ *
+ * - deviceId is the exe's stable machine id (exe-<hash>); the unique
+ *   index on (email, device_id) enforces one row per machine.
+ * - currentTokenFingerprint is sha256 of the token the exe already
+ *   holds in .env.local (never the token itself): a legacy row minted
+ *   before device_id existed is ADOPTED (bound to this machine, same
+ *   token value) instead of orphaned. Legacy rows belonging to other
+ *   machines are left alone until those machines re-provision and
+ *   adopt theirs — deleting them blind would cut off a machine that
+ *   is still using its token for config sync / push.
+ * - Duplicate bound rows (should not exist; index + this cleanup) are
+ *   pruned keeping the newest.
+ * - A token issued at/before the machine's remote-logout stamp is
+ *   dead: it is deleted and replaced once, here, during the
+ *   authenticated handshake. Revoke itself also deletes the row.
+ */
+export function getOrCreateDeviceToken(email: string, deviceId?: string | null, currentTokenFingerprint?: string | null): string {
+  const cleanDeviceId = typeof deviceId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(deviceId.trim()) ? deviceId.trim() : null;
+  const fingerprint = typeof currentTokenFingerprint === "string" && /^[a-f0-9]{64}$/i.test(currentTokenFingerprint.trim())
+    ? currentTokenFingerprint.trim().toLowerCase() : null;
+  const revokedAt = cleanDeviceId ? getDevice(email, cleanDeviceId)?.revoked_at ?? null : null;
+  const now = nowIso();
+
+  if (cleanDeviceId) {
+    const bound = db.prepare(
+      "SELECT * FROM device_tokens WHERE email = ? AND device_id = ? ORDER BY created_at DESC",
+    ).all(email, cleanDeviceId) as DeviceTokenRow[];
+    if (bound.length) {
+      const [keep, ...dupes] = bound;
+      if (dupes.length) deleteDeviceTokenRows(dupes.map((r) => r.token));
+      if (!revokedAt || keep.created_at > revokedAt) {
+        db.prepare("UPDATE device_tokens SET updated_at = ? WHERE token = ?").run(now, keep.token);
+        mirrorUpsert("device_tokens", { ...keep, updated_at: now } as unknown as DbRow, "token");
+        return keep.token;
+      }
+      deleteDeviceTokenRows([keep.token]);
+    }
+  }
+
+  if (fingerprint) {
+    const legacy = db.prepare(
+      "SELECT * FROM device_tokens WHERE email = ? AND device_id IS NULL ORDER BY created_at DESC",
+    ).all(email) as DeviceTokenRow[];
+    const match = legacy.find((r) => createHash("sha256").update(r.token).digest("hex") === fingerprint);
+    if (match) {
+      if (revokedAt && match.created_at <= revokedAt) {
+        deleteDeviceTokenRows([match.token]);
+      } else if (cleanDeviceId) {
+        db.prepare("UPDATE device_tokens SET device_id = ?, updated_at = ? WHERE token = ?").run(cleanDeviceId, now, match.token);
+        mirrorUpsert("device_tokens", { ...match, device_id: cleanDeviceId, updated_at: now } as unknown as DbRow, "token");
+        return match.token;
+      } else {
+        return match.token;
+      }
+    }
+  }
+
   // Grants full config/secret access on presentation alone (no session/
   // password check) — needs real cryptographic strength, unlike the
   // Date.now()+Math.random() id() helper used for ordinary record ids.
   const token = randomBytes(32).toString("hex");
-  const created = nowIso();
-  db.prepare("INSERT INTO device_tokens (token, email, created_at) VALUES (?, ?, ?)").run(token, email, created);
-  mirrorUpsert("device_tokens", { token, email, created_at: created } as unknown as DbRow, "token");
+  db.prepare("INSERT INTO device_tokens (token, email, device_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(token, email, cleanDeviceId, now, now);
+  mirrorUpsert("device_tokens", { token, email, device_id: cleanDeviceId, created_at: now, updated_at: now } as unknown as DbRow, "token");
   return token;
 }
 
 export function getDeviceTokenEmail(token: string): string | undefined {
-  const row = db.prepare("SELECT email FROM device_tokens WHERE token = ?").get(token) as { email: string } | undefined;
-  return row?.email;
-}
-
-// The incremental boot merge (by design) never pulls device_tokens, so a
-// token issued before a Render redeploy can be missing from the server's
-// local DB afterwards. Instead of reloading the table at boot, look up
-// only the ONE unknown token in Postgres, on demand, and cache it locally.
-// Server only; a token that is not found costs one tiny query per request.
-export async function resolveDeviceTokenEmail(token: string): Promise<string | undefined> {
-  if (!token) return undefined;
-  const local = getDeviceTokenEmail(token);
-  if (local) return local;
-  const env = process.env.APP_ENV ?? process.env.NODE_ENV ?? "development";
-  const pool = pgPool;
-  if (env !== "production" || !pool) return undefined;
-  try {
-    const row = (await pool.query("SELECT email, created_at FROM device_tokens WHERE token = $1 LIMIT 1", [token])).rows[0] as { email?: string; created_at?: string } | undefined;
-    if (!row?.email) return undefined;
-    db.prepare("INSERT OR IGNORE INTO device_tokens (token, email, created_at) VALUES (?, ?, ?)").run(token, row.email, String(row.created_at ?? nowIso()));
-    return row.email;
-  } catch {
-    return undefined;
+  const row = db.prepare("SELECT * FROM device_tokens WHERE token = ?").get(token) as DeviceTokenRow | undefined;
+  if (!row) return undefined;
+  // Belt-and-braces with revokeDevice's delete: a token bound to a
+  // machine that was remotely logged out after it was issued is dead
+  // even if the delete has not merged to this backend yet. A token
+  // minted after the stamp (fresh authenticated handshake) is valid.
+  if (row.device_id) {
+    const revokedAt = getDevice(row.email, row.device_id)?.revoked_at ?? null;
+    if (revokedAt && row.created_at <= revokedAt) return undefined;
   }
+  return row.email;
 }
 
 export function getStats(ownerEmail: string) {
