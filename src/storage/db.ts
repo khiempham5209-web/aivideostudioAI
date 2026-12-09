@@ -1828,7 +1828,7 @@ export function getPgWriteHealth() {
 
 const PG_WRITE_TIMEOUT_MS = 30_000;
 
-async function pgExec(sql: string, params: unknown[] = []) {
+async function pgExec(sql: string, params: unknown[] = []): Promise<boolean> {
   const pool = pgPool;
   if (!pool) {
     pgSkippedNoPoolCount++;
@@ -1840,8 +1840,9 @@ async function pgExec(sql: string, params: unknown[] = []) {
           "Data is only in local SQLite and will NOT reach the server/other machines until this is fixed.",
       );
     }
-    return;
+    return false;
   }
+  let succeeded = false;
   pgWriteQueue = pgWriteQueue
     .then(async () => {
       // Retry transient failures before giving up: Neon cold starts and
@@ -1867,6 +1868,7 @@ async function pgExec(sql: string, params: unknown[] = []) {
             ),
           ]);
           pgWriteSuccessCount++;
+          succeeded = true;
           return;
         } catch (error) {
           lastError = error;
@@ -1884,6 +1886,7 @@ async function pgExec(sql: string, params: unknown[] = []) {
       console.warn("Postgres mirror write failed:", pgLastWriteError);
     });
   await pgWriteQueue;
+  return succeeded;
 }
 
 function mirrorUpsert(table: string, row: DbRow, conflictKey: string) {
@@ -2646,14 +2649,14 @@ export async function getSiteSetting(key: string): Promise<string | null> {
   return row?.value ?? null;
 }
 
-export async function setSiteSetting(key: string, value: string): Promise<void> {
+export async function setSiteSetting(key: string, value: string): Promise<boolean> {
   const updatedAt = nowIso();
   db.prepare(
     "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
   ).run(key, value, updatedAt);
   // Awaited (unlike most mirror writes) so the static-site rebuild that the
   // caller triggers right after reads the new value, not the old one.
-  await pgExec(
+  return pgExec(
     "INSERT INTO site_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at",
     [key, value, updatedAt],
   );
