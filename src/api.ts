@@ -5021,6 +5021,22 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key | aff_script | story_production)" });
     return;
   }
+  // Story transition standard (owner chốt 2026-12-09 from 10 samples):
+  // Crossfade / Circle Open / Fade Through Black mixed in repeating
+  // blocks of 10 scenes, speed by content. Injected server-side into
+  // every story_production payload so Muse always receives the rule,
+  // whichever client filed the delegation.
+  if (kind === "story_production") {
+    const payload = (body.payload && typeof body.payload === "object" ? body.payload : {}) as Record<string, unknown>;
+    payload.transitionRule = {
+      transitions: ["crossfade", "circle-open", "fade-through-black"],
+      pattern: "blocks-of-10-scenes-repeating",
+      blockSizeScenes: 10,
+      speed: "by-content",
+      note: "Chuyển cảnh Story chuẩn: Crossfade, Circle Open, Fade Through Black mix nhau theo khối 10 cảnh luân phiên lặp lại (10 cảnh đầu Crossfade, 10 cảnh tiếp Circle Open, 10 cảnh tiếp Fade Through Black, rồi lặp lại). Tốc độ chuyển cảnh nhanh hay chậm tùy nội dung từng đoạn. Không zoom ra/vào luân phiên gây rung mỏi mắt.",
+    };
+    body.payload = payload;
+  }
   // Dedupe: the same filing sent twice in quick succession — the owner
   // re-pressing while the free server wakes and the app looks frozen —
   // must create ONE request, not twins (hit live 2026-12-07: 3 identical
