@@ -1181,28 +1181,44 @@
       renderHighlights();
       document.getElementById("highlightSection").style.display = allProducts.length ? "" : "none";
     }
-    // Shop settings (layout, colours, show name/price, links) are read LIVE
-    // after the snapshot renders: saving them no longer triggers a Vercel
-    // rebuild, so products.json may carry older settings. Re-render only if
-    // they differ; a slow/asleep backend just leaves the snapshot showing.
-    function refreshLiveShopSettings(snapshotView, snapshotProfile) {
-      fetch("/api/public/shop-settings", { cache: "no-store", signal: AbortSignal.timeout(15000) })
-        .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-        .then((live) => {
-          if (!live || !live.ok) return;
-          const same = live.shopView === snapshotView && JSON.stringify(live.bioProfile ?? null) === JSON.stringify(snapshotProfile ?? null);
-          if (!same) renderShop(live.shopView, live.bioProfile);
-        })
-        .catch(() => {});
+    // Shop settings (layout, colours, show name/price, links) are read LIVE:
+    // saving them no longer triggers a Vercel rebuild, so products.json may
+    // carry older settings. To avoid flashing the old look, the first render
+    // waits briefly for the live answer (fetched in parallel with the
+    // snapshot), else uses the last live settings this browser saw, else the
+    // snapshot; a late live answer still re-renders if it differs. A slow or
+    // asleep backend never blocks the page beyond LIVE_WAIT_MS.
+    const LIVE_WAIT_MS = 1200;
+    const LIVE_CACHE_KEY = "hukiShopSettings";
+    const settingsKey = (v, p) => JSON.stringify([v ?? null, p ?? null]);
+    let renderedKey = null;
+    function renderShopOnce(shopView, profile) {
+      const key = settingsKey(shopView, profile);
+      if (key === renderedKey) return;
+      renderedKey = key;
+      renderShop(shopView, profile);
+    }
+    const liveSettings = fetch("/api/public/shop-settings", { cache: "no-store", signal: AbortSignal.timeout(15000) })
+      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then((live) => {
+        if (!live || !live.ok) return null;
+        try { localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify({ shopView: live.shopView, bioProfile: live.bioProfile })); } catch {}
+        return live;
+      })
+      .catch(() => null);
+    function cachedSettings() {
+      try { return JSON.parse(localStorage.getItem(LIVE_CACHE_KEY) || "null"); } catch { return null; }
     }
 
     fetch("/products.json")
       .then((r) => { if (!r.ok) throw new Error("no static snapshot"); return r.json(); })
       .catch(() => fetch("/api/public/products").then((r) => r.json()))
-      .then((data) => {
+      .then(async (data) => {
         allProducts = data.products || [];
-        renderShop(data.shopView, data.bioProfile);
-        refreshLiveShopSettings(data.shopView, data.bioProfile);
+        const early = await Promise.race([liveSettings, new Promise((r) => setTimeout(() => r(undefined), LIVE_WAIT_MS))]);
+        const first = early || cachedSettings() || data;
+        renderShopOnce(first.shopView, first.bioProfile);
+        if (early === undefined) liveSettings.then((live) => { if (live) renderShopOnce(live.shopView, live.bioProfile); });
       })
       .catch(() => {
         const msg = '<div class="empty" style="grid-column:1/-1;">Không tải được danh sách, thử lại sau.</div>';
