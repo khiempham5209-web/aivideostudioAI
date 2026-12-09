@@ -174,6 +174,7 @@ export interface SessionRecord {
    *  (remote logout). NULL = not bound yet (fresh login, or a session
    *  from before device binding existed). */
   device_id: string | null;
+  updated_at: string;
 }
 
 export interface UserSettingsRecord {
@@ -492,6 +493,7 @@ db.exec(`
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     device_id TEXT,
+    updated_at TEXT,
     FOREIGN KEY(email) REFERENCES users(email)
   );
 
@@ -985,6 +987,7 @@ for (const statement of [
   "ALTER TABLE devices ADD COLUMN local_ip TEXT",
   "ALTER TABLE devices ADD COLUMN revoked_at TEXT",
   "ALTER TABLE sessions ADD COLUMN device_id TEXT",
+  "ALTER TABLE sessions ADD COLUMN updated_at TEXT",
   "ALTER TABLE user_settings ADD COLUMN notif_sound INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE user_settings ADD COLUMN client_prefs TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_fetch INTEGER NOT NULL DEFAULT 0",
@@ -1178,7 +1181,8 @@ async function initPostgresMirror() {
         email TEXT NOT NULL,
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        device_id TEXT
+        device_id TEXT,
+        updated_at TEXT
       )`,
     },
     {
@@ -1495,6 +1499,7 @@ async function initPostgresMirror() {
     { label: "devices.local_ip", sql: `ALTER TABLE devices ADD COLUMN IF NOT EXISTS local_ip TEXT` },
     { label: "devices.revoked_at", sql: `ALTER TABLE devices ADD COLUMN IF NOT EXISTS revoked_at TEXT` },
     { label: "sessions.device_id", sql: `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device_id TEXT` },
+    { label: "sessions.updated_at", sql: `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS updated_at TEXT` },
     {
       // Unified notifications: light metadata, merged/restored on
       // purpose so read state follows the account across machines.
@@ -1874,6 +1879,18 @@ const MERGE_TABLE_STAMPS: Record<string, string> = {
   notifications: "updated_at",
   chat_read_markers: "updated_at",
   tiktok_connections: "updated_at",
+  // Sessions merge too (2026-12-09): a redeploy/reboot must not log
+  // everyone out — the cookie survives in the browser, so the session
+  // row must be pullable from Neon incrementally, not only via the
+  // full boot restore. Deletes travel as tombstones (deleteSession /
+  // revokeDevice), and the revoked-device guard in getSession stays.
+  sessions: "updated_at",
+  // Auth identity merges too (2026-12-09): local_auth was boot-restore
+  // only, so a Render redeploy with Neon quota exhausted lost the row
+  // locally, has_totp flipped false and the QR/Authenticator tab vanished
+  // though TOTP was enrolled. Incremental merge keeps it present.
+  users: "updated_at",
+  local_auth: "updated_at",
 };
 export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
 
@@ -2081,9 +2098,9 @@ export async function loadPostgresIntoSqlite() {
  * never travel through Postgres — the exe holds the full local copy,
  * the server is the light cloud that says what exists and how far each
  * job got, so the same account on two PCs sees the same projects,
- * timeline, render/voice job status and settings. Auth material
- * (users, local_auth, device_tokens, sessions) is deliberately NOT
- * merged: each side keeps its own, boot restore handles the rest.
+ * timeline, render/voice job status and settings. device_tokens stays local; users/local_auth/sessions merge
+ * incrementally (2026-12-09) so logins and the QR/Authenticator tab
+ * survive redeploys/reboots.
  */
 export interface SyncTransferEntry { id: number; at: string; tables: Array<{ table: string; rows: number; approxBytes: number }>; totalRows: number; approxBytes: number; ok: boolean }
 function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, tombstoneCount: number, ok: boolean) {
@@ -2171,7 +2188,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       // full pull, then the watermark is seeded. Legacy assets rows may
       // have NULL updated_at — COALESCE to created_at so they are not
       // invisible forever.
-      const stampExpr = table === "assets" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
+      const stampExpr = table === "assets" || table === "sessions" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
       const where = watermark ? watermarkWhere(stampExpr, watermark) : null;
       const rows = where
         ? ((await pool.query(`SELECT * FROM ${table} WHERE ${where.sql}`, [where.param])).rows as DbRow[])
@@ -2316,6 +2333,8 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       console.error(`Bridge merge: tombstone apply FAILED. Cause: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  // Prune expired sessions locally so merged-in dead rows do not pile up.
+  try { db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(new Date().toISOString()); } catch { /* table shape guard */ }
   // Advance watermarks only for tables that fetched AND merged cleanly.
   for (const { table, maxStamp } of fetched) {
     if (maxStamp && !mergeFailures.includes(table)) setWatermark(table, maxStamp);
@@ -3108,8 +3127,8 @@ export function canonicalDeviceId(ownerEmail: string, deviceId: string, platform
  * Remote logout: mark the device revoked and delete every session
  * bound to it (local + Postgres). The mark travels to the exe via
  * the devices bridge merge, where getSession() then rejects its
- * bound session on the next request — even if the session row
- * itself never got deleted there (sessions are not merged).
+ * bound session on the next request — even before the session
+ * tombstone merge deletes the row there.
  * Data/settings/projects are untouched. Returns null when the
  * device does not belong to this account.
  */
@@ -3122,7 +3141,7 @@ export function revokeDevice(ownerEmail: string, deviceId: string): { device: De
     .run(device.revoked_at, now, deviceId, ownerEmail);
   mirrorUpsert("devices", device as unknown as DbRow, "id");
   const result = db.prepare("DELETE FROM sessions WHERE email = ? AND device_id = ?").run(ownerEmail, deviceId);
-  void pgExec("DELETE FROM sessions WHERE email = $1 AND device_id = $2", [ownerEmail, deviceId]);
+  mirrorDelete("sessions", { email: ownerEmail, device_id: deviceId });
   return { device, sessionsDeleted: Number(result.changes ?? 0) };
 }
 
@@ -3130,8 +3149,9 @@ export function revokeDevice(ownerEmail: string, deviceId: string): { device: De
  *  so a later remote logout of that device kills exactly this
  *  session. Mirrored to Postgres like the session row itself. */
 export function bindSessionToDevice(sessionId: string, deviceId: string) {
-  db.prepare("UPDATE sessions SET device_id = ? WHERE id = ?").run(deviceId, sessionId);
-  void pgExec("UPDATE sessions SET device_id = $1 WHERE id = $2", [deviceId, sessionId]);
+  const stamp = nowIso();
+  db.prepare("UPDATE sessions SET device_id = ?, updated_at = ? WHERE id = ?").run(deviceId, stamp, sessionId);
+  void pgExec("UPDATE sessions SET device_id = $1, updated_at = $2 WHERE id = $3", [deviceId, stamp, sessionId]);
 }
 
 export interface NotificationRecord {
@@ -4436,7 +4456,9 @@ export function upsertUser(data: { email: string; name: string; picture?: string
   if (existing) {
     db.prepare("UPDATE users SET name = ?, picture = ?, provider = ?, updated_at = ? WHERE email = ?").run(
       data.name,
-      data.picture ?? null,
+      // Never overwrite a real avatar with empty/null (local logins
+      // carry no picture; the Google avatar must survive them).
+      data.picture || existing.picture || null,
       data.provider,
       timestamp,
       data.email,
@@ -4503,38 +4525,15 @@ export function createSession(email: string, ttlDays = 30): SessionRecord {
     expires_at: expires,
     created_at: created,
     device_id: null,
+    updated_at: created,
   };
-  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id) VALUES (?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(
     session.id,
     session.email,
     session.expires_at,
     session.created_at,
     session.device_id,
-  );
-  mirrorUpsert("sessions", session as unknown as DbRow, "id");
-  return session;
-}
-
-/** Local-login session: expires at the next upcoming local midnight instead
- *  of a fixed N-days-from-now TTL, so a user who logs in never gets logged
- *  out mid-day but still gets a fresh daily gate — matches the "don't log
- *  me out constantly, just reset once a day" behavior asked for. */
-export function createMidnightSession(email: string): SessionRecord {
-  const now = new Date();
-  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
-  const session: SessionRecord = {
-    id: id("sess"),
-    email,
-    expires_at: nextMidnight.toISOString(),
-    created_at: nowIso(),
-    device_id: null,
-  };
-  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id) VALUES (?, ?, ?, ?, ?)").run(
-    session.id,
-    session.email,
-    session.expires_at,
-    session.created_at,
-    session.device_id,
+    session.updated_at,
   );
   mirrorUpsert("sessions", session as unknown as DbRow, "id");
   return session;
@@ -4626,7 +4625,7 @@ export function setLocalAuthTotp(email: string, displayName: string, totpSecret:
  *  see the same data again). */
 export function deleteLocalAuth(email: string): boolean {
   const result = db.prepare("DELETE FROM local_auth WHERE email = ?").run(email);
-  if ((result.changes ?? 0) > 0) void pgExec("DELETE FROM local_auth WHERE email = $1", [email]);
+  if ((result.changes ?? 0) > 0) mirrorDelete("local_auth", { email });
   return (result.changes ?? 0) > 0;
 }
 
@@ -4669,7 +4668,9 @@ export function getSession(sessionId: string): (SessionRecord & { name: string; 
 
 export function deleteSession(sessionId: string) {
   db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
-  void pgExec("DELETE FROM sessions WHERE id = $1", [sessionId]);
+  // Tombstone so the incremental merge cannot resurrect a logged-out
+  // session on another backend from its Neon copy.
+  mirrorDelete("sessions", { id: sessionId });
 }
 
 export function createDeviceToken(email: string): string {
