@@ -53,6 +53,7 @@ import {
   listSyncTransferLog,
   syncTransferSummary,
   createSession,
+  clearMustChangePassword,
   listLocalAuthAccounts,
   getLocalAuth,
   setLocalAuthPassword,
@@ -274,6 +275,7 @@ interface AuthUser {
   sessionId: string;
   sessionCreatedAt: string;
   sessionDeviceId: string | null;
+  mustChangePassword: boolean;
 }
 
 function isAllowedEmail(email: string): boolean {
@@ -449,11 +451,15 @@ function currentUser(req: IncomingMessage): AuthUser | null {
   const session = getSession(sessionId);
   if (!session) return null;
   if (!isAllowedEmail(session.email)) return null;
-  return { email: session.email, name: session.name, picture: session.picture, sessionId: session.id, sessionCreatedAt: session.created_at, sessionDeviceId: session.device_id ?? null };
+  return { email: session.email, name: session.name, picture: session.picture, sessionId: session.id, sessionCreatedAt: session.created_at, sessionDeviceId: session.device_id ?? null, mustChangePassword: Boolean(session.must_change_password) };
 }
 
 function requireUser(req: IncomingMessage, res: ServerResponse): AuthUser | null {
   const user = currentUser(req);
+  if (user?.mustChangePassword) {
+    sendJson(res, 403, { error: "Bạn cần đặt mật khẩu mới trước khi tiếp tục", mustChangePassword: true });
+    return null;
+  }
   if (!user) {
     sendJson(res, 401, { error: "Authentication required", loginUrl: "/api/auth/google/start" });
     return null;
@@ -7012,6 +7018,7 @@ async function handleSetupLocalPassword(req: IncomingMessage, res: ServerRespons
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   const password = String((body as { password?: unknown }).password ?? "");
+  const confirm = String((body as { confirmPassword?: unknown }).confirmPassword ?? "");
   const displayName = String((body as { displayName?: unknown }).displayName ?? "").trim() || email.split("@")[0];
   if (!email || !password) {
     sendJson(res, 400, { error: "Thiếu email hoặc mật khẩu" });
@@ -7021,13 +7028,29 @@ async function handleSetupLocalPassword(req: IncomingMessage, res: ServerRespons
     sendJson(res, 400, { error: "Mật khẩu cần ít nhất 6 ký tự" });
     return;
   }
+  if (confirm && confirm !== password) {
+    sendJson(res, 400, { error: "Mật khẩu xác nhận không khớp" });
+    return;
+  }
   if (!isAllowedEmail(email)) {
     sendJson(res, 403, { error: "Email này không được phép dùng app" });
     return;
   }
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["users", "local_auth"] }).catch(() => {});
+  const auth = getLocalAuth(email);
+  const sessionUser = currentUser(req);
+  // Fixed per account: an existing password is never overwritten
+  // unauthenticated — change needs a session (incl. the temporary
+  // reset session) or the forgot-password email-code flow.
+  if (auth?.password_hash && sessionUser?.email !== email) {
+    sendJson(res, 409, { error: "Tài khoản đã có mật khẩu — dùng Quên mật khẩu để đặt lại qua Gmail.", hasPassword: true });
+    return;
+  }
   const existing = getUser(email);
   upsertUser({ email, name: existing?.name || displayName, picture: existing?.picture ?? null, provider: existing?.provider || "local" });
-  setLocalAuthPassword(email, displayName, hashPassword(password));
+  setLocalAuthPassword(email, existing?.name || displayName, hashPassword(password));
+  if (sessionUser?.email === email && sessionUser.mustChangePassword) clearMustChangePassword(sessionUser.sessionId);
+  void sendPasswordChangedEmail(email, auth?.password_hash ? "changed" : "created");
   sendJson(res, 200, { ok: true });
 }
 
@@ -7104,21 +7127,21 @@ async function handleLocalLoginTotp(req: IncomingMessage, res: ServerResponse) {
 function loginCodeHash(email: string, code: string): string {
   return createHash("sha256").update(`${email}:${code}`).digest("hex");
 }
-function loginCodeEmailHtml(name: string, code: string): string {
+function loginCodeEmailHtml(name: string, code: string, purpose: "login" | "reset" = "login"): string {
   const esc = name.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;overflow:hidden;color:#111827">
 <div style="height:6px;background:linear-gradient(90deg,#14b8a6,#0ea5e9,#f59e0b);font-size:0;line-height:0">&nbsp;</div>
 <div style="padding:28px">
 <div style="margin-bottom:22px"><img src="https://www.hukiai258.com/minan/icon-192.png" alt="AI Video Studio" width="48" height="48" style="border-radius:12px;vertical-align:middle"><span style="display:inline-block;vertical-align:middle;margin-left:12px"><span style="display:block;font-weight:700;font-size:16px">AI Video Studio</span><span style="display:block;color:#0f766e;font-size:12.5px;margin-top:2px">hukiai258.com</span></span></div>
-<div style="font-size:17px;font-weight:700;margin-bottom:8px">Xác minh đăng nhập</div>
-<p style="color:#374151;font-size:14px;line-height:1.6;margin:0 0 18px">Chào ${esc},<br>Bạn vừa yêu cầu đăng nhập AI Video Studio. Nhập mã xác minh dưới đây để tiếp tục:</p>
+<div style="font-size:17px;font-weight:700;margin-bottom:8px">${purpose === "reset" ? "Đặt lại mật khẩu" : "Xác minh đăng nhập"}</div>
+<p style="color:#374151;font-size:14px;line-height:1.6;margin:0 0 18px">Chào ${esc},<br>Bạn vừa yêu cầu ${purpose === "reset" ? "đặt lại mật khẩu" : "đăng nhập"} AI Video Studio. Nhập mã xác minh dưới đây để tiếp tục:</p>
 <div style="background:linear-gradient(135deg,#ecfdf5,#eff6ff);border:1px solid #99f6e4;border-radius:14px;padding:18px;text-align:center;font-size:34px;font-weight:800;letter-spacing:10px;color:#0f766e">${code}</div>
 <p style="color:#6b7280;font-size:13px;line-height:1.6;margin:16px 0 0">Mã có hiệu lực trong <b>10 phút</b> và chỉ dùng được một lần. Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là hỗ trợ kỹ thuật. Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email và đổi mật khẩu tài khoản.</p>
 <div style="border-top:1px solid #e5e7eb;margin-top:22px;padding-top:14px;color:#9ca3af;font-size:11.5px;text-align:center">AI Video Studio · Hukiai · Email tự động, vui lòng không trả lời</div>
 </div>
 </div>`;
 }
-async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerResponse) {
+async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerResponse, purpose: "login" | "reset" = "login") {
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   if (!email || !isAllowedEmail(email)) { sendJson(res, 403, { error: "Email này không được phép dùng app" }); return; }
@@ -7130,7 +7153,7 @@ async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerRespons
     sendJson(res, 429, { error: "Vừa gửi mã xong — đợi 1 phút rồi bấm gửi lại." }); return;
   }
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  saveLoginEmailCode(email, loginCodeHash(email, code), new Date(Date.now() + 10 * 60_000).toISOString());
+  saveLoginEmailCode(email, loginCodeHash(email, code), new Date(Date.now() + 10 * 60_000).toISOString(), purpose);
   const user = getUser(email);
   const auth = getLocalAuth(email);
   const name = user?.name || auth?.display_name || email.split("@")[0];
@@ -7139,7 +7162,7 @@ async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerRespons
     const resp = await fetch(process.env.RESEND_API_URL || "https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [email], subject: "Mã đăng nhập AI Video Studio", html: loginCodeEmailHtml(name, code), text: `Chào ${name}, mã đăng nhập AI Video Studio của bạn là ${code}. Mã có hiệu lực trong 10 phút, chỉ dùng một lần. Không chia sẻ mã này với bất kỳ ai.` }),
+      body: JSON.stringify({ from, to: [email], subject: purpose === "reset" ? "Mã đặt lại mật khẩu AI Video Studio" : "Mã đăng nhập AI Video Studio", html: loginCodeEmailHtml(name, code, purpose), text: `Chào ${name}, mã ${purpose === "reset" ? "đặt lại mật khẩu" : "đăng nhập"} AI Video Studio của bạn là ${code}. Mã có hiệu lực trong 10 phút, chỉ dùng một lần. Không chia sẻ mã này với bất kỳ ai.` }),
       signal: AbortSignal.timeout(15000),
     });
     if (!resp.ok) {
@@ -7157,12 +7180,15 @@ async function handleSendLoginEmailCode(req: IncomingMessage, res: ServerRespons
   }
   sendJson(res, 200, { ok: true, message: `Đã gửi mã về ${email}. Kiểm tra hộp thư (kể cả Spam).` });
 }
-async function handleVerifyLoginEmailCode(req: IncomingMessage, res: ServerResponse) {
+async function handleVerifyLoginEmailCode(req: IncomingMessage, res: ServerResponse, purpose: "login" | "reset" = "login") {
   const body = await readJsonBody(req);
   const email = String((body as { email?: unknown }).email ?? "").trim().toLowerCase();
   const code = String((body as { code?: unknown }).code ?? "").trim().replace(/\s+/g, "");
   await mergeBridgeTablesFromPostgres({ force: true, tables: ["login_email_codes", "users"] }).catch(() => {});
   const record = getLoginEmailCode(email);
+  if (record && (record.purpose || "login") !== purpose) {
+    sendJson(res, 401, { error: "Mã này không dùng cho thao tác này — bấm gửi mã mới." }); return;
+  }
   if (!record || new Date(record.expires_at).getTime() < Date.now()) {
     if (record) deleteLoginEmailCode(email);
     sendJson(res, 401, { error: "Mã đã hết hạn — bấm Gửi mã về Gmail để nhận mã mới." }); return;
@@ -7175,9 +7201,65 @@ async function handleVerifyLoginEmailCode(req: IncomingMessage, res: ServerRespo
     sendJson(res, 401, { error: "Mã không đúng — kiểm tra lại email mới nhất." }); return;
   }
   deleteLoginEmailCode(email);
+  if (purpose === "reset") {
+    // Temporary session (30 min): only the change-password endpoint
+    // accepts it; requireUser blocks everything else until the new
+    // password is saved, which clears the flag and extends to 30 days.
+    const temp = createSession(email, 30 / (24 * 60), true);
+    setCookie(res, SESSION_COOKIE, temp.id);
+    sendJson(res, 200, { ok: true, mustChangePassword: true, user: getUser(email) });
+    return;
+  }
   const session = createSession(email); // 30 days, same as Google — no midnight logout
   setCookie(res, SESSION_COOKIE, session.id);
   sendJson(res, 200, { ok: true, user: getUser(email) });
+}
+
+/** Confirmation email after a password is created/changed/reset. */
+async function sendPasswordChangedEmail(email: string, kind: "created" | "changed") {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return;
+  const user = getUser(email);
+  const name = user?.name || email.split("@")[0];
+  const esc = name.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const when = new Date().toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+  const action = kind === "created" ? "đã được tạo" : "đã được thay đổi";
+  try {
+    const resp = await fetch(process.env.RESEND_API_URL || "https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: process.env.RESEND_FROM || "AI Video Studio <onboarding@resend.dev>",
+        to: [email],
+        subject: "Mật khẩu AI Video Studio đã được cập nhật",
+        html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;overflow:hidden;color:#111827"><div style="height:6px;background:linear-gradient(90deg,#14b8a6,#0ea5e9,#f59e0b)">&nbsp;</div><div style="padding:28px"><div style="font-size:17px;font-weight:700;margin-bottom:8px">Mật khẩu ${action}</div><p style="color:#374151;font-size:14px;line-height:1.6;margin:0">Chào ${esc},<br>Mật khẩu app AI Video Studio của tài khoản <b>${email}</b> ${action} lúc ${when}. Mật khẩu này cố định theo tài khoản, dùng cho web và exe.</p><p style="color:#6b7280;font-size:13px;line-height:1.6">Nếu bạn không thực hiện thao tác này, hãy dùng Quên mật khẩu để đặt lại ngay và kiểm tra tài khoản Gmail.</p><div style="border-top:1px solid #e5e7eb;margin-top:22px;padding-top:14px;color:#9ca3af;font-size:11.5px;text-align:center">AI Video Studio · Hukiai · Email tự động, vui lòng không trả lời</div></div></div>`,
+        text: `Chào ${name}, mật khẩu app AI Video Studio của tài khoản ${email} ${action} lúc ${when}. Nếu bạn không thực hiện thao tác này, hãy dùng Quên mật khẩu để đặt lại ngay.`,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!resp.ok) console.error("[password-email] Resend error", resp.status, (await resp.text()).slice(0, 200));
+  } catch (error) {
+    console.error("[password-email] send failed", error);
+  }
+}
+
+/** Change password with a session (normal or temporary reset session):
+ *  new + confirm, save fixed per account, clear forced-change flag,
+ *  confirmation email. */
+async function handleChangePassword(req: IncomingMessage, res: ServerResponse) {
+  const user = currentUser(req);
+  if (!user) { sendJson(res, 401, { error: "Authentication required" }); return; }
+  const body = await readJsonBody(req);
+  const password = String((body as { password?: unknown }).password ?? "");
+  const confirm = String((body as { confirmPassword?: unknown }).confirmPassword ?? "");
+  if (password.length < 6) { sendJson(res, 400, { error: "Mật khẩu cần ít nhất 6 ký tự" }); return; }
+  if (confirm !== password) { sendJson(res, 400, { error: "Mật khẩu xác nhận không khớp" }); return; }
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["users", "local_auth"] }).catch(() => {});
+  const hadPassword = Boolean(getLocalAuth(user.email)?.password_hash);
+  setLocalAuthPassword(user.email, user.name, hashPassword(password));
+  if (user.mustChangePassword) clearMustChangePassword(user.sessionId);
+  void sendPasswordChangedEmail(user.email, hadPassword ? "changed" : "created");
+  sendJson(res, 200, { ok: true, message: "Đã lưu mật khẩu cố định cho tài khoản. Email xác nhận đã được gửi về Gmail." });
 }
 
 interface DesktopVersionInfo {
@@ -7833,6 +7915,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "POST" && url.pathname === "/api/auth/local/login-email-code") {
       await handleVerifyLoginEmailCode(req, res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/local/forgot-password") {
+      await handleSendLoginEmailCode(req, res, "reset");
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/local/verify-reset-code") {
+      await handleVerifyLoginEmailCode(req, res, "reset");
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/local/change-password") {
+      await handleChangePassword(req, res);
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/auth/local/login-totp") {
