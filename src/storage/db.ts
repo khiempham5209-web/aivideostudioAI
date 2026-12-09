@@ -313,6 +313,7 @@ export interface AssetRecord {
   file_size: number;
   duration: number | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 export interface SceneRecord {
@@ -1000,6 +1001,21 @@ for (const statement of [
 }
 
 db.exec(`
+  -- Incremental Neon sync state (2026-12-09): per-table watermark =
+  -- newest updated_at/created_at already pulled from Postgres, so a
+  -- merge only transfers rows changed since then instead of all 15
+  -- tables (~0.6-1MB) on every screen change, which burned the Neon
+  -- free-tier 5GB/month transfer quota. Local only, never mirrored.
+  CREATE TABLE IF NOT EXISTS sync_watermarks (
+    table_name TEXT PRIMARY KEY,
+    watermark TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+`);
+try { db.exec("ALTER TABLE assets ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
+db.exec("UPDATE assets SET updated_at = created_at WHERE updated_at IS NULL");
+
+db.exec(`
   CREATE INDEX IF NOT EXISTS idx_timeline_tracks_project_id_order ON timeline_tracks(project_id, track_order);
   CREATE INDEX IF NOT EXISTS idx_timeline_clips_track_id ON timeline_clips(track_id);
   CREATE INDEX IF NOT EXISTS idx_timeline_clips_project_id ON timeline_clips(project_id);
@@ -1653,6 +1669,22 @@ async function initPostgresMirror() {
     { label: "timeline_tracks.sub_font_family", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_font_family TEXT NOT NULL DEFAULT 'Segoe UI, Arial, sans-serif'` },
     { label: "timeline_tracks.sub_stroke_width", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_stroke_width DOUBLE PRECISION NOT NULL DEFAULT 2` },
     { label: "timeline_tracks.sub_stroke_color", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_stroke_color TEXT NOT NULL DEFAULT '#000000'` },
+    { label: "assets.updated_at", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS updated_at TEXT` },
+    {
+      // Deletion tombstones (2026-12-09): incremental merge can no
+      // longer infer deletes from a full-table pull, so every delete
+      // of a merged row leaves a small tombstone other machines apply
+      // on their next merge. key_json is a predicate ({"id":...} or
+      // {"project_id":...}); rows recreated after deleted_at survive.
+      label: "sync_tombstones",
+      sql: `CREATE TABLE IF NOT EXISTS sync_tombstones (
+        id TEXT PRIMARY KEY,
+        table_name TEXT NOT NULL,
+        key_json TEXT NOT NULL,
+        deleted_at TEXT NOT NULL
+      )`,
+    },
+    { label: "idx_sync_tombstones_deleted", sql: `CREATE INDEX IF NOT EXISTS idx_sync_tombstones_deleted ON sync_tombstones(deleted_at)` },
     { label: "idx_projects_owner_email", sql: `CREATE INDEX IF NOT EXISTS idx_projects_owner_email ON projects(owner_email)` },
     { label: "idx_render_jobs_project_id", sql: `CREATE INDEX IF NOT EXISTS idx_render_jobs_project_id ON render_jobs(project_id)` },
     { label: "idx_assets_project_id", sql: `CREATE INDEX IF NOT EXISTS idx_assets_project_id ON assets(project_id)` },
@@ -1660,6 +1692,11 @@ async function initPostgresMirror() {
     { label: "idx_timeline_tracks_project_id_order", sql: `CREATE INDEX IF NOT EXISTS idx_timeline_tracks_project_id_order ON timeline_tracks(project_id, track_order)` },
     { label: "idx_timeline_clips_track_id", sql: `CREATE INDEX IF NOT EXISTS idx_timeline_clips_track_id ON timeline_clips(track_id)` },
     { label: "idx_timeline_clips_project_id", sql: `CREATE INDEX IF NOT EXISTS idx_timeline_clips_project_id ON timeline_clips(project_id)` },
+    ...["claude_requests","projects","products","scenes","timeline_tracks","timeline_clips","render_jobs","video_gen_jobs","user_settings","devices","notifications","chat_read_markers","tiktok_connections","assets"].map((t) => ({
+      label: `idx_${t}_updated_at`,
+      sql: `CREATE INDEX IF NOT EXISTS idx_${t}_updated_at ON ${t}(updated_at)`,
+    })),
+    { label: "idx_channel_snapshots_created_at", sql: `CREATE INDEX IF NOT EXISTS idx_channel_snapshots_created_at ON channel_snapshots(created_at)` },
   ];
 
   pgSchemaStepFailures = [];
@@ -1711,6 +1748,7 @@ export async function deletePostgresProductsById(ids: string[]): Promise<number>
   if (!pool || ids.length === 0) return 0;
   const placeholders = ids.map((_, i) => `$${i + 1}`).join(",");
   const result = await pool.query(`DELETE FROM products WHERE id IN (${placeholders})`, ids);
+  mirrorDeleteIds("products", ids);
   return result.rowCount ?? 0;
 }
 
@@ -1802,10 +1840,91 @@ function mirrorUpsert(table: string, row: DbRow, conflictKey: string) {
   );
 }
 
+
+/** Tables merged incrementally from Postgres, with the timestamp column
+ *  used as the pull watermark. channel_snapshots is append-only, so
+ *  created_at is its change stamp; every other table carries updated_at
+ *  (assets gained one 2026-12-09 for exactly this). */
+const MERGE_TABLE_STAMPS: Record<string, string> = {
+  claude_requests: "updated_at",
+  projects: "updated_at",
+  products: "updated_at",
+  scenes: "updated_at",
+  channel_snapshots: "created_at",
+  assets: "updated_at",
+  timeline_tracks: "updated_at",
+  timeline_clips: "updated_at",
+  render_jobs: "updated_at",
+  video_gen_jobs: "updated_at",
+  user_settings: "updated_at",
+  devices: "updated_at",
+  notifications: "updated_at",
+  chat_read_markers: "updated_at",
+  tiktok_connections: "updated_at",
+};
+export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
+
+/** Overlap re-pulled behind each watermark: covers rows whose mirror-up
+ *  landed late and small clock skew between machines. Re-merged rows are
+ *  idempotent and the local-newer check protects in-flight local writes,
+ *  so the overlap costs a few KB, never correctness. */
+const MERGE_OVERLAP_MS = 5 * 60 * 1000;
+
+function getWatermark(table: string): string | null {
+  const row = db.prepare("SELECT watermark FROM sync_watermarks WHERE table_name = ?").get(table) as { watermark: string } | undefined;
+  return row?.watermark ?? null;
+}
+function setWatermark(table: string, watermark: string) {
+  const current = getWatermark(table);
+  if (current && current >= watermark) return;
+  db.prepare(
+    "INSERT INTO sync_watermarks (table_name, watermark, updated_at) VALUES (?, ?, ?) ON CONFLICT(table_name) DO UPDATE SET watermark = excluded.watermark, updated_at = excluded.updated_at",
+  ).run(table, watermark, new Date().toISOString());
+}
+function watermarkFloor(watermark: string): string {
+  const t = Date.parse(watermark);
+  return Number.isNaN(t) ? watermark : new Date(t - MERGE_OVERLAP_MS).toISOString();
+}
+
+/** Mirror a delete to Postgres AND leave a tombstone so other machines
+ *  delete their local copy on the next incremental merge (a full pull
+ *  used to imply deletes by absence; an incremental pull cannot).
+ *  key is a predicate object, e.g. { id } or { project_id }. Rows
+ *  recreated after the delete stamp survive tombstone application. */
+function mirrorDelete(table: string, key: Record<string, string>) {
+  const cols = Object.keys(key);
+  const where = cols.map((c, i) => `"${c}" = $${i + 1}`).join(" AND ");
+  void pgExec(`DELETE FROM ${table} WHERE ${where}`, cols.map((c) => key[c]));
+  if (!(table in MERGE_TABLE_STAMPS)) return;
+  const deletedAt = new Date().toISOString();
+  void pgExec(
+    "INSERT INTO sync_tombstones (id, table_name, key_json, deleted_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+    [`tomb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`, table, JSON.stringify(key), deletedAt],
+  );
+}
+function mirrorDeleteIds(table: string, ids: string[]) {
+  for (const idValue of ids) mirrorDelete(table, { id: idValue });
+}
+
 export async function loadPostgresIntoSqlite() {
   const pool = pgPool;
   if (!pool) return;
   await initPostgresMirror();
+  // Full restore (20 tables, ~1MB+) only when local data is empty (fresh
+  // install / wiped Render disk) or stale (>25 days since last sync,
+  // beyond tombstone retention). A machine with current local data only
+  // needs the incremental merge — Render waking from sleep used to
+  // re-pull everything on every wake, a major Neon transfer burn.
+  const localProjects = (db.prepare("SELECT COUNT(*) AS n FROM projects").get() as { n: number }).n;
+  const localUsers = (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
+  const lastSync = getWatermark("__last_sync__");
+  const staleMs = 25 * 24 * 60 * 60 * 1000;
+  const isStale = !lastSync || Date.now() - Date.parse(lastSync) > staleMs;
+  if ((localProjects > 0 || localUsers > 0) && !isStale && getWatermark("projects")) {
+    console.log("Postgres boot: local data current — incremental merge instead of full restore.");
+    await mergeBridgeTablesFromPostgres({ force: true });
+    return;
+  }
   const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections"] as const;
   // Per-table restore results. A table is only replaced locally when its
   // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
@@ -1891,6 +2010,17 @@ export async function loadPostgresIntoSqlite() {
   if (failedTables.length) {
     console.error(`Postgres mirror restore kept local data for ${failedTables.length} table(s) whose replace failed: ${failedTables.join(", ")}`);
   }
+  for (const [table, stamp] of Object.entries(MERGE_TABLE_STAMPS)) {
+    const entry = (fetched as Record<string, { ok: boolean; rows: DbRow[] }>)[table];
+    if (!entry?.ok) continue;
+    let max = "";
+    for (const row of entry.rows) {
+      const v = row[stamp] != null ? String(row[stamp]) : "";
+      if (v > max) max = v;
+    }
+    if (max) setWatermark(table, max);
+  }
+  setWatermark("__last_sync__", new Date().toISOString());
   console.log(`Postgres metadata mirror enabled (${fetched.projects.ok ? fetched.projects.rows.length : 0} projects loaded).`);
 }
 
@@ -1916,52 +2046,79 @@ export async function loadPostgresIntoSqlite() {
  * merged: each side keeps its own, boot restore handles the rest.
  */
 let mergeInFlight: Promise<void> | null = null;
+let lastMergeStartedAt = 0;
+let trailingMergeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Anti-repeat window for ordinary endpoint-triggered merges. Push
+ *  events (desktop data-changed / notifications-changed) pass force and
+ *  merge immediately, so realtime behavior is unchanged; a throttled
+ *  call schedules one trailing merge so nothing is ever dropped. */
+const MERGE_MIN_INTERVAL_MS = 12_000;
 
-export function mergeBridgeTablesFromPostgres(): Promise<void> {
+export function mergeBridgeTablesFromPostgres(options?: { force?: boolean; tables?: MergeTable[] }): Promise<void> {
   if (!pgPool) return Promise.resolve();
-  // Coalesce: overlapping triggers (bridge reads, chat checks, desktop
-  // events) share ONE running merge instead of stacking full passes.
-  if (mergeInFlight) return mergeInFlight;
-  mergeInFlight = doMergeBridgeTablesFromPostgres().finally(() => {
+  // Coalesce: overlapping triggers share ONE running merge; a trigger
+  // arriving mid-merge schedules a trailing pass so rows written during
+  // the merge are still picked up promptly.
+  if (mergeInFlight) {
+    scheduleTrailingMerge(options);
+    return mergeInFlight;
+  }
+  const sinceLast = Date.now() - lastMergeStartedAt;
+  if (!options?.force && sinceLast < MERGE_MIN_INTERVAL_MS) {
+    scheduleTrailingMerge(options);
+    return Promise.resolve();
+  }
+  lastMergeStartedAt = Date.now();
+  mergeInFlight = doMergeBridgeTablesFromPostgres(options?.tables).finally(() => {
     mergeInFlight = null;
   });
   return mergeInFlight;
 }
 
-async function doMergeBridgeTablesFromPostgres(): Promise<void> {
+function scheduleTrailingMerge(options?: { force?: boolean; tables?: MergeTable[] }) {
+  if (trailingMergeTimer) return;
+  const delay = options?.force ? 250 : Math.max(250, MERGE_MIN_INTERVAL_MS - (Date.now() - lastMergeStartedAt));
+  trailingMergeTimer = setTimeout(() => {
+    trailingMergeTimer = null;
+    void mergeBridgeTablesFromPostgres({ force: true, tables: options?.tables }).catch((error) =>
+      console.error("Bridge trailing merge failed:", error instanceof Error ? error.message : String(error)),
+    );
+  }, delay);
+  trailingMergeTimer.unref?.();
+}
+
+async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
   lastMergeAt = new Date().toISOString();
-  const tables = [
-    "claude_requests",
-    "projects",
-    "products",
-    "scenes",
-    "channel_snapshots",
-    "assets",
-    "timeline_tracks",
-    "timeline_clips",
-    "render_jobs",
-    "video_gen_jobs",
-    "user_settings",
-    // devices: machine registry metadata (name + display scale) —
-    // merged on purpose so every machine sees the others; it carries
-    // no auth material (unlike device_tokens, which stays unmerged).
-    "devices",
-    // notifications + chat read markers: read state must follow the
-    // account — reading on one machine clears badges on the others.
-    "notifications",
-    "chat_read_markers",
-    // tiktok_connections: OAuth token row (secret, server-side only)
-    // merged so every owner machine sees the same connected state and
-    // a token refreshed on the web backend reaches the exe.
-    "tiktok_connections",
-  ] as const;
-  const fetched: Array<{ table: string; rows: DbRow[] }> = [];
+  // devices: machine registry metadata (no auth material, unlike
+  // device_tokens which stays unmerged). notifications + chat read
+  // markers: read state follows the account. tiktok_connections: OAuth
+  // token row merged so every owner machine sees the same state.
+  const tables = (onlyTables?.length ? onlyTables : (Object.keys(MERGE_TABLE_STAMPS) as MergeTable[])).filter(
+    (t) => t in MERGE_TABLE_STAMPS,
+  );
+  const fetched: Array<{ table: string; rows: DbRow[]; maxStamp: string }> = [];
   const fetchFailures: string[] = [];
   for (const table of tables) {
+    const stamp = MERGE_TABLE_STAMPS[table];
+    const watermark = getWatermark(table);
     try {
-      fetched.push({ table, rows: (await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[] });
+      // Incremental pull: only rows changed since the watermark (minus
+      // overlap). No watermark yet (first merge after upgrade) = one
+      // full pull, then the watermark is seeded. Legacy assets rows may
+      // have NULL updated_at — COALESCE to created_at so they are not
+      // invisible forever.
+      const stampExpr = table === "assets" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
+      const rows = watermark
+        ? ((await pool.query(`SELECT * FROM ${table} WHERE ${stampExpr} >= $1`, [watermarkFloor(watermark)])).rows as DbRow[])
+        : ((await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[]);
+      let maxStamp = watermark ?? "";
+      for (const row of rows) {
+        const v = row[stamp] != null ? String(row[stamp]) : row.created_at != null ? String(row.created_at) : "";
+        if (v > maxStamp) maxStamp = v;
+      }
+      fetched.push({ table, rows, maxStamp });
     } catch (error) {
       fetchFailures.push(table);
       console.warn(
@@ -1969,6 +2126,20 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
           `Cause: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+  // Deletion tombstones since their own watermark.
+  let tombstones: Array<{ table_name: string; key_json: string; deleted_at: string }> = [];
+  let tombstoneMax = getWatermark("__tombstones__") ?? "";
+  try {
+    const wm = getWatermark("__tombstones__");
+    tombstones = wm
+      ? ((await pool.query(`SELECT table_name, key_json, deleted_at FROM sync_tombstones WHERE deleted_at >= $1 ORDER BY deleted_at ASC`, [watermarkFloor(wm)])).rows as typeof tombstones)
+      : ((await pool.query(`SELECT table_name, key_json, deleted_at FROM sync_tombstones ORDER BY deleted_at ASC`)).rows as typeof tombstones);
+    for (const t of tombstones) if (String(t.deleted_at) > tombstoneMax) tombstoneMax = String(t.deleted_at);
+  } catch (error) {
+    // Table may not exist yet on an old Neon schema before init ran —
+    // loud, but never block the row merge.
+    console.warn(`Bridge merge: tombstones unavailable — deletes may lag. Cause: ${error instanceof Error ? error.message : String(error)}`);
   }
   // ALL writes in ONE transaction. The SQLite driver is synchronous, so
   // the previous row-by-row writes outside a transaction froze the event
@@ -2052,6 +2223,41 @@ async function doMergeBridgeTablesFromPostgres(): Promise<void> {
     lastMergeErrorAt = new Date().toISOString();
     throw error;
   }
+  // Apply tombstones AFTER row upserts, in their own transaction, and
+  // only to rows not recreated after the delete stamp.
+  if (tombstones.length) {
+    db.exec("BEGIN");
+    try {
+      for (const t of tombstones) {
+        if (!(t.table_name in MERGE_TABLE_STAMPS)) continue;
+        let key: Record<string, unknown>;
+        try { key = JSON.parse(t.key_json) as Record<string, unknown>; } catch { continue; }
+        const cols = Object.keys(key).filter((c) => /^[a-z_]+$/.test(c));
+        if (!cols.length) continue;
+        const localCols = new Set((db.prepare(`PRAGMA table_info(${t.table_name})`).all() as Array<{ name: string }>).map((c) => c.name));
+        if (!cols.every((c) => localCols.has(c))) continue;
+        const stampCol = MERGE_TABLE_STAMPS[t.table_name];
+        const guard = localCols.has(stampCol)
+          ? localCols.has("created_at")
+            ? ` AND COALESCE(${stampCol}, created_at, '') <= ?`
+            : ` AND COALESCE(${stampCol}, '') <= ?`
+          : "";
+        db.prepare(
+          `DELETE FROM ${t.table_name} WHERE ${cols.map((c) => `${c} = ?`).join(" AND ")}${guard}`,
+        ).run(...cols.map((c) => key[c]), ...(guard ? [String(t.deleted_at)] : []));
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
+      console.error(`Bridge merge: tombstone apply FAILED. Cause: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  // Advance watermarks only for tables that fetched AND merged cleanly.
+  for (const { table, maxStamp } of fetched) {
+    if (maxStamp && !mergeFailures.includes(table)) setWatermark(table, maxStamp);
+  }
+  if (tombstoneMax) setWatermark("__tombstones__", tombstoneMax);
+  setWatermark("__last_sync__", new Date().toISOString());
   const failed = [...fetchFailures, ...mergeFailures];
   if (failed.length) {
     lastMergeError = `tables failed to merge: ${failed.join(", ")}`;
@@ -2253,9 +2459,9 @@ export async function listPublicProductsLive(): Promise<ProductRecord[] | null> 
 }
 
 export function incrementProductClicks(id: string): void {
-  db.prepare("UPDATE products SET landing_clicks = landing_clicks + 1 WHERE id = ?").run(id);
-  const row = db.prepare("SELECT landing_clicks FROM products WHERE id = ?").get(id) as { landing_clicks: number } | undefined;
-  if (row) void pgExec("UPDATE products SET landing_clicks = $1 WHERE id = $2", [row.landing_clicks, id]);
+  db.prepare("UPDATE products SET landing_clicks = landing_clicks + 1, updated_at = ? WHERE id = ?").run(nowIso(), id);
+  const row = db.prepare("SELECT landing_clicks, updated_at FROM products WHERE id = ?").get(id) as { landing_clicks: number; updated_at: string } | undefined;
+  if (row) void pgExec("UPDATE products SET landing_clicks = $1, updated_at = $2 WHERE id = $3", [row.landing_clicks, row.updated_at, id]);
 }
 
 /** Logs one page visit (called from the public shop page on load — see
@@ -2416,7 +2622,7 @@ export function updateProduct(id: string, updates: Partial<Omit<ProductRecord, "
 
 export function deleteProduct(ownerEmail: string, id: string): boolean {
   const result = db.prepare("DELETE FROM products WHERE id = ? AND owner_email = ?").run(id, ownerEmail);
-  if ((result.changes ?? 0) > 0) void pgExec("DELETE FROM products WHERE id = $1", [id]);
+  if ((result.changes ?? 0) > 0) mirrorDelete("products", { id });
   return (result.changes ?? 0) > 0;
 }
 
@@ -2662,7 +2868,7 @@ export function patchTikTokConnection(ownerEmail: string, patch: Partial<Pick<Ti
 export function deleteTikTokConnection(ownerEmail: string): boolean {
   const result = db.prepare("DELETE FROM tiktok_connections WHERE owner_email = ?").run(ownerEmail);
   if (result.changes) {
-    void pgExec("DELETE FROM tiktok_connections WHERE owner_email = $1", [ownerEmail]);
+    mirrorDelete("tiktok_connections", { owner_email: ownerEmail });
   }
   return Boolean(result.changes);
 }
@@ -2717,8 +2923,7 @@ function deleteDeviceRows(ids: string[]): void {
   if (!ids.length) return;
   const placeholders = ids.map(() => "?").join(", ");
   db.prepare(`DELETE FROM devices WHERE id IN (${placeholders})`).run(...ids);
-  const pgPlaceholders = ids.map((_, i) => `$${i + 1}`).join(", ");
-  void pgExec(`DELETE FROM devices WHERE id IN (${pgPlaceholders})`, ids);
+  mirrorDeleteIds("devices", ids);
 }
 
 export function upsertDevice(data: {
@@ -2941,7 +3146,7 @@ function pruneNotifications(ownerEmail: string) {
   const del = db.prepare("DELETE FROM notifications WHERE id = ?");
   for (const row of stale) {
     del.run(row.id);
-    void pgExec("DELETE FROM notifications WHERE id = $1", [row.id]);
+    mirrorDelete("notifications", { id: row.id });
   }
 }
 
@@ -3364,11 +3569,12 @@ export function createAsset(data: {
     file_size: data.fileSize,
     duration: data.duration ?? null,
     created_at: createdAt,
+    updated_at: createdAt,
   };
   db.prepare(`
     INSERT INTO assets
-    (id, project_id, type, file_name, mime_type, file_path, local_path, proxy_path, storage_class, expires_at, trashed_at, local_saved, file_size, duration, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, type, file_name, mime_type, file_path, local_path, proxy_path, storage_class, expires_at, trashed_at, local_saved, file_size, duration, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     asset.id,
     asset.project_id,
@@ -3385,6 +3591,7 @@ export function createAsset(data: {
     asset.file_size,
     asset.duration,
     asset.created_at,
+    asset.updated_at,
   );
   mirrorUpsert("assets", asset as unknown as DbRow, "id");
   return asset;
@@ -3400,13 +3607,14 @@ export function updateAssetStorage(
   if (!current) return undefined;
   db.prepare(`
     UPDATE assets
-    SET storage_class = ?, expires_at = ?, trashed_at = ?, local_saved = ?
+    SET storage_class = ?, expires_at = ?, trashed_at = ?, local_saved = ?, updated_at = ?
     WHERE id = ?
   `).run(
     data.storage_class ?? current.storage_class,
     data.expires_at !== undefined ? data.expires_at : current.expires_at,
     data.trashed_at !== undefined ? data.trashed_at : current.trashed_at,
     data.local_saved ?? current.local_saved,
+    nowIso(),
     assetId,
   );
   const updated = getAsset(assetId);
@@ -3444,9 +3652,9 @@ export function deleteAsset(assetId: string): AssetRecord | undefined {
   const asset = getAsset(assetId);
   if (!asset) return undefined;
   db.prepare("DELETE FROM assets WHERE id = ?").run(assetId);
-  db.prepare("UPDATE scenes SET source_asset_id = NULL WHERE source_asset_id = ?").run(assetId);
-  void pgExec("DELETE FROM assets WHERE id = $1", [assetId]);
-  void pgExec("UPDATE scenes SET source_asset_id = NULL WHERE source_asset_id = $1", [assetId]);
+  db.prepare("UPDATE scenes SET source_asset_id = NULL, updated_at = ? WHERE source_asset_id = ?").run(nowIso(), assetId);
+  mirrorDelete("assets", { id: assetId });
+  void pgExec("UPDATE scenes SET source_asset_id = NULL, updated_at = $1 WHERE source_asset_id = $2", [nowIso(), assetId]);
   deleteClipsForAsset(assetId);
   return asset;
 }
@@ -3457,7 +3665,7 @@ export function replaceProjectScenes(
 ): SceneRecord[] {
   const created = nowIso();
   db.prepare("DELETE FROM scenes WHERE project_id = ?").run(projectId);
-  void pgExec("DELETE FROM scenes WHERE project_id = $1", [projectId]);
+  mirrorDelete("scenes", { project_id: projectId });
   const insert = db.prepare(`
     INSERT INTO scenes
     (id, project_id, scene_key, scene_order, scene_type, voice_text, template_id, source_asset_id, source_start, source_end, visual_query, speaker, created_at, updated_at)
@@ -3579,7 +3787,7 @@ export function deleteScene(sceneId: string): SceneRecord | undefined {
   const current = db.prepare("SELECT * FROM scenes WHERE id = ?").get(sceneId) as SceneRecord | undefined;
   if (!current) return undefined;
   db.prepare("DELETE FROM scenes WHERE id = ?").run(sceneId);
-  void pgExec("DELETE FROM scenes WHERE id = $1", [sceneId]);
+  mirrorDelete("scenes", { id: sceneId });
   const rows = db.prepare("SELECT id FROM scenes WHERE project_id = ? ORDER BY scene_order ASC").all(current.project_id) as Array<{ id: string }>;
   rows.forEach((row, index) => {
     db.prepare("UPDATE scenes SET scene_order = ?, updated_at = ? WHERE id = ?").run(index, nowIso(), row.id);
@@ -3708,7 +3916,7 @@ export function updateTrack(
 }
 
 export function setAssetProxyPath(assetId: string, proxyPath: string): void {
-  db.prepare("UPDATE assets SET proxy_path = ? WHERE id = ?").run(proxyPath, assetId);
+  db.prepare("UPDATE assets SET proxy_path = ?, updated_at = ? WHERE id = ?").run(proxyPath, nowIso(), assetId);
   const row = db.prepare("SELECT * FROM assets WHERE id = ?").get(assetId) as AssetRecord | undefined;
   if (row) mirrorUpsert("assets", row as unknown as DbRow, "id");
 }
@@ -3717,7 +3925,7 @@ export function setAssetProxyPath(assetId: string, proxyPath: string): void {
  *  files delivered through the bridge). /api/files then serves the local
  *  copy on desktop instead of redirecting to R2. */
 export function setAssetLocalPath(assetId: string, localPath: string): void {
-  db.prepare("UPDATE assets SET local_path = ?, local_saved = 1 WHERE id = ?").run(localPath, assetId);
+  db.prepare("UPDATE assets SET local_path = ?, local_saved = 1, updated_at = ? WHERE id = ?").run(localPath, nowIso(), assetId);
   const row = db.prepare("SELECT * FROM assets WHERE id = ?").get(assetId) as AssetRecord | undefined;
   if (row) mirrorUpsert("assets", row as unknown as DbRow, "id");
 }
@@ -3727,8 +3935,8 @@ export function deleteTrack(trackId: string): TimelineTrackRecord | undefined {
   if (!current) return undefined;
   db.prepare("DELETE FROM timeline_clips WHERE track_id = ?").run(trackId);
   db.prepare("DELETE FROM timeline_tracks WHERE id = ?").run(trackId);
-  void pgExec("DELETE FROM timeline_clips WHERE track_id = $1", [trackId]);
-  void pgExec("DELETE FROM timeline_tracks WHERE id = $1", [trackId]);
+  mirrorDelete("timeline_clips", { track_id: trackId });
+  mirrorDelete("timeline_tracks", { id: trackId });
   return current;
 }
 
@@ -3972,13 +4180,13 @@ export function deleteClip(clipId: string): TimelineClipRecord | undefined {
   const current = getClip(clipId);
   if (!current) return undefined;
   db.prepare("DELETE FROM timeline_clips WHERE id = ?").run(clipId);
-  void pgExec("DELETE FROM timeline_clips WHERE id = $1", [clipId]);
+  mirrorDelete("timeline_clips", { id: clipId });
   return current;
 }
 
 export function deleteClipsForAsset(assetId: string) {
   db.prepare("DELETE FROM timeline_clips WHERE source_asset_id = ?").run(assetId);
-  void pgExec("DELETE FROM timeline_clips WHERE source_asset_id = $1", [assetId]);
+  mirrorDelete("timeline_clips", { source_asset_id: assetId });
 }
 
 export function updateProject(projectId: string, data: Partial<Pick<ProjectRecord, "title" | "topic" | "status" | "voice_id" | "voice_name" | "voice_speed" | "voice_pitch" | "voice_volume" | "voice_2_id" | "voice_2_name" | "aspect_ratio" | "target_duration_sec" | "output_path" | "error_message" | "thumbnail_path">>) {
@@ -4032,12 +4240,12 @@ export function deleteProject(projectId: string): AssetRecord[] {
   db.prepare("DELETE FROM assets WHERE project_id = ?").run(projectId);
   db.prepare("DELETE FROM render_jobs WHERE project_id = ?").run(projectId);
   db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
-  void pgExec("DELETE FROM timeline_clips WHERE project_id = $1", [projectId]);
-  void pgExec("DELETE FROM timeline_tracks WHERE project_id = $1", [projectId]);
-  void pgExec("DELETE FROM scenes WHERE project_id = $1", [projectId]);
-  void pgExec("DELETE FROM assets WHERE project_id = $1", [projectId]);
-  void pgExec("DELETE FROM render_jobs WHERE project_id = $1", [projectId]);
-  void pgExec("DELETE FROM projects WHERE id = $1", [projectId]);
+  mirrorDelete("timeline_clips", { project_id: projectId });
+  mirrorDelete("timeline_tracks", { project_id: projectId });
+  mirrorDelete("scenes", { project_id: projectId });
+  mirrorDelete("assets", { project_id: projectId });
+  mirrorDelete("render_jobs", { project_id: projectId });
+  mirrorDelete("projects", { id: projectId });
   return assets;
 }
 
