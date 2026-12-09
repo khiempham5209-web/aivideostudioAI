@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, mkdirSync, openSync, statfsSync } from "node:fs";
+import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -6270,6 +6270,37 @@ async function handleBridgeChatFile(req: IncomingMessage, res: ServerResponse, u
   sendJson(res, 201, { ok: true, filePath: storedPath, link, message: Array.isArray(rows) ? rows[0] : rows });
 }
 
+/** DELETE /api/projects/:id/part-files/:part/:assetId (signed-in owner).
+ *  Removes one delivered file (old draft) from parts_json[part].files,
+ *  deletes its asset row (tombstone sync) and R2 object. Other files stay. */
+async function handleDeletePartFile(req: IncomingMessage, res: ServerResponse, projectId: string, partKey: string, assetId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  if (!BRIDGE_PART_KEYS.includes(partKey)) { sendJson(res, 400, { error: "Phần việc không hợp lệ" }); return; }
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const part = (parts[partKey] && typeof parts[partKey] === "object" ? parts[partKey] : {}) as Record<string, unknown>;
+  const files = Array.isArray(part.files) ? (part.files as Array<Record<string, unknown>>) : [];
+  const target = files.find((f) => f.assetId === assetId);
+  const asset = getAsset(assetId);
+  if (!target && !(asset && asset.project_id === projectId)) { sendJson(res, 404, { error: "File không thuộc phần này của dự án" }); return; }
+  if (asset && asset.project_id !== projectId) { sendJson(res, 403, { error: "File không thuộc dự án này" }); return; }
+  part.files = files.filter((f) => f.assetId !== assetId);
+  parts[partKey] = part;
+  updateProjectParts(projectId, JSON.stringify(parts));
+  const deleted = asset ? deleteAsset(asset.id) : undefined;
+  const filePath = deleted?.file_path || (typeof target?.filePath === "string" ? target.filePath : "");
+  if (filePath.startsWith("r2://")) {
+    try { await deleteR2Object(filePath); }
+    catch (error) { console.warn(`Failed to delete R2 object for part file ${assetId}:`, error); }
+  }
+  emitDesktopDataChanged();
+  sendJson(res, 200, { ok: true, remaining: (part.files as unknown[]).length });
+}
+
 /** Exe pulls Muse's delivered part files from R2 down to this PC:
  *  POST /api/projects/:id/part-files/pull-local (signed-in owner, desktop
  *  only). Files land in storage/projects/<id>/claude-parts/<part>/ and the
@@ -7439,8 +7470,6 @@ async function handleDesktopSelfUpdate(req: IncomingMessage, res: ServerResponse
 // local receive-config endpoint cross-origin — narrows who can push config
 // into a locally running instance to "pages this app itself serves".
 const DESKTOP_PROVISION_ALLOWED_ORIGINS = new Set([
-  "https://www.hukiai258.com",
-  "https://hukiai258.com",
   "https://videostudioai-iota.vercel.app",
   PRODUCTION_BACKEND_URL,
 ]);
@@ -7814,19 +7843,7 @@ async function handleDesktopReceiveConfig(req: IncomingMessage, res: ServerRespo
 
     setTimeout(() => {
       const distEntry = resolve("dist", "api.js");
-      // dotenv never overrides a variable that is already set, and the child
-      // inherits this process's env — which still holds the OLD values
-      // (DEVICE_SYNC_TOKEN above all). Drop every key the new .env.local
-      // defines so the restarted server really loads the new config.
-      const childEnv: NodeJS.ProcessEnv = { ...process.env };
-      for (const key of Object.keys(dotenv.parse(lines))) delete childEnv[key];
-      // Keep writing to logs/server.log like the launcher-started server.
-      let logFd: number | "ignore" = "ignore";
-      try {
-        mkdirSync(resolve("logs"), { recursive: true });
-        logFd = openSync(resolve("logs", "server.log"), "a");
-      } catch {}
-      spawn(process.execPath, [distEntry], { cwd: resolve("."), env: childEnv, detached: true, stdio: ["ignore", logFd, logFd], windowsHide: true }).unref();
+      spawn(process.execPath, [distEntry], { cwd: resolve("."), detached: true, stdio: "ignore", windowsHide: true }).unref();
       process.exit(0);
     }, 1000);
   } catch (error) {
@@ -9839,6 +9856,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+
+    const deletePartFileMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/part-files\/([^/]+)\/([^/]+)$/);
+    if (req.method === "DELETE" && deletePartFileMatch) {
+      await handleDeletePartFile(req, res, deletePartFileMatch[1], deletePartFileMatch[2], deletePartFileMatch[3]);
+      return;
+    }
     const pullPartFilesMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/part-files\/pull-local$/);
     if (req.method === "POST" && pullPartFilesMatch) {
       await handlePullPartFilesLocal(req, res, pullPartFilesMatch[1]);
