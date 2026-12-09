@@ -10113,8 +10113,8 @@
         const audioAssets = projectAudioAssets();
         syncVoiceAudioPreview(audioAssets);
         const currentJob = state.currentJob;
+        const isActiveVoiceJob = currentJob?.status === "running" || currentJob?.status === "queued";
         if ($("#audioJobStatus")) {
-          const isActiveVoiceJob = currentJob?.status === "running" || currentJob?.status === "queued";
           $("#audioJobStatus").innerHTML = isActiveVoiceJob
             ? jobProgressHtml(currentJob, "Đang tạo voice MP3")
             : audioAssets.length
@@ -15390,11 +15390,8 @@
 
       function openDesktopConnectPage() {
         const port = location.port || "8787";
-        // Main web domain (vercel.json rewrites /minan/app_studio to the
-        // backend's index). The old *.vercel.app domain is now behind Vercel
-        // login protection, so opening it showed a Vercel sign-in page.
-        const productionUrl = "https://www.hukiai258.com/minan/app_studio";
-        window.open(`${productionUrl}?desktopProvision=1&port=${encodeURIComponent(port)}`, "_blank");
+        const productionUrl = "https://videostudioai-iota.vercel.app";
+        window.open(`${productionUrl}/?desktopProvision=1&port=${encodeURIComponent(port)}`, "_blank");
       }
 
       async function requestAppRefresh() {
