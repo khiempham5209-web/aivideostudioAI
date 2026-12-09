@@ -175,6 +175,7 @@ export interface SessionRecord {
    *  from before device binding existed). */
   device_id: string | null;
   updated_at: string;
+  must_change_password?: number;
 }
 
 export interface UserSettingsRecord {
@@ -906,6 +907,8 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN speech_normalize INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE users ADD COLUMN google_refresh_token TEXT",
   "ALTER TABLE login_email_codes ADD COLUMN updated_at TEXT",
+  "ALTER TABLE sessions ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE login_email_codes ADD COLUMN purpose TEXT NOT NULL DEFAULT 'login'",
   "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_link TEXT",
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_size REAL NOT NULL DEFAULT 16",
@@ -1212,6 +1215,8 @@ async function initPostgresMirror() {
       )`,
     },
     { label: "login_email_codes.updated_at", sql: `ALTER TABLE login_email_codes ADD COLUMN IF NOT EXISTS updated_at TEXT` },
+    { label: "sessions.must_change_password", sql: `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS must_change_password INTEGER NOT NULL DEFAULT 0` },
+    { label: "login_email_codes.purpose", sql: `ALTER TABLE login_email_codes ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'login'` },
     {
       label: "device_tokens",
       sql: `CREATE TABLE IF NOT EXISTS device_tokens (
@@ -4533,7 +4538,7 @@ export async function getGoogleRefreshTokenLive(email: string): Promise<string |
   }
 }
 
-export function createSession(email: string, ttlDays = 30): SessionRecord {
+export function createSession(email: string, ttlDays = 30, mustChangePassword = false): SessionRecord {
   const created = nowIso();
   const expires = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
   const session: SessionRecord = {
@@ -4543,17 +4548,26 @@ export function createSession(email: string, ttlDays = 30): SessionRecord {
     created_at: created,
     device_id: null,
     updated_at: created,
+    must_change_password: mustChangePassword ? 1 : 0,
   };
-  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO sessions (id, email, expires_at, created_at, device_id, updated_at, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     session.id,
     session.email,
     session.expires_at,
     session.created_at,
     session.device_id,
     session.updated_at,
+    session.must_change_password,
   );
   mirrorUpsert("sessions", session as unknown as DbRow, "id");
   return session;
+}
+
+export function clearMustChangePassword(sessionId: string) {
+  const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  db.prepare("UPDATE sessions SET must_change_password = 0, expires_at = ?, updated_at = ? WHERE id = ?").run(expires, nowIso(), sessionId);
+  const row = db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) as SessionRecord | undefined;
+  if (row) mirrorUpsert("sessions", row as unknown as DbRow, "id");
 }
 
 export interface LocalAuthRecord {
@@ -4646,14 +4660,14 @@ export function deleteLocalAuth(email: string): boolean {
   return (result.changes ?? 0) > 0;
 }
 
-export interface LoginEmailCodeRecord { email: string; code_hash: string; expires_at: string; attempts: number; last_sent_at: string; created_at: string; updated_at: string | null; }
+export interface LoginEmailCodeRecord { email: string; code_hash: string; expires_at: string; attempts: number; last_sent_at: string; created_at: string; updated_at: string | null; purpose?: string; }
 export function getLoginEmailCode(email: string): LoginEmailCodeRecord | undefined {
   return db.prepare("SELECT * FROM login_email_codes WHERE email = ?").get(email) as LoginEmailCodeRecord | undefined;
 }
-export function saveLoginEmailCode(email: string, codeHash: string, expiresAt: string) {
+export function saveLoginEmailCode(email: string, codeHash: string, expiresAt: string, purpose = "login") {
   const ts = nowIso();
-  db.prepare(`INSERT INTO login_email_codes (email, code_hash, expires_at, attempts, last_sent_at, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?)
-    ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0, last_sent_at=excluded.last_sent_at, updated_at=excluded.updated_at`).run(email, codeHash, expiresAt, ts, ts, ts);
+  db.prepare(`INSERT INTO login_email_codes (email, code_hash, expires_at, attempts, last_sent_at, created_at, updated_at, purpose) VALUES (?, ?, ?, 0, ?, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0, last_sent_at=excluded.last_sent_at, updated_at=excluded.updated_at, purpose=excluded.purpose`).run(email, codeHash, expiresAt, ts, ts, ts, purpose);
   const record = getLoginEmailCode(email);
   if (record) mirrorUpsert("login_email_codes", record as unknown as DbRow, "email");
 }
