@@ -1046,20 +1046,56 @@ async function fetchVercelUsage(): Promise<ProviderUsage> {
   }
 }
 
+async function providerUsage(reset: string) {
+  if (!providerUsageCache || Date.now() - providerUsageCache.at > PROVIDER_USAGE_TTL_MS) {
+    const [render, vercel] = await Promise.all([fetchRenderUsage(reset), fetchVercelUsage()]);
+    providerUsageCache = { at: Date.now(), render, vercel };
+  }
+  return providerUsageCache;
+}
+
+/** Production side: exe asks server (which holds RENDER_API_KEY /
+ *  VERCEL_TOKEN) for provider usage; keys never leave the server. */
+async function handleDesktopStorageServers(req: IncomingMessage, res: ServerResponse) {
+  const auth = String(req.headers.authorization ?? "");
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const email = token ? getDeviceTokenEmail(token) : null;
+  if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
+  const now = new Date();
+  const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+  const usage = await providerUsage(reset);
+  sendJson(res, 200, { render: usage.render, vercel: usage.vercel, providerMeasuredAt: new Date(usage.at).toISOString() });
+}
+
 async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
   const now = new Date();
   const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
-  if (!providerUsageCache || Date.now() - providerUsageCache.at > PROVIDER_USAGE_TTL_MS) {
-    const [render, vercel] = await Promise.all([fetchRenderUsage(reset), fetchVercelUsage()]);
-    providerUsageCache = { at: Date.now(), render, vercel };
+  let usage = await providerUsage(reset);
+  // Exe/local backend has no provider keys by design — fetch measured
+  // usage from production with the device token (same pattern as
+  // desktop tiktok-refresh). Neon log stays local.
+  if (!IS_PRODUCTION && (!process.env.RENDER_API_KEY?.trim() || !process.env.VERCEL_TOKEN?.trim())) {
+    const token = process.env.DEVICE_SYNC_TOKEN ?? "";
+    if (token) {
+      try {
+        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/storage-servers`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+        const data = (await resp.json().catch(() => ({}))) as Record<string, any>;
+        if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
+        usage = { at: Date.parse(data.providerMeasuredAt) || Date.now(), render: data.render, vercel: data.vercel };
+      } catch (e) {
+        console.error("[storage] production provider usage fetch failed:", e instanceof Error ? e.message : e);
+        const msg = `Exe chưa lấy được số đo từ server web: ${e instanceof Error ? e.message : String(e)}`;
+        usage = { ...usage, render: { ...usage.render, error: msg }, vercel: { ...usage.vercel, error: msg } };
+      }
+    }
   }
   sendJson(res, 200, {
     neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: 5 * 1024 ** 3, computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
-    render: providerUsageCache.render,
-    vercel: providerUsageCache.vercel,
-    providerMeasuredAt: new Date(providerUsageCache.at).toISOString(),
+    render: usage.render,
+    vercel: usage.vercel,
+    providerMeasuredAt: new Date(usage.at).toISOString(),
   });
 }
 
@@ -7831,6 +7867,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "POST" && url.pathname === "/api/desktop/tiktok-refresh") {
       await handleDesktopTikTokRefresh(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/desktop/storage-servers") {
+      await handleDesktopStorageServers(req, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/desktop/machine-id") {
