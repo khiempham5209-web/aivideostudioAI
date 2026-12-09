@@ -3909,7 +3909,17 @@
           <div class="page-head">
             <div><h2>Quản lý dung lượng</h2><p class="muted">Dung lượng đám mây (R2): đo thật, phân loại, dọn theo quy tắc — chuyển từ Cài đặt sang đây cho gọn.</p></div>
           </div>
-          <div class="panel"><div class="panel-body field-stack" id="r2StorageMount"></div></div>
+          <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+            <button class="btn primary" id="storageTabLog" type="button">📜 Log lịch sử truyền</button>
+            <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button>
+          </div>
+          <div id="storagePaneLog">
+            <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></div><div class="panel-body"><p class="tiny" id="syncLogSummary">Chưa tải.</p><div id="syncLogList" class="tiny" style="max-height:60vh;overflow:auto;"></div></div></div>
+          </div>
+          <div id="storagePaneServers" style="display:none;">
+            <div id="serverUsageCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px;"></div>
+            <div class="panel"><div class="panel-body field-stack" id="r2StorageMount"></div></div>
+          </div>
         </section>
         <section class="page" id="chat-ai">
           <div class="page-head" style="align-items:flex-start;">
@@ -4452,6 +4462,52 @@
               r2LoadUsage(true);
             } catch (e) { if (out) out.textContent = "Dọn thất bại."; }
           });
+
+          async function loadServerUsage() {
+            const mount = $("#serverUsageCards"); if (!mount) return;
+            const card = (title, plan, body, note) => `<div class="panel"><div class="panel-body field-stack"><label>${title}</label><p class="tiny">Gói: <b>${plan}</b></p>${body}<p class="tiny">${note}</p></div></div>`;
+            const bar = (used, limit) => { const pct = limit ? Math.min(100, used / limit * 100) : 0; return `<div style="height:8px;border-radius:6px;background:rgba(127,127,127,.25);overflow:hidden;"><div style="height:100%;width:${pct}%;background:${pct > 90 ? "#ef4444" : pct > 70 ? "#f59e0b" : "#10b981"};"></div></div>`; };
+            try {
+              const [srv, r2, sb] = await Promise.all([
+                api("/api/storage/servers"),
+                api("/api/storage/usage").catch(() => null),
+                api("/api/storage/supabase").catch(() => null),
+              ]);
+              const resetTxt = srv.neon.resetAt ? new Date(srv.neon.resetAt).toLocaleDateString("vi-VN") : "—";
+              mount.innerHTML =
+                card("Neon (dữ liệu app)", srv.neon.plan,
+                  `<p class="tiny">Truyền dữ liệu tháng này (đo từ log app): <b>${r2Fmt(srv.neon.sync.month.approxBytes)}</b> / ${r2Fmt(srv.neon.transferLimitBytes)} · ${srv.neon.sync.month.merges} lần đồng bộ</p>${bar(srv.neon.sync.month.approxBytes, srv.neon.transferLimitBytes)}<p class="tiny">Hôm nay: ${r2Fmt(srv.neon.sync.today.approxBytes)} · ${srv.neon.sync.today.merges} lần · Reset hạn mức: ${resetTxt}</p>`,
+                  srv.neon.note) +
+                card("Cloudflare R2 (file)", "Free 10 GB",
+                  r2 && r2.configured ? `<p class="tiny">Đã dùng <b>${r2Fmt(r2.totalBytes)}</b> / ${r2Fmt(r2.freeTierBytes)} (${r2.percentUsed}%) · ${r2.objectCount} file</p>${bar(r2.totalBytes, r2.freeTierBytes)}` : `<p class="tiny">Chưa cấu hình / chưa quét.</p>`,
+                  "Đo thật bằng quét R2. Chi tiết dọn dẹp ở mục dưới.") +
+                card("Supabase (Chat AI)", "Free 500 MB",
+                  sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}` : `<p class="tiny">Chưa kết nối.</p>`,
+                  "Ước lượng từ nội dung chat, không phải số chính thức của Supabase.") +
+                card("Render (server web)", srv.render.plan, "", srv.render.note) +
+                card("Vercel (trang web)", srv.vercel.plan, "", srv.vercel.note);
+              const sum = $("#syncLogSummary"), list = $("#syncLogList");
+              if (sum) sum.textContent = `Tháng này: ${srv.neon.sync.month.merges} lần đồng bộ, ${srv.neon.sync.month.rows} dòng, ~${r2Fmt(srv.neon.sync.month.approxBytes)}. Hôm nay: ${srv.neon.sync.today.merges} lần, ~${r2Fmt(srv.neon.sync.today.approxBytes)}.`;
+              if (list) list.innerHTML = (srv.neon.log || []).length
+                ? "<table class='table'><thead><tr><th>Thời gian</th><th>Bảng có dữ liệu</th><th>Dòng</th><th>Dung lượng</th><th>Kết quả</th></tr></thead><tbody>" +
+                  srv.neon.log.map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).map((t) => t.table + " (" + t.rows + ")").join(", ") || "— không có gì mới"}</td><td>${e.totalRows}</td><td>${r2Fmt(e.approxBytes)}</td><td>${e.ok ? "✅" : "⚠️ lỗi"}</td></tr>`).join("") + "</tbody></table>"
+                : "Chưa có lần đồng bộ nào được ghi log (log bắt đầu từ bản này).";
+            } catch (e) { mount.innerHTML = "<p class='tiny'>Không tải được số liệu server.</p>"; }
+          }
+          window.loadServerUsage = loadServerUsage;
+          $("#syncLogRefresh")?.addEventListener("click", loadServerUsage);
+          const showStorageTab = (which) => {
+            const logPane = $("#storagePaneLog"), srvPane = $("#storagePaneServers");
+            const logBtn = $("#storageTabLog"), srvBtn = $("#storageTabServers");
+            if (logPane) logPane.style.display = which === "log" ? "" : "none";
+            if (srvPane) srvPane.style.display = which === "servers" ? "" : "none";
+            logBtn?.classList.toggle("primary", which === "log");
+            srvBtn?.classList.toggle("primary", which === "servers");
+            loadServerUsage();
+            if (which === "servers") window.r2LoadUsage?.(false);
+          };
+          $("#storageTabLog")?.addEventListener("click", () => showStorageTab("log"));
+          $("#storageTabServers")?.addEventListener("click", () => showStorageTab("servers"));
           window.r2LoadUsage = r2LoadUsage;
         }
         const r2Link = $("#openStorageManagerLink");
@@ -5255,7 +5311,7 @@
         if (page === "jobs" || page === "outputs") loadJobs().catch(showError);
         if (page === "history") loadHistory().catch(showError);
         if (page === "account") renderAccountInfo();
-        if (page === "storage-manager") window.r2LoadUsage?.(false);
+        if (page === "storage-manager") { window.r2LoadUsage?.(false); window.loadServerUsage?.(); }
         if (page === "chat-ai") { window.renderProcessingSource?.(); window.initChatAi?.().catch(() => {}); }
         if (page === "ai-settings") loadSettingsStatus().catch(showError);
         if (page === "music") renderMusicLibrary();
@@ -6593,6 +6649,42 @@
         } catch {}
       }
 
+      // Picker memory is per-origin localStorage: the account remembered
+      // on the old iota domain is invisible on hukiai258.com (and vice
+      // versa), so the new domain's picker looked empty even though the
+      // same browser had logged in before. Migrate it same-browser via a
+      // hidden iframe on the sibling domain: it only answers to an
+      // allowlisted parent origin and only shares the picker entries
+      // (email/name/avatar) already remembered on THIS device.
+      let pickerProbeStarted = false;
+      function probeSiblingDomainPicker() {
+        if (pickerProbeStarted) return;
+        pickerProbeStarted = true;
+        const siblings = {
+          "www.hukiai258.com": "https://videostudioai-iota.vercel.app",
+          "hukiai258.com": "https://videostudioai-iota.vercel.app",
+          "videostudioai-iota.vercel.app": "https://www.hukiai258.com",
+        };
+        const sibling = siblings[location.hostname];
+        if (!sibling) return;
+        const onMessage = (event) => {
+          if (event.origin !== sibling || event.data?.type !== "avs-known-accounts") return;
+          window.removeEventListener("message", onMessage);
+          const accounts = Array.isArray(event.data.accounts) ? event.data.accounts : [];
+          let migrated = false;
+          for (const a of accounts.slice(0, 10)) {
+            if (a?.email) { rememberKnownAccount(a); migrated = true; }
+          }
+          if (migrated) loadLocalAccounts();
+        };
+        window.addEventListener("message", onMessage);
+        const frame = document.createElement("iframe");
+        frame.style.display = "none";
+        frame.src = `${sibling}/?avsPickerProbe=1`;
+        document.body.appendChild(frame);
+        setTimeout(() => { window.removeEventListener("message", onMessage); frame.remove(); }, 15000);
+      }
+
       async function loadLocalAccounts() {
         const list = $("#localAccountList");
         // Nguồn sự thật là danh sách nhớ trên máy này. Server chỉ bổ
@@ -6600,7 +6692,8 @@
         // đúng các email đó — không bao giờ thêm tài khoản lạ.
         const known = readKnownAccounts();
         if (!known.length) {
-          list.innerHTML = '<p class="tiny muted">Chưa có tài khoản nào — bấm "Thêm tài khoản khác" bên dưới để tạo.</p>';
+          list.innerHTML = '<p class="tiny muted">Chưa có tài khoản nào trên domain này — đang kiểm tra tài khoản đã nhớ ở domain cũ… hoặc bấm "Thêm tài khoản khác" bên dưới.</p>';
+          probeSiblingDomainPicker();
           return;
         }
         try {
@@ -15532,6 +15625,19 @@
       }
 
       (async function boot() {
+        // Sibling-domain picker probe (see probeSiblingDomainPicker):
+        // answer only to allowlisted parent origins, share only the
+        // picker entries remembered on this device, boot nothing else.
+        if (new URLSearchParams(location.search).has("avsPickerProbe")) {
+          const allowedParents = ["https://www.hukiai258.com", "https://hukiai258.com", "https://videostudioai-iota.vercel.app"];
+          for (const parentOrigin of allowedParents) {
+            if (parentOrigin !== location.origin) {
+              window.parent?.postMessage({ type: "avs-known-accounts", accounts: readKnownAccounts() }, parentOrigin);
+            }
+          }
+          dismissBootLoading();
+          return;
+        }
         if (location.protocol === "file:") {
           $("#fileWarning").classList.add("show");
           setServer(false, "Đang mở file://");
@@ -15553,12 +15659,18 @@
           if (handoffMatch) {
             history.replaceState(null, "", location.pathname + location.search);
             try {
-              await apiWithTimeout("/api/auth/handoff", 12000, {
+              const handed = await apiWithTimeout("/api/auth/handoff", 12000, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ code: handoffMatch[1] }),
               });
-            } catch {}
+              // Remember immediately on THIS origin, not only via the
+              // later /api/me boot, so the picker is populated even if
+              // that boot is interrupted.
+              if (handed?.user?.email) rememberKnownAccount(handed.user);
+            } catch (error) {
+              console.warn("[auth] handoff exchange failed:", error);
+            }
           }
           // Retry through the Render boot window (network error / timeout /
           // 502-503-504) behind the "Máy chủ đang khởi động" overlay. A
