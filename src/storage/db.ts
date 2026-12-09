@@ -1885,6 +1885,12 @@ const MERGE_TABLE_STAMPS: Record<string, string> = {
   // full boot restore. Deletes travel as tombstones (deleteSession /
   // revokeDevice), and the revoked-device guard in getSession stays.
   sessions: "updated_at",
+  // Auth identity merges too (2026-12-09): local_auth was boot-restore
+  // only, so a Render redeploy with Neon quota exhausted lost the row
+  // locally, has_totp flipped false and the QR/Authenticator tab vanished
+  // though TOTP was enrolled. Incremental merge keeps it present.
+  users: "updated_at",
+  local_auth: "updated_at",
 };
 export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
 
@@ -2092,10 +2098,9 @@ export async function loadPostgresIntoSqlite() {
  * never travel through Postgres — the exe holds the full local copy,
  * the server is the light cloud that says what exists and how far each
  * job got, so the same account on two PCs sees the same projects,
- * timeline, render/voice job status and settings. Auth material
- * (users, local_auth, device_tokens) is deliberately NOT merged:
- * each side keeps its own, boot restore handles the rest. Sessions
- * ARE merged (2026-12-09) so logins survive redeploys/reboots.
+ * timeline, render/voice job status and settings. device_tokens stays local; users/local_auth/sessions merge
+ * incrementally (2026-12-09) so logins and the QR/Authenticator tab
+ * survive redeploys/reboots.
  */
 export interface SyncTransferEntry { id: number; at: string; tables: Array<{ table: string; rows: number; approxBytes: number }>; totalRows: number; approxBytes: number; ok: boolean }
 function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, tombstoneCount: number, ok: boolean) {
@@ -4620,7 +4625,7 @@ export function setLocalAuthTotp(email: string, displayName: string, totpSecret:
  *  see the same data again). */
 export function deleteLocalAuth(email: string): boolean {
   const result = db.prepare("DELETE FROM local_auth WHERE email = ?").run(email);
-  if ((result.changes ?? 0) > 0) void pgExec("DELETE FROM local_auth WHERE email = $1", [email]);
+  if ((result.changes ?? 0) > 0) mirrorDelete("local_auth", { email });
   return (result.changes ?? 0) > 0;
 }
 
