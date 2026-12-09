@@ -41,6 +41,10 @@
     {
       "source": "/minan/favicon-32.png",
       "destination": "https://aivideostudioaibackend.onrender.com/favicon-32.png"
+    },
+    {
+      "source": "/minan/assets/:path*",
+      "destination": "https://aivideostudioaibackend.onrender.com/assets/:path*"
     }
   ]
 }
