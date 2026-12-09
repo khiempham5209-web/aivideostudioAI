@@ -4510,8 +4510,14 @@
                 card("Supabase (Chat AI)", "Free 500 MB",
                   sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}` : `<p class="tiny">Chưa kết nối.</p>`,
                   "Ước lượng từ nội dung chat, không phải số chính thức của Supabase.") +
-                card("Render (server web)", srv.render.plan, "", srv.render.note) +
-                card("Vercel (trang web)", srv.vercel.plan, "", srv.vercel.note);
+                card("Render (server web)", srv.render.plan,
+                  srv.render.error ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.render.error)}</p>` :
+                  `<p class="tiny">Service: <b>${r2Esc(srv.render.serviceName || "—")}</b>${srv.render.suspended ? " · ⚠️ " + r2Esc(srv.render.suspended) : " · đang chạy"} · ${srv.render.serviceCount} service</p><p class="tiny">Deploy hôm nay: <b>${srv.render.deploysToday}</b> · tháng này: <b>${srv.render.deploysThisMonth}</b>${srv.render.latestDeployAt ? ` · gần nhất ${new Date(srv.render.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.render.latestDeployStatus || "?")})` : ""}</p>${srv.render.deployError ? `<p class="tiny" style="color:#ef4444;">⚠️ Không đọc được deploy: ${r2Esc(srv.render.deployError)}</p>` : ""}`,
+                  srv.render.note) +
+                card("Vercel (trang web)", srv.vercel.plan,
+                  srv.vercel.error ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.vercel.error)}</p>` :
+                  `<p class="tiny">Deployment hôm nay: <b>${srv.vercel.deploymentsToday}</b> / ${srv.vercel.dailyLimit} · tháng này: <b>${srv.vercel.deploymentsThisMonth}</b> (trong ${srv.vercel.deploymentsSampled} lần gần nhất)</p>${bar(srv.vercel.deploymentsToday, srv.vercel.dailyLimit)}<p class="tiny">${srv.vercel.projectCount} dự án: ${r2Esc((srv.vercel.projects || []).join(", "))}${srv.vercel.latestDeployAt ? ` · deploy gần nhất ${new Date(srv.vercel.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.vercel.latestDeployState || "?")})` : ""}</p>`,
+                  srv.vercel.note);
               const sum = $("#syncLogSummary"), list = $("#syncLogList");
               if (sum) sum.textContent = `Tháng này: ${srv.neon.sync.month.merges} lần đồng bộ, ${srv.neon.sync.month.rows} dòng, ~${r2Fmt(srv.neon.sync.month.approxBytes)}. Hôm nay: ${srv.neon.sync.today.merges} lần, ~${r2Fmt(srv.neon.sync.today.approxBytes)}.`;
               if (list) list.innerHTML = (srv.neon.log || []).length
