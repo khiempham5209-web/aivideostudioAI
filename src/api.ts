@@ -969,19 +969,97 @@ async function handleSupabaseStorageUsage(req: IncomingMessage, res: ServerRespo
 }
 
 
+type ProviderUsage = Record<string, unknown>;
+let providerUsageCache: { at: number; render: ProviderUsage; vercel: ProviderUsage } | null = null;
+const PROVIDER_USAGE_TTL_MS = 5 * 60 * 1000;
+
+async function providerFetch(url: string, token: string): Promise<any> {
+  const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+  const text = await resp.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* keep null */ }
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}${data?.message ? ": " + data.message : data?.error?.message ? ": " + data.error.message : ""}`);
+  return data;
+}
+
+async function fetchRenderUsage(reset: string): Promise<ProviderUsage> {
+  const key = process.env.RENDER_API_KEY?.trim();
+  if (!key) return { plan: "Free", source: "manual", configured: false, error: "Chưa có RENDER_API_KEY trên server — thêm trong Render Environment.", note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.", resetAt: reset };
+  try {
+    const servicesRaw = await providerFetch("https://api.render.com/v1/services?limit=100", key);
+    const services = (Array.isArray(servicesRaw) ? servicesRaw : []).map((x: any) => x?.service ?? x).filter(Boolean);
+    const svc = services.find((x: any) => /aivideostudio/i.test(String(x.name || ""))) || services[0];
+    if (!svc) throw new Error("API Render không trả service nào (kiểm tra quyền Services của key).");
+    let deploys: any[] = []; let deployError: string | null = null;
+    try {
+      const d = await providerFetch(`https://api.render.com/v1/services/${encodeURIComponent(svc.id)}/deploys?limit=100`, key);
+      deploys = (Array.isArray(d) ? d : []).map((x: any) => x?.deploy ?? x).filter(Boolean);
+    } catch (e) { deployError = e instanceof Error ? e.message : String(e); }
+    const now = new Date(); const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const times = deploys.map((d: any) => new Date(d.createdAt || d.created_at || 0).getTime()).filter((t: number) => t > 0);
+    const latest = deploys[0] || null;
+    return {
+      plan: svc.serviceDetails?.plan || svc.plan || "Free", source: "render-api", configured: true,
+      serviceName: svc.name, serviceType: svc.type, suspended: svc.suspended || null,
+      serviceCount: services.length,
+      deploysThisMonth: times.filter((t: number) => t >= monthStart).length,
+      deploysToday: times.filter((t: number) => t >= todayStart).length,
+      latestDeployStatus: latest?.status || null, latestDeployAt: latest?.createdAt || latest?.created_at || null,
+      deployError, resetAt: reset,
+      note: "Đo thật qua Render API (service + deploy). Render không công bố giờ instance đã dùng qua API này — số 750 giờ/tháng xem tại Render Dashboard.",
+    };
+  } catch (e) {
+    console.error("[storage] Render API failed:", e instanceof Error ? e.message : e);
+    return { plan: "Free", source: "render-api-error", configured: true, error: `Lỗi Render API: ${e instanceof Error ? e.message : String(e)}`, note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.", resetAt: reset };
+  }
+}
+
+async function fetchVercelUsage(): Promise<ProviderUsage> {
+  const token = process.env.VERCEL_TOKEN?.trim();
+  if (!token) return { plan: "Hobby (Free)", source: "manual", configured: false, error: "Chưa có VERCEL_TOKEN trên server — thêm trong Render Environment.", note: "Giới hạn 100 deployment/ngày.", resetAt: null };
+  try {
+    const projRaw = await providerFetch("https://api.vercel.com/v9/projects?limit=100", token);
+    const projects = Array.isArray(projRaw?.projects) ? projRaw.projects : [];
+    const depRaw = await providerFetch("https://api.vercel.com/v6/deployments?limit=100", token);
+    const deployments = Array.isArray(depRaw?.deployments) ? depRaw.deployments : [];
+    const now = new Date(); const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const times = deployments.map((d: any) => Number(d.createdAt || d.created || 0)).filter((t: number) => t > 0);
+    const latest = deployments[0] || null;
+    return {
+      plan: "Hobby (Free)", source: "vercel-api", configured: true,
+      projectCount: projects.length,
+      projects: projects.map((x: any) => x.name).filter(Boolean).slice(0, 10),
+      deploymentsToday: times.filter((t: number) => t >= todayStart).length,
+      deploymentsThisMonth: times.filter((t: number) => t >= monthStart).length,
+      deploymentsSampled: deployments.length,
+      dailyLimit: 100,
+      latestDeployState: latest?.state || latest?.readyState || null,
+      latestDeployAt: latest ? new Date(Number(latest.createdAt || latest.created)).toISOString() : null,
+      latestProject: latest?.name || null, resetAt: null,
+      note: "Đo thật qua Vercel API (dự án + deployment trong 100 lần gần nhất). Băng thông/usage chi tiết Vercel không mở qua token này — xem tại Vercel Dashboard.",
+    };
+  } catch (e) {
+    console.error("[storage] Vercel API failed:", e instanceof Error ? e.message : e);
+    return { plan: "Hobby (Free)", source: "vercel-api-error", configured: true, error: `Lỗi Vercel API: ${e instanceof Error ? e.message : String(e)}`, note: "Giới hạn 100 deployment/ngày.", resetAt: null };
+  }
+}
+
 async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
   const now = new Date();
   const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
-  // Honest labels: only R2 + Supabase have live measurement in-app.
-  // Neon/Render/Vercel have no usage API wired (no tokens stored), so
-  // plan/limit are the known free tiers and usage is manual/estimated —
-  // except Neon transfer, which we now measure ourselves per merge.
+  if (!providerUsageCache || Date.now() - providerUsageCache.at > PROVIDER_USAGE_TTL_MS) {
+    const [render, vercel] = await Promise.all([fetchRenderUsage(reset), fetchVercelUsage()]);
+    providerUsageCache = { at: Date.now(), render, vercel };
+  }
   sendJson(res, 200, {
     neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: 5 * 1024 ** 3, computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
-    render: { plan: "Free", source: "manual", note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng. Chưa nối API đo — xem tại Render Dashboard.", resetAt: reset },
-    vercel: { plan: "Hobby (Free)", source: "manual", note: "Giới hạn 100 deployment/ngày. Chưa nối API đo — xem tại Vercel Dashboard.", resetAt: null },
+    render: providerUsageCache.render,
+    vercel: providerUsageCache.vercel,
+    providerMeasuredAt: new Date(providerUsageCache.at).toISOString(),
   });
 }
 
