@@ -513,14 +513,16 @@ db.exec(`
   );
 
   -- Email login codes (Resend): hashed 6-digit code, 10-min expiry.
-  -- Local only, never mirrored: request + verify hit the same backend.
+  -- Mirrored to Neon: a redeploy between send and verify must not
+  -- report a fresh code as expired.
   CREATE TABLE IF NOT EXISTS login_email_codes (
     email TEXT PRIMARY KEY,
     code_hash TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_sent_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    updated_at TEXT
   );
 
   -- Long-lived, not a session: lets an already-connected desktop install
@@ -903,6 +905,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN theme_colors TEXT",
   "ALTER TABLE user_settings ADD COLUMN speech_normalize INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE users ADD COLUMN google_refresh_token TEXT",
+  "ALTER TABLE login_email_codes ADD COLUMN updated_at TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_file_id TEXT",
   "ALTER TABLE render_jobs ADD COLUMN drive_link TEXT",
   "ALTER TABLE timeline_clips ADD COLUMN sub_font_size REAL NOT NULL DEFAULT 16",
@@ -1196,6 +1199,19 @@ async function initPostgresMirror() {
         updated_at TEXT NOT NULL
       )`,
     },
+    {
+      label: "login_email_codes",
+      sql: `CREATE TABLE IF NOT EXISTS login_email_codes (
+        email TEXT PRIMARY KEY,
+        code_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_sent_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT
+      )`,
+    },
+    { label: "login_email_codes.updated_at", sql: `ALTER TABLE login_email_codes ADD COLUMN IF NOT EXISTS updated_at TEXT` },
     {
       label: "device_tokens",
       sql: `CREATE TABLE IF NOT EXISTS device_tokens (
@@ -1891,6 +1907,7 @@ const MERGE_TABLE_STAMPS: Record<string, string> = {
   // though TOTP was enrolled. Incremental merge keeps it present.
   users: "updated_at",
   local_auth: "updated_at",
+  login_email_codes: "updated_at",
 };
 export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
 
@@ -2188,7 +2205,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       // full pull, then the watermark is seeded. Legacy assets rows may
       // have NULL updated_at — COALESCE to created_at so they are not
       // invisible forever.
-      const stampExpr = table === "assets" || table === "sessions" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
+      const stampExpr = table === "assets" || table === "sessions" || table === "login_email_codes" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
       const where = watermark ? watermarkWhere(stampExpr, watermark) : null;
       const rows = where
         ? ((await pool.query(`SELECT * FROM ${table} WHERE ${where.sql}`, [where.param])).rows as DbRow[])
@@ -4629,17 +4646,26 @@ export function deleteLocalAuth(email: string): boolean {
   return (result.changes ?? 0) > 0;
 }
 
-export interface LoginEmailCodeRecord { email: string; code_hash: string; expires_at: string; attempts: number; last_sent_at: string; created_at: string; }
+export interface LoginEmailCodeRecord { email: string; code_hash: string; expires_at: string; attempts: number; last_sent_at: string; created_at: string; updated_at: string | null; }
 export function getLoginEmailCode(email: string): LoginEmailCodeRecord | undefined {
   return db.prepare("SELECT * FROM login_email_codes WHERE email = ?").get(email) as LoginEmailCodeRecord | undefined;
 }
 export function saveLoginEmailCode(email: string, codeHash: string, expiresAt: string) {
   const ts = nowIso();
-  db.prepare(`INSERT INTO login_email_codes (email, code_hash, expires_at, attempts, last_sent_at, created_at) VALUES (?, ?, ?, 0, ?, ?)
-    ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0, last_sent_at=excluded.last_sent_at`).run(email, codeHash, expiresAt, ts, ts);
+  db.prepare(`INSERT INTO login_email_codes (email, code_hash, expires_at, attempts, last_sent_at, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0, last_sent_at=excluded.last_sent_at, updated_at=excluded.updated_at`).run(email, codeHash, expiresAt, ts, ts, ts);
+  const record = getLoginEmailCode(email);
+  if (record) mirrorUpsert("login_email_codes", record as unknown as DbRow, "email");
 }
-export function bumpLoginEmailCodeAttempts(email: string) { db.prepare("UPDATE login_email_codes SET attempts = attempts + 1 WHERE email = ?").run(email); }
-export function deleteLoginEmailCode(email: string) { db.prepare("DELETE FROM login_email_codes WHERE email = ?").run(email); }
+export function bumpLoginEmailCodeAttempts(email: string) {
+  db.prepare("UPDATE login_email_codes SET attempts = attempts + 1, updated_at = ? WHERE email = ?").run(nowIso(), email);
+  const record = getLoginEmailCode(email);
+  if (record) mirrorUpsert("login_email_codes", record as unknown as DbRow, "email");
+}
+export function deleteLoginEmailCode(email: string) {
+  const result = db.prepare("DELETE FROM login_email_codes WHERE email = ?").run(email);
+  if ((result.changes ?? 0) > 0) mirrorDelete("login_email_codes", { email });
+}
 
 export function getSession(sessionId: string): (SessionRecord & { name: string; picture: string | null }) | undefined {
   const session = db.prepare(`
