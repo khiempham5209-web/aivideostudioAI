@@ -1702,6 +1702,7 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_auto_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_config TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
+    { label: "sync_log_detail", sql: `CREATE TABLE IF NOT EXISTS sync_log_detail (at TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', tables_json TEXT NOT NULL, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1, warning TEXT, PRIMARY KEY(at, device_id))` },
     { label: "sync_daily_summary", sql: `CREATE TABLE IF NOT EXISTS sync_daily_summary (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', merges INTEGER NOT NULL DEFAULT 0, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id, account_email))` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
@@ -2201,7 +2202,8 @@ function syncAccountEmail(): string {
   } catch { return ""; }
 }
 function localDayKey(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  // Account day is Asia/Saigon on every surface (web server runs UTC).
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 
 function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, tombstoneCount: number, ok: boolean, warning?: string | null) {
@@ -2227,6 +2229,13 @@ function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, to
       .run(day, deviceId, deviceLabel, accountEmail, totalRows, approxBytes, at);
     db.prepare("DELETE FROM sync_daily_summary WHERE day < ?").run(localDayKey(new Date(Date.now() - 35 * 86400_000)));
     const sum = db.prepare("SELECT merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day = ? AND device_id = ? AND account_email = ?").get(day, deviceId, accountEmail) as { merges: number; total_rows: number; approx_bytes: number } | undefined;
+    if (totalRows > 0 || !ok) {
+      void pgExec(
+        `INSERT INTO sync_log_detail (at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (at, device_id) DO NOTHING`,
+        [at, deviceId, deviceLabel, accountEmail, JSON.stringify(tables), totalRows, approxBytes, ok ? 1 : 0, warning ?? null],
+      );
+    }
     if (sum) {
       void pgExec(
         `INSERT INTO sync_daily_summary (day, device_id, device_label, account_email, merges, total_rows, approx_bytes, updated_at)
@@ -2285,6 +2294,8 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
     } catch (e) { console.warn("sync daily summary Neon read failed:", e instanceof Error ? e.message : String(e)); }
   }
   const sums = [...byKey.values()];
+  const allMachines = new Map<string, string>();
+  for (const r of sums) allMachines.set(r.device_id, r.device_label);
   const bucket = (rows: SumRow[]) => {
     const per = new Map<string, { deviceId: string; deviceLabel: string; merges: number; rows: number; approxBytes: number }>();
     for (const r of rows) {
@@ -2292,6 +2303,7 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
       e.merges += r.merges; e.rows += r.total_rows; e.approxBytes += r.approx_bytes;
       per.set(r.device_id, e);
     }
+    for (const [id, label] of allMachines) if (!per.has(id)) per.set(id, { deviceId: id, deviceLabel: label, merges: 0, rows: 0, approxBytes: 0 });
     const machines = [...per.values()].sort((a, b) => b.approxBytes - a.approxBytes);
     return { machines, total: { merges: machines.reduce((a, m) => a + m.merges, 0), rows: machines.reduce((a, m) => a + m.rows, 0), approxBytes: machines.reduce((a, m) => a + m.approxBytes, 0) } };
   };
@@ -2304,8 +2316,28 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
   if (filters.minBytes && filters.minBytes > 0) { where.push("approx_bytes > ?"); params.push(filters.minBytes); }
   if (filters.onlyErrors) where.push("ok = 0");
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const agg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_transfer_log ${whereSql}`).get(...params) as { n: number; rows: number; bytes: number };
-  const rows = db.prepare(`SELECT * FROM sync_transfer_log ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, pageSize, (page - 1) * pageSize) as Array<Record<string, unknown>>;
+  let agg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_transfer_log ${whereSql}`).get(...params) as { n: number; rows: number; bytes: number };
+  let rows = db.prepare(`SELECT * FROM sync_transfer_log ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, pageSize, (page - 1) * pageSize) as Array<Record<string, unknown>>;
+  // Account-wide detail: Neon mirror holds every machine's entries.
+  if (pgPool) {
+    try {
+      const pgWhere: string[] = []; const pgParams: unknown[] = []; let i = 1;
+      if (filters.device && filters.device !== "all") { pgWhere.push(`(device_id = $${i} OR device_label = $${i})`); pgParams.push(filters.device); i++; }
+      if (filters.from) { pgWhere.push(`at >= $${i++}`); pgParams.push(`${filters.from}T00:00:00`); }
+      if (filters.to) { pgWhere.push(`at <= $${i++}`); pgParams.push(`${filters.to}T23:59:59.999`); }
+      if (filters.table && filters.table !== "all") { pgWhere.push(`tables_json LIKE $${i++}`); pgParams.push(`%"table":"${filters.table.replace(/[^a-z_]/g, "")}"%`); }
+      if (filters.minBytes && filters.minBytes > 0) { pgWhere.push(`approx_bytes > $${i++}`); pgParams.push(filters.minBytes); }
+      if (filters.onlyErrors) pgWhere.push("ok = 0");
+      const pgWhereSql = pgWhere.length ? `WHERE ${pgWhere.join(" AND ")}` : "";
+      const aggRes = await pgPool.query(`SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_log_detail ${pgWhereSql}`, pgParams);
+      const pgAgg = aggRes.rows[0] as { n: string; rows: string; bytes: string };
+      if (Number(pgAgg.n) > 0) {
+        const res = await pgPool.query(`SELECT at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning FROM sync_log_detail ${pgWhereSql} ORDER BY at DESC LIMIT $${i} OFFSET $${i + 1}`, [...pgParams, pageSize, (page - 1) * pageSize]);
+        agg = { n: Number(pgAgg.n), rows: Number(pgAgg.rows), bytes: Number(pgAgg.bytes) };
+        rows = res.rows.map((r: Record<string, unknown>, idx: number) => ({ id: idx, ...r }));
+      }
+    } catch (e) { console.warn("sync log detail Neon read failed:", e instanceof Error ? e.message : String(e)); }
+  }
   const tableNames = Object.keys(MERGE_TABLE_STAMPS);
   return {
     today: { day: today, ...bucket(sums.filter((r) => r.day === today)) },
@@ -2416,7 +2448,8 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       // have NULL updated_at — COALESCE to created_at so they are not
       // invisible forever.
       const stampExpr = table === "assets" || table === "sessions" || table === "login_email_codes" || table === "device_tokens" ? `COALESCE(updated_at, created_at)` : `"${stamp}"`;
-      const where = watermark ? watermarkWhere(stampExpr, watermark) : null;
+      const heartbeatTable = table === "devices" || table === "sessions" || table === "user_settings";
+      const where = watermark ? (heartbeatTable ? { sql: `${stampExpr} > $1`, param: watermark } : watermarkWhere(stampExpr, watermark)) : null;
       const rows = where
         ? ((await pool.query(`SELECT * FROM ${table} WHERE ${where.sql}`, [where.param])).rows as DbRow[])
         : ((await pool.query(`SELECT * FROM ${table}`)).rows as DbRow[]);
