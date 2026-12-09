@@ -5377,8 +5377,8 @@ async function handleApproveProduct(req: IncomingMessage, res: ServerResponse, p
   void triggerVercelShopRebuild();
 }
 
-const PROJECT_PART_KEYS = ["voice", "video", "thumbnail", "title", "tags"] as const;
-const PROJECT_PART_STATUSES = ["todo", "doing", "waiting", "done", "error"] as const;
+const PROJECT_PART_KEYS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"] as const;
+const PROJECT_PART_STATUSES = ["todo", "doing", "waiting", "done", "error", "cancelled"] as const;
 
 async function handleUpdateProjectParts(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
