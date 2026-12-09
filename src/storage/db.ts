@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import os from "node:os";
 import { Pool } from "pg";
 import { classifyStorage, computeExpiresAt, type StorageClass } from "../cloud/storage-classes.js";
 
@@ -230,6 +231,10 @@ export interface UserSettingsRecord {
    *  máy vẫn nguyên setting. Ngoại lệ duy nhất: tỉ lệ hiển thị riêng
    *  từng máy (avs_display_scale) KHÔNG vào đây. */
   client_prefs: string | null;
+  /** Per-field edit stamps JSON {field: ISO} — fixed schedule config
+   *  (channel_auto_*) only changes when edited directly; unrelated
+   *  settings saves must never overwrite it (2026-12-09). */
+  field_stamps_json?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -562,6 +567,7 @@ db.exec(`
     product_rules TEXT,
     theme_colors TEXT,
     client_prefs TEXT,
+    field_stamps_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(email) REFERENCES users(email)
@@ -1034,11 +1040,31 @@ db.exec(`
     tables_json TEXT NOT NULL,
     total_rows INTEGER NOT NULL,
     approx_bytes INTEGER NOT NULL,
-    ok INTEGER NOT NULL
+    ok INTEGER NOT NULL,
+    device_id TEXT,
+    device_label TEXT,
+    account_email TEXT,
+    warning TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_sync_transfer_log_at ON sync_transfer_log(at);
+  -- Account-level daily sync summary (2026-12-09): one tiny row per
+  -- machine per day, mirrored to Neon so any machine can show
+  -- PC + Laptop + Server totals. Detail log stays per-machine.
+  CREATE TABLE IF NOT EXISTS sync_daily_summary (
+    day TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_label TEXT NOT NULL,
+    account_email TEXT NOT NULL DEFAULT '',
+    merges INTEGER NOT NULL DEFAULT 0,
+    total_rows INTEGER NOT NULL DEFAULT 0,
+    approx_bytes INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(day, device_id, account_email)
+  );
 `);
 try { db.exec("ALTER TABLE assets ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
+for (const col of ["device_id TEXT","device_label TEXT","account_email TEXT","warning TEXT"]) { try { db.exec(`ALTER TABLE sync_transfer_log ADD COLUMN ${col}`); } catch { /* exists */ } }
+try { db.exec("ALTER TABLE user_settings ADD COLUMN field_stamps_json TEXT"); } catch { /* exists */ }
 db.exec("UPDATE assets SET updated_at = created_at WHERE updated_at IS NULL");
 try { db.exec("ALTER TABLE device_tokens ADD COLUMN device_id TEXT"); } catch { /* exists */ }
 try { db.exec("ALTER TABLE device_tokens ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
@@ -1273,6 +1299,7 @@ async function initPostgresMirror() {
         product_rules TEXT,
         theme_colors TEXT,
         client_prefs TEXT,
+        field_stamps_json TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1674,6 +1701,8 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_auto_last_run", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_last_run TEXT` },
     { label: "user_settings.channel_auto_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_config TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
+    { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
+    { label: "sync_daily_summary", sql: `CREATE TABLE IF NOT EXISTS sync_daily_summary (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', merges INTEGER NOT NULL DEFAULT 0, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id, account_email))` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
@@ -2154,28 +2183,171 @@ export async function loadPostgresIntoSqlite() {
  * incrementally (2026-12-09) so logins and the QR/Authenticator tab
  * survive redeploys/reboots.
  */
-export interface SyncTransferEntry { id: number; at: string; tables: Array<{ table: string; rows: number; approxBytes: number }>; totalRows: number; approxBytes: number; ok: boolean }
-function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, tombstoneCount: number, ok: boolean) {
+export interface SyncTransferEntry { id: number; at: string; deviceId: string | null; deviceLabel: string | null; accountEmail: string | null; warning: string | null; tables: Array<{ table: string; rows: number; approxBytes: number }>; totalRows: number; approxBytes: number; ok: boolean }
+
+/** Identity of THIS backend for sync-log tagging: Server web on Render,
+ *  otherwise the machine name (DEVICE_NAME env from exe provisioning,
+ *  else hostname — e.g. his PC vs laptop). */
+export function syncDeviceIdentity(): { deviceId: string; deviceLabel: string } {
+  if (process.env.RENDER || process.env.APP_ENV === "production") return { deviceId: "server-web", deviceLabel: "Server web" };
+  const label = (process.env.DEVICE_NAME || os.hostname() || "Máy này").trim();
+  const deviceId = "exe-" + createHash("sha256").update(label).digest("hex").slice(0, 16);
+  return { deviceId, deviceLabel: label };
+}
+function syncAccountEmail(): string {
+  try {
+    const row = db.prepare("SELECT email FROM user_settings ORDER BY updated_at DESC LIMIT 1").get() as { email: string } | undefined;
+    return row?.email ?? "";
+  } catch { return ""; }
+}
+function localDayKey(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, tombstoneCount: number, ok: boolean, warning?: string | null) {
   try {
     const tables = fetched.map((f) => ({ table: f.table, rows: f.rows.length, approxBytes: f.rows.reduce((sum, r) => sum + Buffer.byteLength(JSON.stringify(r), "utf8"), 0) }));
     if (tombstoneCount) tables.push({ table: "sync_tombstones", rows: tombstoneCount, approxBytes: tombstoneCount * 120 });
     const totalRows = tables.reduce((a, t) => a + t.rows, 0);
     const approxBytes = tables.reduce((a, t) => a + t.approxBytes, 0);
-    db.prepare("INSERT INTO sync_transfer_log (at, tables_json, total_rows, approx_bytes, ok) VALUES (?, ?, ?, ?, ?)").run(new Date().toISOString(), JSON.stringify(tables), totalRows, approxBytes, ok ? 1 : 0);
+    const { deviceId, deviceLabel } = syncDeviceIdentity();
+    const accountEmail = syncAccountEmail();
+    const at = new Date().toISOString();
+    db.prepare("INSERT INTO sync_transfer_log (at, tables_json, total_rows, approx_bytes, ok, device_id, device_label, account_email, warning) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(at, JSON.stringify(tables), totalRows, approxBytes, ok ? 1 : 0, deviceId, deviceLabel, accountEmail, warning ?? null);
     db.prepare("DELETE FROM sync_transfer_log WHERE at < ?").run(new Date(Date.now() - 30 * 86400_000).toISOString());
+    // Daily summary: local accumulate + tiny mirror-up to Neon (one row
+    // per machine/day) so every machine sees account-wide totals and
+    // the server's summary survives Render redeploys.
+    const day = localDayKey();
+    db.prepare(`INSERT INTO sync_daily_summary (day, device_id, device_label, account_email, merges, total_rows, approx_bytes, updated_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+      ON CONFLICT(day, device_id, account_email) DO UPDATE SET device_label = excluded.device_label,
+        merges = merges + 1, total_rows = total_rows + excluded.total_rows,
+        approx_bytes = approx_bytes + excluded.approx_bytes, updated_at = excluded.updated_at`)
+      .run(day, deviceId, deviceLabel, accountEmail, totalRows, approxBytes, at);
+    db.prepare("DELETE FROM sync_daily_summary WHERE day < ?").run(localDayKey(new Date(Date.now() - 35 * 86400_000)));
+    const sum = db.prepare("SELECT merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day = ? AND device_id = ? AND account_email = ?").get(day, deviceId, accountEmail) as { merges: number; total_rows: number; approx_bytes: number } | undefined;
+    if (sum) {
+      void pgExec(
+        `INSERT INTO sync_daily_summary (day, device_id, device_label, account_email, merges, total_rows, approx_bytes, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (day, device_id, account_email) DO UPDATE SET device_label = EXCLUDED.device_label,
+           merges = GREATEST(sync_daily_summary.merges, EXCLUDED.merges),
+           total_rows = GREATEST(sync_daily_summary.total_rows, EXCLUDED.total_rows),
+           approx_bytes = GREATEST(sync_daily_summary.approx_bytes, EXCLUDED.approx_bytes),
+           updated_at = EXCLUDED.updated_at`,
+        [day, deviceId, deviceLabel, accountEmail, sum.merges, sum.total_rows, sum.approx_bytes, at],
+      );
+    }
   } catch (e) { console.warn("sync transfer log failed:", e instanceof Error ? e.message : String(e)); }
+}
+function mapSyncLogRow(r: Record<string, unknown>): SyncTransferEntry {
+  return { id: Number(r.id), at: String(r.at), deviceId: (r.device_id as string) ?? null, deviceLabel: (r.device_label as string) ?? null, accountEmail: (r.account_email as string) ?? null, warning: (r.warning as string) ?? null, tables: JSON.parse(String(r.tables_json || "[]")), totalRows: Number(r.total_rows), approxBytes: Number(r.approx_bytes), ok: Number(r.ok) === 1 };
 }
 export function listSyncTransferLog(limit = 100): SyncTransferEntry[] {
   const rows = db.prepare("SELECT * FROM sync_transfer_log ORDER BY id DESC LIMIT ?").all(Math.min(500, Math.max(1, limit))) as Array<Record<string, unknown>>;
-  return rows.map((r) => ({ id: Number(r.id), at: String(r.at), tables: JSON.parse(String(r.tables_json || "[]")), totalRows: Number(r.total_rows), approxBytes: Number(r.approx_bytes), ok: Number(r.ok) === 1 }));
+  return rows.map(mapSyncLogRow);
 }
 export function syncTransferSummary() {
   const now = new Date(); const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
   const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+  const last30Start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29).toISOString();
   const q = (from: string) => db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_transfer_log WHERE at >= ?").get(from) as { n: number; rows: number; bytes: number };
-  const m = q(monthStart), d = q(dayStart);
-  return { month: { merges: m.n, rows: m.rows, approxBytes: m.bytes, since: monthStart }, today: { merges: d.n, rows: d.rows, approxBytes: d.bytes, since: dayStart } };
+  const m = q(monthStart), d = q(dayStart), l30 = q(last30Start);
+  return { month: { merges: m.n, rows: m.rows, approxBytes: m.bytes, since: monthStart }, today: { merges: d.n, rows: d.rows, approxBytes: d.bytes, since: dayStart }, last30: { merges: l30.n, rows: l30.rows, approxBytes: l30.bytes, since: last30Start } };
 }
+
+export interface SyncLogFilters { device?: string; from?: string; to?: string; table?: string; minBytes?: number; onlyErrors?: boolean; page?: number; pageSize?: number }
+/** Full sync-log report: account-wide summary (today + last 30 days,
+ *  per machine, from Neon daily summaries merged with local) plus
+ *  filtered/paginated detail from this machine's 30-day log. */
+export async function getSyncLogReport(filters: SyncLogFilters = {}) {
+  const pageSize = [50, 100, 200, 300, 400, 500].includes(Number(filters.pageSize)) ? Number(filters.pageSize) : 50;
+  const page = Math.max(1, Number(filters.page) || 1);
+  const today = localDayKey();
+  const from30 = localDayKey(new Date(Date.now() - 29 * 86400_000));
+  // Daily summaries: Neon (all machines) merged with local (this machine,
+  // in case its mirror-up has not landed yet) — take max per key.
+  type SumRow = { day: string; device_id: string; device_label: string; account_email: string; merges: number; total_rows: number; approx_bytes: number };
+  const byKey = new Map<string, SumRow>();
+  const absorb = (rows: SumRow[]) => {
+    for (const r of rows) {
+      const key = `${r.day}|${r.device_id}|${r.account_email}`;
+      const cur = byKey.get(key);
+      if (!cur || Number(r.approx_bytes) > Number(cur.approx_bytes)) byKey.set(key, { ...r, merges: Number(r.merges), total_rows: Number(r.total_rows), approx_bytes: Number(r.approx_bytes) });
+    }
+  };
+  try { absorb(db.prepare("SELECT * FROM sync_daily_summary WHERE day >= ?").all(from30) as SumRow[]); } catch { /* table may not exist on very old local DB */ }
+  if (pgPool) {
+    try {
+      const res = await pgPool.query("SELECT day, device_id, device_label, account_email, merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day >= $1", [from30]);
+      absorb(res.rows as SumRow[]);
+    } catch (e) { console.warn("sync daily summary Neon read failed:", e instanceof Error ? e.message : String(e)); }
+  }
+  const sums = [...byKey.values()];
+  const bucket = (rows: SumRow[]) => {
+    const per = new Map<string, { deviceId: string; deviceLabel: string; merges: number; rows: number; approxBytes: number }>();
+    for (const r of rows) {
+      const e = per.get(r.device_id) ?? { deviceId: r.device_id, deviceLabel: r.device_label, merges: 0, rows: 0, approxBytes: 0 };
+      e.merges += r.merges; e.rows += r.total_rows; e.approxBytes += r.approx_bytes;
+      per.set(r.device_id, e);
+    }
+    const machines = [...per.values()].sort((a, b) => b.approxBytes - a.approxBytes);
+    return { machines, total: { merges: machines.reduce((a, m) => a + m.merges, 0), rows: machines.reduce((a, m) => a + m.rows, 0), approxBytes: machines.reduce((a, m) => a + m.approxBytes, 0) } };
+  };
+  // Detail (this machine's log, tagged rows; legacy rows untagged).
+  const where: string[] = []; const params: unknown[] = [];
+  if (filters.device && filters.device !== "all") { where.push("(device_id = ? OR device_label = ?)"); params.push(filters.device, filters.device); }
+  if (filters.from) { where.push("at >= ?"); params.push(`${filters.from}T00:00:00`); }
+  if (filters.to) { where.push("at <= ?"); params.push(`${filters.to}T23:59:59.999`); }
+  if (filters.table && filters.table !== "all") { where.push("tables_json LIKE ?"); params.push(`%"table":"${filters.table.replace(/[^a-z_]/g, "")}"%`); }
+  if (filters.minBytes && filters.minBytes > 0) { where.push("approx_bytes > ?"); params.push(filters.minBytes); }
+  if (filters.onlyErrors) where.push("ok = 0");
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const agg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_transfer_log ${whereSql}`).get(...params) as { n: number; rows: number; bytes: number };
+  const rows = db.prepare(`SELECT * FROM sync_transfer_log ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, pageSize, (page - 1) * pageSize) as Array<Record<string, unknown>>;
+  const tableNames = Object.keys(MERGE_TABLE_STAMPS);
+  return {
+    today: { day: today, ...bucket(sums.filter((r) => r.day === today)) },
+    last30: { from: from30, to: today, ...bucket(sums) },
+    transferLimitBytes: 5 * 1024 ** 3,
+    filtered: { merges: agg.n, rows: agg.rows, approxBytes: agg.bytes },
+    entries: rows.map(mapSyncLogRow),
+    page, pageSize, totalPages: Math.max(1, Math.ceil(agg.n / pageSize)),
+    tables: tableNames,
+    thisDevice: syncDeviceIdentity(),
+  };
+}
+
+/** Anti-repeat guard (2026-12-09 scenes loop): a table re-pulling
+ *  near-its-entire row set with an unchanged max stamp two merges in a
+ *  row is a watermark loop, not real change — warn in the sync log and
+ *  back that table off for a while. Real changes (newer max stamp)
+ *  reset the counter and sync normally; nothing is dropped, the next
+ *  pull after backoff fetches everything newer than the watermark. */
+const repeatGuard = new Map<string, { lastMaxStamp: string; consecutive: number; backoffUntil: number }>();
+const REPEAT_BACKOFF_MS = 10 * 60 * 1000;
+function repeatGuardCheck(table: string, pulledRows: number, maxStamp: string): string | null {
+  if (pulledRows < 50) { const g = repeatGuard.get(table); if (g) g.consecutive = 0; return null; }
+  let localCount = 0;
+  try { localCount = (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n; } catch { return null; }
+  if (!localCount || pulledRows < localCount * 0.9) { const g = repeatGuard.get(table); if (g) g.consecutive = 0; return null; }
+  const g = repeatGuard.get(table) ?? { lastMaxStamp: "", consecutive: 0, backoffUntil: 0 };
+  if (maxStamp && maxStamp === g.lastMaxStamp) g.consecutive += 1; else g.consecutive = 1;
+  g.lastMaxStamp = maxStamp;
+  repeatGuard.set(table, g);
+  if (g.consecutive >= 2) {
+    g.backoffUntil = Date.now() + REPEAT_BACKOFF_MS;
+    g.consecutive = 0;
+    return `⚠️ Chốt chống lặp: bảng ${table} kéo lại ${pulledRows} dòng không đổi 2 lượt liên tiếp — tạm giãn nhịp bảng này 10 phút (dữ liệu mới vẫn đồng bộ ở lượt sau).`;
+  }
+  return null;
+}
+function repeatGuardBackedOff(table: string): boolean {
+  const g = repeatGuard.get(table);
+  return Boolean(g && g.backoffUntil > Date.now());
+}
+
 let mergeInFlight: Promise<void> | null = null;
 let lastMergeStartedAt = 0;
 let trailingMergeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2232,7 +2404,9 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   );
   const fetched: Array<{ table: string; rows: DbRow[]; maxStamp: string }> = [];
   const fetchFailures: string[] = [];
+  const guardWarnings: string[] = [];
   for (const table of tables) {
+    if (repeatGuardBackedOff(table)) continue; // anti-repeat backoff; watermark untouched, next pull catches up
     const stamp = MERGE_TABLE_STAMPS[table];
     const watermark = getWatermark(table);
     try {
@@ -2252,6 +2426,8 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
         if (v > maxStamp) maxStamp = v;
       }
       fetched.push({ table, rows, maxStamp });
+      const guardWarning = repeatGuardCheck(table, rows.length, maxStamp);
+      if (guardWarning) { guardWarnings.push(guardWarning); console.warn(guardWarning); }
     } catch (error) {
       fetchFailures.push(table);
       console.warn(
@@ -2317,6 +2493,23 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       );
       for (const row of rows) {
         if (keyCols.some((col) => row[col] === undefined || row[col] === null)) continue;
+        if (table === "user_settings") {
+          // Per-field merge (2026-12-09): fixed schedule config
+          // (channel_auto_*) only changes when edited directly. Each
+          // field follows its own stamp in field_stamps_json; a whole-row
+          // overwrite from a machine that saved unrelated settings must
+          // never wipe fields it did not touch.
+          const localRow = db.prepare("SELECT * FROM user_settings WHERE email = ?").get(row.email) as Record<string, unknown> | undefined;
+          if (!localRow) {
+            const rc = Object.keys(row).filter((c) => localCols.has(c));
+            db.prepare(`INSERT OR REPLACE INTO user_settings (${rc.join(", ")}) VALUES (${rc.map(() => "?").join(", ")})`).run(...rc.map((c) => row[c]));
+            continue;
+          }
+          const merged = mergeUserSettingsFields(localRow, row);
+          const mc = Object.keys(merged).filter((c) => localCols.has(c));
+          db.prepare(`INSERT OR REPLACE INTO user_settings (${mc.join(", ")}) VALUES (${mc.map(() => "?").join(", ")})`).run(...mc.map((c) => merged[c]));
+          continue;
+        }
         const local = selectLocal
           ? (selectLocal.get(...keyCols.map((col) => row[col])) as { updated_at?: unknown } | undefined)
           : undefined;
@@ -2395,7 +2588,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   if (tombstoneMax) setWatermark("__tombstones__", tombstoneMax);
   setWatermark("__last_sync__", new Date().toISOString());
   const failed = [...fetchFailures, ...mergeFailures];
-  recordSyncTransfer(fetched, tombstones.length, failed.length === 0);
+  recordSyncTransfer(fetched, tombstones.length, failed.length === 0, guardWarnings.length ? guardWarnings.join(" ") : null);
   if (failed.length) {
     lastMergeError = `tables failed to merge: ${failed.join(", ")}`;
     lastMergeErrorAt = new Date().toISOString();
@@ -4975,6 +5168,94 @@ export function listUserStoragePaths(ownerEmail: string): string[] {
   return [...assetRows, ...jobRows].map((row) => row.path).filter(Boolean);
 }
 
+/** Settings fields merged per-field (2026-12-09). Principle chốt by
+ *  Khieme: config cố định theo lịch (channel_auto_*) only changes when
+ *  edited directly in its own section — saving theme/sound/etc. on any
+ *  machine must never affect it. Every field carries its own stamp in
+ *  field_stamps_json; merge (up and down) picks the newer stamp per
+ *  field. Legacy rows without stamps fall back to row updated_at. */
+/** Fixed-config registry (chốt Khieme 2026-12-09): every settings field
+ *  is declared in exactly one group so future commits never guess.
+ *  - "fixed-schedule": lịch trình cố định — only changes when edited
+ *    directly in its own section (đổi giờ / thêm / xóa / bật-tắt).
+ *  - "fixed-account": config cố định theo tài khoản — only changes when
+ *    the owner edits it; unrelated saves must never wipe it.
+ *  - "transient": trạng thái tạm — may be overwritten freely by sync.
+ *  A field NOT declared here defaults to "fixed-account" (giữ thừa hơn
+ *  xóa nhầm). Fixed groups merge per-field by stamp; transient fields
+ *  follow the newer row. */
+const SETTINGS_FIELD_GROUPS = {
+  fixedSchedule: ["channel_auto_fetch", "channel_auto_time", "channel_auto_config"],
+  fixedAccount: [
+    "storage_quota_bytes", "credits", "default_language", "default_ratio", "default_quality",
+    "theme", "ui_scale", "storage_mode", "save_root", "nav_config", "nav_visible_count",
+    "speech_normalize", "notif_sound", "product_rules", "theme_colors", "client_prefs",
+  ],
+  transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
+} as const;
+type SettingsFieldGroup = "fixed-schedule" | "fixed-account" | "transient";
+function settingsFieldGroup(field: string): SettingsFieldGroup {
+  if ((SETTINGS_FIELD_GROUPS.fixedSchedule as readonly string[]).includes(field)) return "fixed-schedule";
+  if ((SETTINGS_FIELD_GROUPS.transient as readonly string[]).includes(field)) return "transient";
+  return "fixed-account"; // declared fixed-account AND undeclared default
+}
+const USER_SETTINGS_FIELDS = [
+  ...SETTINGS_FIELD_GROUPS.fixedSchedule,
+  ...SETTINGS_FIELD_GROUPS.fixedAccount,
+  ...SETTINGS_FIELD_GROUPS.transient,
+] as const;
+function parseFieldStamps(row: Record<string, unknown>): Record<string, string> {
+  try {
+    const raw = row.field_stamps_json;
+    if (typeof raw === "string" && raw) { const o = JSON.parse(raw) as Record<string, unknown>; const out: Record<string, string> = {}; for (const [k, v] of Object.entries(o)) if (typeof v === "string") out[k] = v; return out; }
+  } catch { /* corrupted stamps -> legacy fallback */ }
+  return {};
+}
+function mergeUserSettingsFields(local: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const localStamps = parseFieldStamps(local);
+  const incomingStamps = parseFieldStamps(incoming);
+  const localRowStamp = normalizeStamp(local.updated_at);
+  const incomingRowStamp = normalizeStamp(incoming.updated_at);
+  const merged: Record<string, unknown> = { ...local };
+  const stamps: Record<string, string> = { ...localStamps };
+  for (const field of USER_SETTINGS_FIELDS) {
+    if (!(field in incoming)) continue;
+    if (settingsFieldGroup(field) === "transient") {
+      // Transient state: newer row wins freely.
+      if (incomingRowStamp >= localRowStamp) merged[field] = incoming[field];
+      continue;
+    }
+    // Fixed groups (schedule + account + undeclared default): per-field
+    // stamp only — an unrelated save can never wipe a fixed config.
+    const ls = localStamps[field] ?? localRowStamp;
+    const is = incomingStamps[field] ?? incomingRowStamp;
+    if (is > ls) { merged[field] = incoming[field]; if (incomingStamps[field]) stamps[field] = incomingStamps[field]; }
+  }
+  merged.field_stamps_json = JSON.stringify(stamps);
+  merged.updated_at = incomingRowStamp > localRowStamp ? incoming.updated_at : local.updated_at;
+  merged.created_at = local.created_at ?? incoming.created_at;
+  merged.email = local.email ?? incoming.email;
+  return merged;
+}
+/** Mirror user_settings up per-field: read the current Neon row and
+ *  merge, so a stale local row can never clobber fields another machine
+ *  edited directly (the lost TikTok 07:00/22:00 schedule). */
+function mirrorUserSettings(updated: UserSettingsRecord) {
+  const row = updated as unknown as DbRow;
+  if (!pgPool) return;
+  void (async () => {
+    try {
+      const res = await pgPool.query("SELECT * FROM user_settings WHERE email = $1", [updated.email]);
+      const remote = res.rows[0] as Record<string, unknown> | undefined;
+      const merged = remote ? mergeUserSettingsFields(remote, row as Record<string, unknown>) : row;
+      mirrorUpsert("user_settings", merged as DbRow, "email");
+    } catch (e) {
+      console.warn("user_settings per-field mirror failed, falling back to whole-row:", e instanceof Error ? e.message : String(e));
+      mirrorUpsert("user_settings", row, "email");
+    }
+  })();
+}
+
 export function getUserSettings(email: string): UserSettingsRecord {
   const existing = db.prepare("SELECT * FROM user_settings WHERE email = ?").get(email) as UserSettingsRecord | undefined;
   if (existing) return existing;
@@ -4996,9 +5277,17 @@ export function updateUserSettings(
   data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "theme_colors" | "client_prefs">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
+  const stamps = parseFieldStamps(current as unknown as Record<string, unknown>);
+  const stampNow = nowIso();
+  for (const field of USER_SETTINGS_FIELDS) {
+    if (field in data && (data as Record<string, unknown>)[field] !== undefined &&
+        String((data as Record<string, unknown>)[field] ?? "") !== String((current as unknown as Record<string, unknown>)[field] ?? "")) {
+      stamps[field] = stampNow;
+    }
+  }
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, field_stamps_json = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -5023,11 +5312,12 @@ export function updateUserSettings(
     data.product_rules === undefined ? current.product_rules : data.product_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
+    JSON.stringify(stamps),
     nowIso(),
     email,
   );
   const updated = getUserSettings(email);
-  mirrorUpsert("user_settings", updated as unknown as DbRow, "email");
+  mirrorUserSettings(updated);
   return updated;
 }
 
