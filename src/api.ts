@@ -50,6 +50,8 @@ import {
   createProject,
   loadPostgresIntoSqlite,
   mergeBridgeTablesFromPostgres,
+  listSyncTransferLog,
+  syncTransferSummary,
   createSession,
   createMidnightSession,
   listLocalAuthAccounts,
@@ -313,18 +315,61 @@ function validateAuthReturnTo(raw: string | null): string | null {
   return null;
 }
 
-function createOAuthState(returnTo?: string | null): string {
+function createOAuthState(returnTo?: string | null, redirectUri?: string | null): string {
   const payload = Buffer.from(
     JSON.stringify({
       nonce: randomBytes(16).toString("hex"),
       iat: Date.now(),
       ...(returnTo ? { returnTo } : {}),
+      ...(redirectUri ? { redirectUri } : {}),
     }),
   ).toString("base64url");
   return `${payload}.${signOAuthState(payload)}`;
 }
 
-function decodeOAuthState(state: string): { returnTo: string | null } | null {
+/** Registered Google redirect URIs. GOOGLE_REDIRECT_URI may hold a
+ *  comma-separated list; the canonical production URIs are always
+ *  allowlisted. PREREQUISITE: every URI used here must ALSO be added
+ *  in Google Cloud Console (OAuth client > Authorized redirect URIs)
+ *  or Google rejects the login with redirect_uri_mismatch. */
+const GOOGLE_REDIRECT_URIS: string[] = [
+  ...GOOGLE_REDIRECT_URI.split(",").map((u) => u.trim()).filter(Boolean),
+  "https://www.hukiai258.com/api/auth/google/callback",
+  "https://videostudioai-iota.vercel.app/api/auth/google/callback",
+].filter((u, i, all) => all.indexOf(u) === i);
+
+/** Starting domain is authoritative: login begun on hukiai258.com
+ *  uses the hukiai258 redirect_uri (Google chooser then says
+ *  "Tiếp tục tới hukiai258.com", cookie lands there directly, no
+ *  handoff needed); begun on iota/localhost keeps that origin. */
+function pickGoogleRedirectUri(returnTo: string | null): string {
+  if (returnTo) {
+    try {
+      const origin = new URL(returnTo).origin;
+      const match = GOOGLE_REDIRECT_URIS.find((u) => {
+        try { return new URL(u).origin === origin; } catch { return false; }
+      });
+      if (match) return match;
+      // localhost/127.0.0.1 exe: callback on the same local origin.
+      const host = new URL(returnTo).hostname;
+      if (host === "localhost" || host === "127.0.0.1") return `${origin}/api/auth/google/callback`;
+    } catch {}
+  }
+  return GOOGLE_REDIRECT_URIS[0];
+}
+
+function validateGoogleRedirectUri(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  if (GOOGLE_REDIRECT_URIS.includes(raw)) return raw;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+      && url.pathname === "/api/auth/google/callback") return raw;
+  } catch {}
+  return null;
+}
+
+function decodeOAuthState(state: string): { returnTo: string | null; redirectUri: string | null } | null {
   const [payload, signature] = state.split(".");
   if (!payload || !signature) return null;
   const expected = signOAuthState(payload);
@@ -333,11 +378,14 @@ function decodeOAuthState(state: string): { returnTo: string | null } | null {
   if (expectedBuffer.length !== signatureBuffer.length) return null;
   if (!timingSafeEqual(expectedBuffer, signatureBuffer)) return null;
   try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { iat?: unknown; returnTo?: unknown };
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { iat?: unknown; returnTo?: unknown; redirectUri?: unknown };
     if (typeof decoded.iat !== "number" || Date.now() - decoded.iat > 10 * 60 * 1000) return null;
     // Re-validate on the way out too: state is signed, but the
     // allowlist is the real guard against open redirects.
-    return { returnTo: validateAuthReturnTo(typeof decoded.returnTo === "string" ? decoded.returnTo : null) };
+    return {
+      returnTo: validateAuthReturnTo(typeof decoded.returnTo === "string" ? decoded.returnTo : null),
+      redirectUri: validateGoogleRedirectUri(decoded.redirectUri),
+    };
   } catch {
     return null;
   }
@@ -913,6 +961,23 @@ async function handleSupabaseStorageUsage(req: IncomingMessage, res: ServerRespo
     console.warn("Supabase storage usage failed:", error instanceof Error ? error.message : error);
     sendJson(res, 200, { configured: false, bytes: 0, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: 0, messageCount: 0 });
   }
+}
+
+
+async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const now = new Date();
+  const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+  // Honest labels: only R2 + Supabase have live measurement in-app.
+  // Neon/Render/Vercel have no usage API wired (no tokens stored), so
+  // plan/limit are the known free tiers and usage is manual/estimated —
+  // except Neon transfer, which we now measure ourselves per merge.
+  sendJson(res, 200, {
+    neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: 5 * 1024 ** 3, computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
+    render: { plan: "Free", source: "manual", note: "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng. Chưa nối API đo — xem tại Render Dashboard.", resetAt: reset },
+    vercel: { plan: "Hobby (Free)", source: "manual", note: "Giới hạn 100 deployment/ngày. Chưa nối API đo — xem tại Vercel Dashboard.", resetAt: null },
+  });
 }
 
 async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
@@ -4318,7 +4383,7 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
         const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/tiktok-refresh`, { method:"POST", headers:{Authorization:`Bearer ${token}`}, signal: AbortSignal.timeout(60000) });
         const data = (await resp.json().catch(()=>({}))) as Record<string,unknown>;
         if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
-        await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
+        await mergeBridgeTablesFromPostgres({ tables: ["user_settings", "devices"] }).catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
         sendJson(res,200,data); return;
       }
     }
@@ -6739,11 +6804,12 @@ async function handleGoogleStart(req: IncomingMessage, res: ServerResponse, opts
   }
   const startUrl = new URL(req.url ?? "/", "http://localhost");
   const returnTo = validateAuthReturnTo(startUrl.searchParams.get("returnTo"));
-  const state = createOAuthState(returnTo);
+  const redirectUri = pickGoogleRedirectUri(returnTo);
+  const state = createOAuthState(returnTo, redirectUri);
   setCookie(res, "avs_oauth_state", state, "Path=/; HttpOnly; SameSite=Lax; Max-Age=600");
   const params = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
-    redirect_uri: GOOGLE_REDIRECT_URI,
+    redirect_uri: redirectUri,
     response_type: "code",
     scope: "openid email profile https://www.googleapis.com/auth/drive.file",
     access_type: "offline",
@@ -6762,6 +6828,8 @@ async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, u
     sendJson(res, 400, { error: "Invalid Google OAuth response" });
     return;
   }
+  const oauthState = state ? decodeOAuthState(state) : null;
+  const callbackRedirectUri = oauthState?.redirectUri ?? GOOGLE_REDIRECT_URIS[0];
   const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -6769,7 +6837,7 @@ async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, u
       code,
       client_id: GOOGLE_CLIENT_ID,
       client_secret: GOOGLE_CLIENT_SECRET,
-      redirect_uri: GOOGLE_REDIRECT_URI,
+      redirect_uri: callbackRedirectUri,
       grant_type: "authorization_code",
     }),
   });
@@ -6820,11 +6888,11 @@ async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, u
   // and the logged-in boot then remembers the account in that
   // origin's picker. Any failure falls back to the old behaviour —
   // never lock the owner out of a completed Google login.
-  const returnTo = state ? decodeOAuthState(state)?.returnTo ?? null : null;
+  const returnTo = oauthState?.returnTo ?? null;
   if (returnTo) {
     let callbackOrigin = "";
     try {
-      callbackOrigin = new URL(GOOGLE_REDIRECT_URI).origin;
+      callbackOrigin = new URL(callbackRedirectUri).origin;
     } catch {}
     if (new URL(returnTo).origin === callbackOrigin) {
       redirect(res, returnTo);
@@ -7404,7 +7472,7 @@ function startDesktopEventsConsumer() {
         if (!resp.ok || !resp.body) throw new Error(`desktop events HTTP ${resp.status}`);
         backoffMs = 5_000; // healthy connection — reset reconnect backoff
         console.log("Desktop events: connected to production push channel.");
-        await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+        await mergeBridgeTablesFromPostgres({ force: true }).catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
         broadcastLocalDataChanged();
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
@@ -7418,10 +7486,10 @@ function startDesktopEventsConsumer() {
             const chunk = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 2);
             if (chunk.includes("event: data-changed")) {
-              await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+              await mergeBridgeTablesFromPostgres({ force: true }).catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
               broadcastLocalDataChanged();
             } else if (chunk.includes("event: notifications-changed")) {
-              await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+              await mergeBridgeTablesFromPostgres({ force: true, tables: ["notifications", "chat_read_markers"] }).catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
               for (const res of localEventClients) {
                 try {
                   res.write("event: notifications-changed\ndata: {}\n\n");
@@ -8227,7 +8295,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // Account settings are shared: pull newest from Postgres first so
       // exe never shows stale local defaults (old black theme) when the
       // owner set theme/colors on web/another machine.
-      await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
+      await mergeBridgeTablesFromPostgres({ tables: ["user_settings", "devices"] }).catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
       const settings = getUserSettings(user.email);
       // Surface the effective Bộ quy tắc even before the owner saves an
       // edit, so the settings UI never shows an empty box for a rule set
@@ -8242,6 +8310,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/storage/usage") {
       await handleStorageUsage(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/storage/servers") {
+      await handleServersUsage(req, res);
       return;
     }
 
@@ -8409,7 +8482,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "PUT" && url.pathname === "/api/settings") {
       const user = requireUser(req, res);
       if (!user) return;
-      await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
+      await mergeBridgeTablesFromPostgres({ tables: ["user_settings", "devices"] }).catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
       const body = await readJsonBody(req);
       // Stale full-form save guard: a page loaded with old/default
       // values must not clobber newer account settings.
