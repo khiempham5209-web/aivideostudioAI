@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, mkdirSync, openSync, statfsSync } from "node:fs";
+import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -465,6 +465,31 @@ function requireUser(req: IncomingMessage, res: ServerResponse): AuthUser | null
     return null;
   }
   return user;
+}
+
+/** Shared device-token resolver (server side): a fixed per-machine token
+ *  may exist on Neon while this backend's local SQLite has not merged it
+ *  yet (e.g. after a Render redeploy), so a local miss force-merges
+ *  device_tokens + devices from Neon and retries once before rejecting.
+ *  The revoked rule stays inside getDeviceTokenEmail: a token issued at
+ *  or before its machine's revoked_at stamp is dead even after merge. */
+let deviceTokenMergeInFlight: Promise<void> | null = null;
+let deviceTokenLastMissMergeAt = 0;
+async function resolveDeviceTokenEmail(token: string): Promise<string | null> {
+  if (!token) return null;
+  const local = getDeviceTokenEmail(token);
+  if (local) return local;
+  // Dedupe concurrent misses and throttle repeat misses so a stream of
+  // unknown tokens cannot force a Neon merge per request. A token that
+  // lands on Neon inside the throttle window resolves on a later retry.
+  if (!deviceTokenMergeInFlight && Date.now() - deviceTokenLastMissMergeAt > 30_000) {
+    deviceTokenLastMissMergeAt = Date.now();
+    deviceTokenMergeInFlight = mergeBridgeTablesFromPostgres({ force: true, tables: ["device_tokens", "devices"] })
+      .catch((error) => console.error("Device-token merge-on-miss failed:", error instanceof Error ? error.message : String(error)))
+      .finally(() => { deviceTokenMergeInFlight = null; });
+  }
+  if (deviceTokenMergeInFlight) await deviceTokenMergeInFlight;
+  return getDeviceTokenEmail(token) ?? null;
 }
 
 function sendText(res: ServerResponse, statusCode: number, text: string) {
@@ -1059,7 +1084,7 @@ async function providerUsage(reset: string) {
 async function handleDesktopStorageServers(req: IncomingMessage, res: ServerResponse) {
   const auth = String(req.headers.authorization ?? "");
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   const now = new Date();
   const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
@@ -4525,7 +4550,7 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
 async function handleDesktopTikTokRefresh(req: IncomingMessage, res: ServerResponse) {
   const auth = String(req.headers.authorization ?? "");
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
   if (!getTikTokConnection(email)) { sendJson(res,409,{error:"Chưa kết nối TikTok"}); return; }
@@ -4905,12 +4930,12 @@ async function readMinanVoiceMeta(): Promise<MinanVoiceMeta | null> {
 /** Session user, or a desktop instance presenting its device token
  *  (same credential as config sync / push channel) — lets an exe whose
  *  local R2 config is missing still push/pull through production. */
-function minanVoiceAuth(req: IncomingMessage, url: URL): { email: string } | null {
+async function minanVoiceAuth(req: IncomingMessage, url: URL): Promise<{ email: string } | null> {
   const user = currentUser(req);
   if (user) return { email: user.email };
   const auth = req.headers.authorization ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : url.searchParams.get("token") ?? "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = await resolveDeviceTokenEmail(token);
   return email && isAllowedEmail(email) ? { email } : null;
 }
 
@@ -4949,7 +4974,7 @@ async function minanVoiceStatus(email: string) {
 }
 
 async function handleMinanVoiceStatus(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const auth = minanVoiceAuth(req, url);
+  const auth = await minanVoiceAuth(req, url);
   if (!auth) {
     sendJson(res, 401, { error: "Authentication required" });
     return;
@@ -4961,7 +4986,7 @@ async function handleMinanVoiceStatus(req: IncomingMessage, res: ServerResponse,
  *  R2 configured). The Voice-page button normally goes through
  *  push-local instead, so the browser never handles the raw file. */
 async function handleMinanVoiceUpload(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const auth = minanVoiceAuth(req, url);
+  const auth = await minanVoiceAuth(req, url);
   if (!auth) {
     sendJson(res, 401, { error: "Authentication required" });
     return;
@@ -4984,7 +5009,7 @@ async function handleMinanVoiceUpload(req: IncomingMessage, res: ServerResponse,
 }
 
 async function handleMinanVoiceDownload(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const auth = minanVoiceAuth(req, url);
+  const auth = await minanVoiceAuth(req, url);
   if (!auth) {
     sendJson(res, 401, { error: "Authentication required" });
     return;
@@ -6872,7 +6897,7 @@ async function handleGetShopSettings(req: IncomingMessage, res: ServerResponse) 
 async function handleDesktopShopSettings(req: IncomingMessage, res: ServerResponse) {
   const auth = String(req.headers.authorization ?? "");
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const email = token ? getDeviceTokenEmail(token) : null;
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   if (req.method === "GET") {
     sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
@@ -7551,8 +7576,6 @@ async function handleDesktopSelfUpdate(req: IncomingMessage, res: ServerResponse
 // local receive-config endpoint cross-origin — narrows who can push config
 // into a locally running instance to "pages this app itself serves".
 const DESKTOP_PROVISION_ALLOWED_ORIGINS = new Set([
-  "https://www.hukiai258.com",
-  "https://hukiai258.com",
   "https://videostudioai-iota.vercel.app",
   PRODUCTION_BACKEND_URL,
 ]);
@@ -7637,7 +7660,7 @@ async function handleDesktopProvisionConfig(req: IncomingMessage, res: ServerRes
  *  endpoint above — presenting it is equivalent to having completed that
  *  interactive handshake once already. */
 async function handleDesktopSyncConfig(req: IncomingMessage, res: ServerResponse, token: string) {
-  const email = getDeviceTokenEmail(token);
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) {
     sendJson(res, 401, { error: "Invalid or unknown device token" });
     return;
@@ -7741,7 +7764,7 @@ function openSseStream(req: IncomingMessage, res: ServerResponse, onClose: () =>
 /** Production side of the push channel: a desktop instance subscribes
  *  with its device token and holds the stream open. */
 async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, token: string) {
-  const email = getDeviceTokenEmail(token);
+  const email = await resolveDeviceTokenEmail(token);
   if (!email) {
     sendJson(res, 401, { error: "Invalid or unknown device token" });
     return;
@@ -7926,19 +7949,7 @@ async function handleDesktopReceiveConfig(req: IncomingMessage, res: ServerRespo
 
     setTimeout(() => {
       const distEntry = resolve("dist", "api.js");
-      // dotenv never overrides a variable that is already set, and the child
-      // inherits this process's env — which still holds the OLD values
-      // (DEVICE_SYNC_TOKEN above all). Drop every key the new .env.local
-      // defines so the restarted server really loads the new config.
-      const childEnv: NodeJS.ProcessEnv = { ...process.env };
-      for (const key of Object.keys(dotenv.parse(lines))) delete childEnv[key];
-      // Keep writing to logs/server.log like the launcher-started server.
-      let logFd: number | "ignore" = "ignore";
-      try {
-        mkdirSync(resolve("logs"), { recursive: true });
-        logFd = openSync(resolve("logs", "server.log"), "a");
-      } catch {}
-      spawn(process.execPath, [distEntry], { cwd: resolve("."), env: childEnv, detached: true, stdio: ["ignore", logFd, logFd], windowsHide: true }).unref();
+      spawn(process.execPath, [distEntry], { cwd: resolve("."), detached: true, stdio: "ignore", windowsHide: true }).unref();
       process.exit(0);
     }, 1000);
   } catch (error) {
