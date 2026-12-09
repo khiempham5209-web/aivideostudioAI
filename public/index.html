@@ -13575,25 +13575,32 @@
           // nhập + đúng chủ dự án mới mở được; exe ưu tiên bản local).
           const deliveredFiles = Array.isArray(part.files) && part.files.length ? part.files
             : (def.key === "voice" && project.voiceAsset ? [project.voiceAsset] : []);
-          const filesHtml = deliveredFiles.length ? `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:center;text-align:center;">${deliveredFiles.map((f) => {
+          // Bảng cột phần việc (chủ duyệt mẫu 2026-12-09): Phần việc |
+          // Nội dung/Tải (nội dung + nút tải chung cột) | Xem | Trạng
+          // thái (pill + nút) | Log (thời gian).
+          const contentHtml = deliveredFiles.length ? `<span style="display:flex;flex-direction:column;gap:6px;">${deliveredFiles.map((f) => `<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;"><span class="tiny" style="font-weight:600;word-break:break-all;">${escapeHtml(f.fileName || "file")}</span><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;">⬇ Tải</a></span>`).join("")}</span>` : "";
+          const previewHtml = deliveredFiles.length ? `<span style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;">${deliveredFiles.map((f) => {
             const isImg = String(f.mimeType || "").startsWith("image/");
             const isVideo = String(f.mimeType || "").startsWith("video/");
             const isAudio = String(f.mimeType || "").startsWith("audio/");
             const href = fileUrl(f.filePath || "");
-            return `<span style="display:inline-flex;gap:4px;align-items:center;justify-content:center;text-align:center;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;">👁 ${escapeHtml(f.fileName || "file")}</a><a class="btn" href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;">⬇ Tải</a></span>`;
+            return `<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(127,127,127,.4);" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<a class="btn" href="${href}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;">👁 Xem</a></span>`;
           }).join("")}</span>` : "";
-          const textHtml = part.text ? `<details style="flex-basis:100%;"><summary class="tiny" style="cursor:pointer;font-weight:700;">📄 Nội dung Muse đã giao — bấm để xem / sao chép</summary><textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea></details>` : "";
-          return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed rgba(127,127,127,.25);">
-              <span style="min-width:150px;font-weight:600;">${def.label}${def.key === "thumbnail" ? ` <span class="tiny" style="color:var(--muted,#94a3b8);">${projectAspect(project)} · ${thumbnailSizeFor(projectAspect(project))}</span>` : ""}</span>${partStatusPill(part.status)}
-              ${part.note ? `<span class="tiny" style="color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}${part.updatedAt ? ` · ${formatDateTime(part.updatedAt)}` : ""}</span>` : ""}
-              ${filesHtml}${textHtml}
-              <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
+          const textHtml = part.text ? `<details><summary class="tiny" style="cursor:pointer;font-weight:700;">📄 Nội dung Muse đã giao — bấm để xem / sao chép</summary><textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea></details>` : "";
+          const noteHtml = part.note ? `<span class="tiny" style="color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}</span>` : "";
+          const logHtml = part.updatedAt ? `<span class="tiny" style="color:var(--muted,#94a3b8);white-space:nowrap;">${formatDateTime(part.updatedAt)}</span>` : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
+          return `<tr style="border-bottom:1px dashed rgba(127,127,127,.25);vertical-align:top;">
+              <td style="padding:8px 6px;font-weight:600;white-space:nowrap;">${def.label}${def.key === "thumbnail" ? `<br /><span class="tiny" style="color:var(--muted,#94a3b8);font-weight:400;">${projectAspect(project)} · ${thumbnailSizeFor(projectAspect(project))}</span>` : ""}</td>
+              <td style="padding:8px 6px;">${noteHtml}${contentHtml}${textHtml}${!noteHtml && !contentHtml && !textHtml ? `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>` : ""}</td>
+              <td style="padding:8px 6px;">${previewHtml || `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`}</td>
+              <td style="padding:8px 6px;">${partStatusPill(part.status)}<span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="doing">Đang làm</button>
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="waiting">Chờ duyệt</button>
                 <button class="btn" type="button" data-part-set="${def.key}" data-project="${project.id}" data-status="done">Xong</button>
                 <button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}">↩ Làm lại phần này</button>
-              </span>
-            </div>`;
+              </span></td>
+              <td style="padding:8px 6px;">${logHtml}</td>
+            </tr>`;
         }).join("");
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
         const wcBlock = kind === "content" ? `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
@@ -13613,7 +13620,10 @@
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
             </span></div>
             <div class="panel-body field-stack">
-              <div>${rows}</div>
+              <div style="overflow-x:auto;"><table style="width:100%;min-width:820px;border-collapse:collapse;font-size:13px;">
+                <thead><tr style="color:var(--muted,#94a3b8);text-align:left;border-bottom:1px solid rgba(127,127,127,.35);"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung / Tải</th><th style="padding:8px 6px;">Xem</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Log</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table></div>
               ${chotBlockHtml(kind, project, parts)}
               ${wcBlock}
               <div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
