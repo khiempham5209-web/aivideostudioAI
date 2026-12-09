@@ -3943,18 +3943,18 @@
             <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></div><div class="panel-body">
               <div id="syncLogSummaryCard" class="tiny">Chưa tải.</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px;align-items:center;">
-                <label class="tiny">Máy <select id="syncLogDevice"><option value="all">Tất cả</option></select></label>
-                <label class="tiny">Từ <input type="date" id="syncLogFrom"></label>
-                <label class="tiny">đến <input type="date" id="syncLogTo"></label>
-                <label class="tiny">Bảng <select id="syncLogTable"><option value="all">Tất cả</option></select></label>
-                <label class="tiny"><input type="checkbox" id="syncLogAbnormal"> Chỉ lượt bất thường</label>
-                <select id="syncLogThreshold"><option value="51200">&gt;50 KB</option><option value="102400" selected>&gt;100 KB</option><option value="512000">&gt;500 KB</option><option value="1048576">&gt;1 MB</option><option value="errors">chỉ lượt lỗi</option></select>
+                <label class="tiny">Máy <select id="syncLogDevice" style="width:auto;flex:0 0 auto;"><option value="all">Tất cả</option></select></label>
+                <label class="tiny">Từ <input type="date" id="syncLogFrom" style="width:auto;flex:0 0 auto;"></label>
+                <label class="tiny">đến <input type="date" id="syncLogTo" style="width:auto;flex:0 0 auto;"></label>
+                <label class="tiny">Bảng <select id="syncLogTable" style="width:auto;flex:0 0 auto;"><option value="all">Tất cả</option></select></label>
+                <label class="tiny" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><input type="checkbox" id="syncLogAbnormal" style="width:auto;margin:0;"> Chỉ lượt bất thường</label>
+                <select id="syncLogThreshold" style="width:auto;flex:0 0 auto;"><option value="51200">&gt;50 KB</option><option value="102400" selected>&gt;100 KB</option><option value="512000">&gt;500 KB</option><option value="1048576">&gt;1 MB</option><option value="errors">chỉ lượt lỗi</option></select>
               </div>
               <p class="tiny" id="syncLogFiltered"></p>
               <div id="syncLogList" class="tiny" style="overflow:auto;"></div>
               <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px;">
                 <span class="tiny" id="syncLogPager"></span>
-                <select id="syncLogPageSize"><option>50</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option></select>
+                <select id="syncLogPageSize" style="width:auto;flex:0 0 auto;"><option>50</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option></select>
               </div>
             </div></div>
           </div>
