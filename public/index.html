@@ -3940,7 +3940,23 @@
             <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button>
           </div>
           <div id="storagePaneLog">
-            <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></div><div class="panel-body"><p class="tiny" id="syncLogSummary">Chưa tải.</p><div id="syncLogList" class="tiny" style="max-height:60vh;overflow:auto;"></div></div></div>
+            <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></div><div class="panel-body">
+              <div id="syncLogSummaryCard" class="tiny">Chưa tải.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px;align-items:center;">
+                <label class="tiny">Máy <select id="syncLogDevice"><option value="all">Tất cả</option></select></label>
+                <label class="tiny">Từ <input type="date" id="syncLogFrom"></label>
+                <label class="tiny">đến <input type="date" id="syncLogTo"></label>
+                <label class="tiny">Bảng <select id="syncLogTable"><option value="all">Tất cả</option></select></label>
+                <label class="tiny"><input type="checkbox" id="syncLogAbnormal"> Chỉ lượt bất thường</label>
+                <select id="syncLogThreshold"><option value="51200">&gt;50 KB</option><option value="102400" selected>&gt;100 KB</option><option value="512000">&gt;500 KB</option><option value="1048576">&gt;1 MB</option><option value="errors">chỉ lượt lỗi</option></select>
+              </div>
+              <p class="tiny" id="syncLogFiltered"></p>
+              <div id="syncLogList" class="tiny" style="overflow:auto;"></div>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px;">
+                <span class="tiny" id="syncLogPager"></span>
+                <select id="syncLogPageSize"><option>50</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option></select>
+              </div>
+            </div></div>
           </div>
           <div id="storagePaneServers" style="display:none;">
             <div id="serverUsageCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px;"></div>
@@ -4489,6 +4505,62 @@
             } catch (e) { if (out) out.textContent = "Dọn thất bại."; }
           });
 
+          const syncLogState = { page: 1 };
+          async function loadSyncLog() {
+            const card = $("#syncLogSummaryCard"), list = $("#syncLogList");
+            if (!card || !list) return;
+            const dev = $("#syncLogDevice")?.value || "all";
+            const from = $("#syncLogFrom")?.value || "";
+            const to = $("#syncLogTo")?.value || "";
+            const tbl = $("#syncLogTable")?.value || "all";
+            const abnormal = $("#syncLogAbnormal")?.checked;
+            const threshold = $("#syncLogThreshold")?.value || "102400";
+            const pageSize = $("#syncLogPageSize")?.value || "50";
+            const qs = new URLSearchParams({ device: dev, table: tbl, page: String(syncLogState.page), pageSize });
+            if (from) qs.set("from", from);
+            if (to) qs.set("to", to);
+            if (abnormal && threshold === "errors") qs.set("onlyErrors", "1");
+            else if (abnormal) qs.set("minBytes", threshold);
+            try {
+              const r = await api("/api/storage/sync-log?" + qs.toString());
+              const fmtDay = (d) => { const [y, m, dd] = String(d).split("-"); return `${dd}/${m}/${y}`; };
+              const fmtDayShort = (d) => { const [, m, dd] = String(d).split("-"); return `${dd}/${m}`; };
+              const machineTable = (bucket) => {
+                const rows = (bucket.machines || []).map((m) => `<tr><td>${r2Esc(m.deviceLabel)}</td><td style="text-align:right;">${m.merges.toLocaleString("vi-VN")}</td><td style="text-align:right;">${m.rows.toLocaleString("vi-VN")}</td><td style="text-align:right;">${r2Fmt(m.approxBytes)}</td></tr>`).join("");
+                return `<table class="table"><thead><tr><th>Máy</th><th style="text-align:right;">Lượt</th><th style="text-align:right;">Dòng</th><th style="text-align:right;">Dung lượng</th></tr></thead><tbody>${rows}<tr style="font-weight:700;"><td>Tổng tài khoản</td><td style="text-align:right;">${bucket.total.merges.toLocaleString("vi-VN")}</td><td style="text-align:right;">${bucket.total.rows.toLocaleString("vi-VN")}</td><td style="text-align:right;">${r2Fmt(bucket.total.approxBytes)}</td></tr></tbody></table>`;
+              };
+              const pct = r.transferLimitBytes ? Math.round(r.last30.total.approxBytes / r.transferLimitBytes * 100) : 0;
+              card.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
+                <div><div style="font-weight:700;">Hôm nay ${fmtDay(r.today.day)}</div><div style="font-size:15px;font-weight:700;min-height:24px;">${r.today.total.merges.toLocaleString("vi-VN")} lượt · ${r2Fmt(r.today.total.approxBytes)}</div>${machineTable(r.today)}</div>
+                <div><div style="font-weight:700;">30 ngày gần nhất (${fmtDayShort(r.last30.from)}–${fmtDayShort(r.last30.to)})</div><div style="font-size:15px;font-weight:700;min-height:24px;">${r.last30.total.merges.toLocaleString("vi-VN")} lượt · ${r2Fmt(r.last30.total.approxBytes)} <span style="font-size:13px;font-weight:400;opacity:.75;">/ hạn mức ${r2Fmt(r.transferLimitBytes)} (đã dùng ${pct}%)</span></div>${machineTable(r.last30)}</div>
+              </div>`;
+              const devSel = $("#syncLogDevice");
+              if (devSel && devSel.options.length <= 1) {
+                const seen = new Map();
+                [...(r.today.machines || []), ...(r.last30.machines || [])].forEach((m) => seen.set(m.deviceId, m.deviceLabel));
+                seen.forEach((label, id) => { const o = document.createElement("option"); o.value = id; o.textContent = label; devSel.appendChild(o); });
+              }
+              const tblSel = $("#syncLogTable");
+              if (tblSel && tblSel.options.length <= 1) (r.tables || []).forEach((t) => { const o = document.createElement("option"); o.value = t; o.textContent = t; tblSel.appendChild(o); });
+              const filt = $("#syncLogFiltered");
+              if (filt) filt.innerHTML = `<b>Tổng theo bộ lọc:</b> ${r.filtered.merges.toLocaleString("vi-VN")} lượt · ${r.filtered.rows.toLocaleString("vi-VN")} dòng · <b>${r2Fmt(r.filtered.approxBytes)}</b>`;
+              list.innerHTML = (r.entries || []).length
+                ? "<table class='table'><thead><tr><th>Thời gian</th><th>Máy</th><th>Bảng đã kéo</th><th>Dòng</th><th>Dung lượng</th><th></th></tr></thead><tbody>" +
+                  r.entries.map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).map((t) => t.table + " (" + t.rows.toLocaleString("vi-VN") + ")").join(", ") || "— không có gì mới"}${e.warning ? `<div style="color:#f59e0b;">${r2Esc(e.warning)}</div>` : ""}</td><td>${e.totalRows.toLocaleString("vi-VN")}</td><td>${r2Fmt(e.approxBytes)}</td><td>${e.ok ? "✅" : "⚠️ lỗi"}</td></tr>`).join("") + "</tbody></table>"
+                : "Chưa có lượt đồng bộ nào khớp bộ lọc (chi tiết lưu trên máy này 30 ngày).";
+              const pager = $("#syncLogPager");
+              if (pager) {
+                const btn = (label, pg, dis) => `<button class="btn" type="button" data-syncpage="${pg}" ${dis ? "disabled" : ""}>${label}</button>`;
+                pager.innerHTML = `Trang ${r.page}/${r.totalPages} · ${btn("‹ Trước", r.page - 1, r.page <= 1)} ${btn("Sau ›", r.page + 1, r.page >= r.totalPages)}`;
+                pager.querySelectorAll("[data-syncpage]").forEach((b) => b.addEventListener("click", () => { syncLogState.page = Number(b.dataset.syncpage); loadSyncLog(); }));
+              }
+            } catch (e) { card.textContent = "Không tải được log đồng bộ."; }
+          }
+          window.loadSyncLog = loadSyncLog;
+          ["#syncLogDevice", "#syncLogFrom", "#syncLogTo", "#syncLogTable", "#syncLogAbnormal", "#syncLogThreshold", "#syncLogPageSize"].forEach((sel) => {
+            $(sel)?.addEventListener("change", () => { syncLogState.page = 1; loadSyncLog(); });
+          });
+
           async function loadServerUsage() {
             const mount = $("#serverUsageCards"); if (!mount) return;
             const card = (title, plan, body, note) => `<div class="panel"><div class="panel-body field-stack"><label>${title}</label><p class="tiny">Gói: <b>${plan}</b></p>${body}<p class="tiny">${note}</p></div></div>`;
@@ -4518,16 +4590,11 @@
                   !(srv.vercel.configured && typeof srv.vercel.deploymentsToday === "number") ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.vercel.error || "Server chưa trả số đo Vercel (có thể đang deploy bản mới) — bấm Làm mới sau ít phút.")}</p>` :
                   `<p class="tiny">Deployment hôm nay: <b>${srv.vercel.deploymentsToday ?? 0}</b> / ${srv.vercel.dailyLimit ?? 100} · tháng này: <b>${srv.vercel.deploymentsThisMonth ?? 0}</b> (trong ${srv.vercel.deploymentsSampled ?? 0} lần gần nhất)</p>${bar(srv.vercel.deploymentsToday ?? 0, srv.vercel.dailyLimit ?? 100)}<p class="tiny">${srv.vercel.projectCount ?? 0} dự án: ${r2Esc((srv.vercel.projects || []).join(", "))}${srv.vercel.latestDeployAt ? ` · deploy gần nhất ${new Date(srv.vercel.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.vercel.latestDeployState || "?")})` : ""}</p>`,
                   srv.vercel.configured && typeof srv.vercel.deploymentsToday === "number" ? String(srv.vercel.note || "").replace(/Chưa nối API đo[^.]*\.?/g, "").trim() : "Giới hạn 100 deployment/ngày.");
-              const sum = $("#syncLogSummary"), list = $("#syncLogList");
-              if (sum) sum.textContent = `Tháng này: ${srv.neon.sync.month.merges} lần đồng bộ, ${srv.neon.sync.month.rows} dòng, ~${r2Fmt(srv.neon.sync.month.approxBytes)}. Hôm nay: ${srv.neon.sync.today.merges} lần, ~${r2Fmt(srv.neon.sync.today.approxBytes)}.`;
-              if (list) list.innerHTML = (srv.neon.log || []).length
-                ? "<table class='table'><thead><tr><th>Thời gian</th><th>Bảng có dữ liệu</th><th>Dòng</th><th>Dung lượng</th><th>Kết quả</th></tr></thead><tbody>" +
-                  srv.neon.log.map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).map((t) => t.table + " (" + t.rows + ")").join(", ") || "— không có gì mới"}</td><td>${e.totalRows}</td><td>${r2Fmt(e.approxBytes)}</td><td>${e.ok ? "✅" : "⚠️ lỗi"}</td></tr>`).join("") + "</tbody></table>"
-                : "Chưa có lần đồng bộ nào được ghi log (log bắt đầu từ bản này).";
+              loadSyncLog();
             } catch (e) { mount.innerHTML = "<p class='tiny'>Không tải được số liệu server.</p>"; }
           }
           window.loadServerUsage = loadServerUsage;
-          $("#syncLogRefresh")?.addEventListener("click", loadServerUsage);
+          $("#syncLogRefresh")?.addEventListener("click", () => { loadServerUsage(); loadSyncLog(); });
           const showStorageTab = (which) => {
             const logPane = $("#storagePaneLog"), srvPane = $("#storagePaneServers");
             const logBtn = $("#storageTabLog"), srvBtn = $("#storageTabServers");
