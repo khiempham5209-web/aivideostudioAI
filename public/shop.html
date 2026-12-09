@@ -1051,7 +1051,8 @@
       isBio = view === "bio";
       document.documentElement.classList.toggle("bio-mode", isBio);
       document.documentElement.classList.remove("view-pending");
-      if (isBio) renderBioProfile();
+      // Leaving bio mode on a live re-apply must also drop the bio colours.
+      if (isBio) renderBioProfile(); else applyBioColors(bioProfile);
     }
     // Phòng khi mạng chậm/lỗi: quá 2.5s chưa biết thì cứ hiện màn đang có.
     setTimeout(() => document.documentElement.classList.remove("view-pending"), 2500);
@@ -1171,18 +1172,37 @@
     // Falls back to the live API when there's no snapshot (e.g. served
     // directly from Render, or before the Vercel mirror is set up) so this
     // page keeps working exactly as before either way.
+    function renderShop(shopView, profile) {
+      applyView(shopView, profile);
+      if (isBio) { renderBioGrid(); return; }
+      renderDrawer();
+      renderSections();
+      renderPinned();
+      renderHighlights();
+      document.getElementById("highlightSection").style.display = allProducts.length ? "" : "none";
+    }
+    // Shop settings (layout, colours, show name/price, links) are read LIVE
+    // after the snapshot renders: saving them no longer triggers a Vercel
+    // rebuild, so products.json may carry older settings. Re-render only if
+    // they differ; a slow/asleep backend just leaves the snapshot showing.
+    function refreshLiveShopSettings(snapshotView, snapshotProfile) {
+      fetch("/api/public/shop-settings", { cache: "no-store", signal: AbortSignal.timeout(15000) })
+        .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then((live) => {
+          if (!live || !live.ok) return;
+          const same = live.shopView === snapshotView && JSON.stringify(live.bioProfile ?? null) === JSON.stringify(snapshotProfile ?? null);
+          if (!same) renderShop(live.shopView, live.bioProfile);
+        })
+        .catch(() => {});
+    }
+
     fetch("/products.json")
       .then((r) => { if (!r.ok) throw new Error("no static snapshot"); return r.json(); })
       .catch(() => fetch("/api/public/products").then((r) => r.json()))
       .then((data) => {
         allProducts = data.products || [];
-        applyView(data.shopView, data.bioProfile);
-        if (isBio) { renderBioGrid(); return; }
-        renderDrawer();
-        renderSections();
-        renderPinned();
-        renderHighlights();
-        document.getElementById("highlightSection").style.display = allProducts.length ? "" : "none";
+        renderShop(data.shopView, data.bioProfile);
+        refreshLiveShopSettings(data.shopView, data.bioProfile);
       })
       .catch(() => {
         const msg = '<div class="empty" style="grid-column:1/-1;">Không tải được danh sách, thử lại sau.</div>';

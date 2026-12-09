@@ -3583,7 +3583,7 @@
         <div class="modal-backdrop" id="bioEditorModal">
           <section class="modal">
             <div class="panel-head">
-              <div><h3>Tùy chỉnh trang Rút gọn</h3><p class="tiny">Phần đầu trang hukiai258.com khi bật giao diện "Rút gọn". Lưu xong web cập nhật sau khoảng 1-2 phút.</p></div>
+              <div><h3>Tùy chỉnh trang Rút gọn</h3><p class="tiny">Phần đầu trang hukiai258.com khi bật giao diện "Rút gọn". Lưu xong tải lại trang là thấy ngay.</p></div>
               <button class="btn" id="closeBioEditorButton" type="button">Đóng</button>
             </div>
             <div class="panel-body field-stack">
@@ -6086,7 +6086,7 @@
             body: JSON.stringify({ shopView: btn.dataset.view }),
           });
           showShopView(data.shopView);
-          status.textContent = "✅ Đã lưu — web đổi giao diện sau khoảng 1-2 phút.";
+          status.textContent = "✅ Đã lưu — tải lại hukiai258.com là thấy ngay.";
         } catch (error) {
           loadShopView();
           status.textContent = `❌ Không lưu được: ${error.error || error.message || error}`;
@@ -6275,7 +6275,7 @@
             body: JSON.stringify({ bioProfile: readBioEditor() }),
           });
           fillBioEditor(data.bioProfile || {});
-          $("#bioEditorStatus").textContent = "✅ Đã lưu — hukiai258.com cập nhật sau khoảng 1-2 phút.";
+          $("#bioEditorStatus").textContent = "✅ Đã lưu — tải lại hukiai258.com là thấy ngay.";
         } catch (error) {
           $("#bioEditorStatus").textContent = `❌ Không lưu được: ${error.error || error.message || error}`;
         } finally {

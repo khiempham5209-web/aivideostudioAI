@@ -6870,6 +6870,23 @@ async function getShopView(): Promise<ShopView> {
   return SHOP_VIEWS.includes(value as ShopView) ? (value as ShopView) : "catalog";
 }
 
+// Live shop settings for the public showcase page. The page shows its
+// pre-baked products.json first, then asks this endpoint and re-applies
+// layout/colours/toggles/links if they changed — so saving shop settings no
+// longer needs a Vercel rebuild (one deployment per save, 100/day cap).
+// Held in memory: Neon is read once per server boot, and every successful
+// save refreshes the cache, so visitors never cost a Neon query.
+let publicShopSettingsCache: { shopView: ShopView; bioProfile: BioProfile } | null = null;
+async function loadPublicShopSettings() {
+  if (!publicShopSettingsCache) publicShopSettingsCache = { shopView: await getShopView(), bioProfile: await getBioProfile() };
+  return publicShopSettingsCache;
+}
+async function handlePublicShopSettings(_req: IncomingMessage, res: ServerResponse) {
+  const settings = await loadPublicShopSettings();
+  res.setHeader("Cache-Control", "no-store");
+  sendJson(res, 200, { ok: true, ...settings });
+}
+
 async function handleGetShopSettings(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -6914,9 +6931,10 @@ async function handleDesktopShopSettings(req: IncomingMessage, res: ServerRespon
   if (body.bioProfile !== undefined) results.push(await setSiteSetting("bio_profile", JSON.stringify(sanitizeBioProfile(body.bioProfile))));
   if (!results.length) { sendJson(res, 400, { error: "Không có gì để lưu" }); return; }
   if (results.some((ok) => !ok)) { sendJson(res, 502, { error: "Server chưa ghi được cài đặt lên Neon — thử lưu lại." }); return; }
-  sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
+  publicShopSettingsCache = { shopView: await getShopView(), bioProfile: await getBioProfile() };
+  sendJson(res, 200, { ok: true, ...publicShopSettingsCache });
   emitDesktopDataChanged();
-  void triggerVercelShopRebuild();
+  // No Vercel rebuild: the showcase reads /api/public/shop-settings live.
 }
 
 // Accepts either or both of shopView / bioProfile, so the layout toggle and
@@ -6974,10 +6992,10 @@ async function handleUpdateShopSettings(req: IncomingMessage, res: ServerRespons
     sendJson(res, 502, { error: "Server chưa ghi được cài đặt lên Neon — thử lưu lại." });
     return;
   }
-  sendJson(res, 200, { ok: true, shopView: await getShopView(), bioProfile: await getBioProfile() });
+  publicShopSettingsCache = { shopView: await getShopView(), bioProfile: await getBioProfile() };
+  sendJson(res, 200, { ok: true, ...publicShopSettingsCache });
   emitDesktopDataChanged();
-  // The static mirror bakes these into products.json, so rebuild it.
-  void triggerVercelShopRebuild();
+  // No Vercel rebuild: the showcase reads /api/public/shop-settings live.
 }
 
 async function handlePublicProductClick(_req: IncomingMessage, res: ServerResponse, productId: string) {
@@ -9284,6 +9302,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "DELETE" && productMatch) {
       await handleDeleteProduct(req, res, productMatch[1]);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/public/shop-settings") {
+      await handlePublicShopSettings(req, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/public/products") {
