@@ -53,7 +53,6 @@ import {
   listSyncTransferLog,
   syncTransferSummary,
   createSession,
-  createMidnightSession,
   listLocalAuthAccounts,
   getLocalAuth,
   setLocalAuthPassword,
@@ -7073,8 +7072,8 @@ async function handleLocalLoginPassword(req: IncomingMessage, res: ServerRespons
     sendJson(res, 401, { error: "Sai email hoặc mật khẩu" });
     return;
   }
-  const session = createMidnightSession(email);
-  setCookie(res, SESSION_COOKIE, session.id, "Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+  const session = createSession(email); // 30 days, same as Google — no midnight logout
+  setCookie(res, SESSION_COOKIE, session.id);
   sendJson(res, 200, { ok: true, user: getUser(email) });
 }
 
@@ -7087,8 +7086,8 @@ async function handleLocalLoginTotp(req: IncomingMessage, res: ServerResponse) {
     sendJson(res, 401, { error: "Mã xác thực không đúng" });
     return;
   }
-  const session = createMidnightSession(email);
-  setCookie(res, SESSION_COOKIE, session.id, "Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+  const session = createSession(email); // 30 days, same as Google — no midnight logout
+  setCookie(res, SESSION_COOKIE, session.id);
   sendJson(res, 200, { ok: true, user: getUser(email) });
 }
 
@@ -7169,8 +7168,8 @@ async function handleVerifyLoginEmailCode(req: IncomingMessage, res: ServerRespo
     sendJson(res, 401, { error: "Mã không đúng — kiểm tra lại email mới nhất." }); return;
   }
   deleteLoginEmailCode(email);
-  const session = createMidnightSession(email);
-  setCookie(res, SESSION_COOKIE, session.id, "Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+  const session = createSession(email); // 30 days, same as Google — no midnight logout
+  setCookie(res, SESSION_COOKIE, session.id);
   sendJson(res, 200, { ok: true, user: getUser(email) });
 }
 
