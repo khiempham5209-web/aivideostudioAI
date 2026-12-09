@@ -255,6 +255,7 @@ interface CreateVideoBody {
   voice2Id?: string;
   folderName?: string;
   ratio?: string;
+  style?: string;
   durationSec?: number;
   durationMode?: string;
   productId?: string;
@@ -2786,7 +2787,10 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     });
     return;
   }
-  const ratio = typeof body.ratio === "string" && ["16:9", "9:16", "1:1"].includes(body.ratio) ? body.ratio : undefined;
+  const settingsRatio = getUserSettings(user.email).default_ratio;
+  const ratio = typeof body.ratio === "string" && ["16:9", "9:16", "1:1"].includes(body.ratio)
+    ? body.ratio
+    : (["16:9", "9:16", "1:1"].includes(settingsRatio) ? settingsRatio : undefined);
   const durationSec = Number(body.durationSec);
   let productId: string | undefined;
   if (typeof body.productId === "string" && body.productId.trim()) {
@@ -2823,6 +2827,16 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
   }
   if (mode === "content" && body.workConfig && typeof body.workConfig === "object") {
     stampProjectWorkConfig(project.id, sanitizeWorkConfig(body.workConfig));
+  }
+  // Phong cách chọn ở form Tạo dự án mới phải đi theo dự án sang thẻ
+  // Quản lý (trước đây chỉ nối vào prompt rồi mất) — lưu vào parts_json.
+  if (typeof body.style === "string" && body.style.trim()) {
+    const fresh = getProject(project.id);
+    let parts: Record<string, unknown> = {};
+    try { parts = fresh?.parts_json ? JSON.parse(fresh.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+    parts.style = body.style.trim();
+    parts.source = "create-form";
+    updateProjectParts(project.id, JSON.stringify(parts));
   }
   if (body.render === true) {
     if (DISABLE_WEB_RENDER) {
@@ -3014,10 +3028,30 @@ async function handleListContentQueueAll(req: IncomingMessage, res: ServerRespon
   }
 }
 
+
+/** Độ dài gợi ý cột C KichBanYTB ("Dưới 60 giây", "5 phút", "10-15
+ *  phút", "2:30") -> giây mục tiêu của dự án. Không đọc được thì ước
+ *  lượng từ số từ kịch bản (giọng minan đo thật ~4,1 từ/giây). */
+function parseSuggestedDurationSec(text: string | undefined, scriptText: string): { sec: number; source: string } {
+  const t = (text || "").toLowerCase().replace(",", ".");
+  const range = t.match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(phút|phut|giây|giay|s\b)/);
+  if (range) {
+    const mult = range[3].startsWith("ph") ? 60 : 1;
+    return { sec: Math.round(((Number(range[1]) + Number(range[2])) / 2) * mult), source: "sheet-range" };
+  }
+  const colon = t.match(/(\d+)\s*:\s*(\d{1,2})/);
+  if (colon) return { sec: Number(colon[1]) * 60 + Number(colon[2]), source: "sheet" };
+  const mins = t.match(/(\d+(?:\.\d+)?)\s*(phút|phut)/);
+  const secs = t.match(/(\d+(?:\.\d+)?)\s*(giây|giay)/);
+  if (mins || secs) return { sec: Math.round((mins ? Number(mins[1]) * 60 : 0) + (secs ? Number(secs[1]) : 0)), source: "sheet" };
+  const words = scriptText.split(/\s+/).filter(Boolean).length;
+  return { sec: Math.min(1800, Math.max(30, Math.round(words / 4.1 / 5) * 5)), source: "script-words" };
+}
+
 /** Imports one KichBanYTB row's script VERBATIM as a new project's
  *  scenes (never regenerated), stamps the project id back into Sheet
  *  column H. Throws {statusCode, message} on a missing script. */
-async function createProjectFromQueueItem(ownerEmail: string, item: { row: number; deTai: string }) {
+async function createProjectFromQueueItem(ownerEmail: string, item: { row: number; deTai: string; doDai?: string; phongCach?: string }) {
   const row = item.row;
   let scriptText = "";
   try {
@@ -3044,6 +3078,11 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     };
   });
   const selectedVoice = findVoiceOption(undefined);
+  // Dự án từ Nội dung mang theo kịch bản + độ dài gợi ý (cột C) +
+  // phong cách (cột D); tỉ lệ lấy mặc định trong Cài đặt — chủ chốt
+  // lại cả hai ngay trên thẻ Quản lý trước khi giao việc.
+  const suggested = parseSuggestedDurationSec(item.doDai, scriptText);
+  const settingsRatio = getUserSettings(ownerEmail).default_ratio;
   const project = createProject({
     ownerEmail,
     topic: item.deTai,
@@ -3052,6 +3091,8 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     voiceSpeed: 1,
     voice2Id: null,
     voice2Name: null,
+    aspectRatio: ["16:9", "9:16", "1:1"].includes(settingsRatio) ? settingsRatio : undefined,
+    targetDurationSec: suggested.sec,
     contentQueueRow: row,
     mode: "content",
   });
@@ -3059,6 +3100,16 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
   project.title = item.deTai;
   replaceProjectScenes(project.id, scenes);
   stampProjectWorkConfig(project.id, sanitizeWorkConfig({ script: "off" }));
+  {
+    const fresh = getProject(project.id);
+    let parts: Record<string, unknown> = {};
+    try { parts = fresh?.parts_json ? JSON.parse(fresh.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+    parts.source = "content-queue";
+    if (item.phongCach?.trim()) parts.style = item.phongCach.trim();
+    if (item.doDai?.trim()) parts.suggestedDuration = item.doDai.trim();
+    parts.durationSource = suggested.source;
+    updateProjectParts(project.id, JSON.stringify(parts));
+  }
   let sheetWarning: string | undefined;
   try {
     await writeContentQueueResult(row, scriptText, project.id);
@@ -5165,8 +5216,25 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
   if (body.workConfig && typeof body.workConfig === "object") {
     current.workConfig = sanitizeWorkConfig(body.workConfig);
   }
-  const updated = updateProjectParts(projectId, JSON.stringify(current));
-  sendJson(res, 200, { ok: true, project: updated });
+  // Chốt tỉ lệ + độ dài ngay trên thẻ Quản lý trước khi giao việc
+  // (chủ chốt 2026-12-09) — lưu thẳng vào cột dự án để mọi khâu sau
+  // (tranh, thumbnail, ghép video) đọc cùng một giá trị.
+  const aspectIn = typeof body.aspectRatio === "string" ? body.aspectRatio : (typeof body.ratio === "string" ? body.ratio : "");
+  const durationIn = Number(body.targetDurationSec ?? body.durationSec);
+  const projectPatch: { aspect_ratio?: string; target_duration_sec?: number } = {};
+  if (aspectIn) {
+    if (!["16:9", "9:16", "1:1"].includes(aspectIn)) {
+      sendJson(res, 400, { error: "Tỉ lệ video không hợp lệ (16:9, 9:16 hoặc 1:1)" });
+      return;
+    }
+    projectPatch.aspect_ratio = aspectIn;
+  }
+  if (Number.isFinite(durationIn) && durationIn > 0) {
+    projectPatch.target_duration_sec = Math.min(1800, Math.max(10, Math.round(durationIn)));
+  }
+  if (Object.keys(projectPatch).length) updateProject(projectId, projectPatch);
+  updateProjectParts(projectId, JSON.stringify(current));
+  sendJson(res, 200, { ok: true, project: getProject(projectId) });
 }
 
 /** "Đã đăng" for both production lines (mục 3 + 4): story projects write
