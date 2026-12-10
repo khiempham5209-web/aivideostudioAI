@@ -3940,7 +3940,7 @@
             <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button>
           </div>
           <div id="storagePaneLog">
-            <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></div><div class="panel-body">
+            <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><span style="display:flex;gap:8px;"><button class="btn primary" id="syncDashboardBtn" type="button">📊 Dashboard</button><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></span></div><div class="panel-body">
               <div id="syncLogSummaryCard" class="tiny">Chưa tải.</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px;align-items:center;">
                 <label class="tiny">Máy <select id="syncLogDevice" style="width:auto;flex:0 0 auto;"><option value="all">Tất cả</option></select></label>
@@ -3957,6 +3957,16 @@
                 <select id="syncLogPageSize" style="width:auto;flex:0 0 auto;"><option>50</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option></select>
               </div>
             </div></div>
+          </div>
+          <div id="syncDashboardModal" style="display:none;width:100%;">
+            <div style="width:100%;background:var(--panel,#16181d);color:inherit;border:1px solid rgba(127,127,127,.35);border-radius:18px;padding:20px;margin-bottom:14px;">
+              <div style="position:relative;text-align:center;">
+                <h3 style="margin:0;font-size:19px;">📊 Dashboard sử dụng Neon</h3>
+                <p class="tiny" id="syncDashboardSub" style="margin:4px 0 0;"></p>
+                <button class="btn" id="syncDashboardClose" type="button" style="position:absolute;right:0;top:0;">✕ Đóng</button>
+              </div>
+              <div id="syncDashboardBody" style="margin-top:16px;">Đang tải dữ liệu thật…</div>
+            </div>
           </div>
           <div id="storagePaneServers" style="display:none;">
             <div id="serverUsageCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px;"></div>
@@ -4522,7 +4532,7 @@
             if (abnormal && threshold === "errors") qs.set("onlyErrors", "1");
             else if (abnormal) qs.set("minBytes", threshold);
             try {
-              const r = await api("/api/storage/sync-log?" + qs.toString());
+              const r = await api("/api/storage/sync-log?" + qs.toString()); window.__syncReport = r;
               const fmtDay = (d) => { const [y, m, dd] = String(d).split("-"); return `${dd}/${m}/${y}`; };
               const fmtDayShort = (d) => { const [, m, dd] = String(d).split("-"); return `${dd}/${m}`; };
               const machineTable = (bucket) => {
@@ -4557,6 +4567,40 @@
             } catch (e) { card.textContent = "Không tải được log đồng bộ."; }
           }
           window.loadSyncLog = loadSyncLog;
+          function renderSyncDashboard() {
+            const r = window.__syncReport; const body = $("#syncDashboardBody"); if (!body) return;
+            if (!r) { body.textContent = "Chưa có dữ liệu — bấm Làm mới trước."; return; }
+            const d = r.dashboard || { hourly: [], daily: [], abnormalRecent: [] };
+            $("#syncDashboardSub").textContent = "Dữ liệu thật từ log đồng bộ · hôm nay " + r.today.day.split("-").reverse().join("/");
+            const bars = (items, label, val, hot) => {
+              const max = Math.max(1, ...items.map(val));
+              return `<div style="display:flex;align-items:flex-end;gap:4px;height:150px;border-bottom:1px solid rgba(127,127,127,.4);">` + items.map((it) => `<div title="${label(it)}: ${r2Fmt(val(it))}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;"><div style="height:${Math.max(2, val(it) / max * 100)}%;background:${hot && hot(it) ? "#e5484d" : "var(--accent,#6e56cf)"};border-radius:4px 4px 0 0;"></div></div>`).join("") + `</div><div style="display:flex;gap:4px;">` + items.map((it) => `<span class="tiny" style="flex:1;text-align:center;">${label(it)}</span>`).join("") + `</div>`;
+            };
+            const kpi = (t, v, sub) => `<div style="background:rgba(127,127,127,.12);border-radius:12px;padding:12px;"><div class="tiny">${t}</div><div style="font-size:20px;font-weight:800;">${v}</div><div class="tiny">${sub}</div></div>`;
+            const pct30 = r.transferLimitBytes ? (r.last30.total.approxBytes / r.transferLimitBytes * 100) : 0;
+            const machineRows = (r.last30.machines || []).map((m) => { const share = r.last30.total.approxBytes ? Math.round(m.approxBytes / r.last30.total.approxBytes * 100) : 0; return `<tr><td>${r2Esc(m.deviceLabel)}</td><td style="text-align:right;">${m.merges.toLocaleString("vi-VN")}</td><td style="text-align:right;">${r2Fmt(m.approxBytes)}</td><td style="text-align:right;">${share}%</td></tr>`; }).join("");
+            const abnormalRows = (d.abnormalRecent || []).map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).slice(0, 3).map((t) => t.table + " (" + t.rows.toLocaleString("vi-VN") + ")").join(", ")}</td><td style="text-align:right;">${e.totalRows.toLocaleString("vi-VN")}</td><td style="text-align:right;color:#e5484d;font-weight:700;">${r2Fmt(e.approxBytes)}</td></tr>`).join("");
+            body.innerHTML = `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+                ${kpi("Hôm nay", r2Fmt(r.today.total.approxBytes), r.today.total.merges.toLocaleString("vi-VN") + " lượt")}
+                ${kpi("30 ngày", r2Fmt(r.last30.total.approxBytes), pct30.toFixed(1) + "% hạn mức " + r2Fmt(r.transferLimitBytes))}
+                ${kpi("Bất thường gần nhất", (d.abnormalRecent || []).length + " lượt", "trên 100 KB")}
+                ${kpi("Máy đang xem", r2Esc(r.thisDevice?.deviceLabel || "—"), "dữ liệu gom theo tài khoản")}
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:14px;">
+                <div><b>Theo giờ — hôm nay</b>${bars(d.hourly || [], (h) => String(h.hour).padStart(2, "0") + "h", (h) => h.approxBytes, (h) => h.abnormalBytes > 0)}</div>
+                <div><b>Theo ngày — 30 ngày</b>${bars(d.daily || [], (x) => x.day.slice(8) + "/" + x.day.slice(5, 7), (x) => x.approxBytes, (x) => x.approxBytes > 16 * 1024 * 1024)}</div>
+                <div><b>Theo máy — 30 ngày</b><table class="table"><thead><tr><th>Máy</th><th style="text-align:right;">Lượt</th><th style="text-align:right;">Dung lượng</th><th style="text-align:right;">Tỉ trọng</th></tr></thead><tbody>${machineRows}</tbody></table></div>
+                <div><b>30 ngày / hạn mức</b><div style="height:12px;border-radius:99px;background:rgba(127,127,127,.25);overflow:hidden;margin:14px 0 8px;"><div style="height:100%;width:${Math.min(100, pct30)}%;background:var(--accent,#6e56cf);"></div></div><p class="tiny">${r2Fmt(r.last30.total.approxBytes)} / ${r2Fmt(r.transferLimitBytes)} (${pct30.toFixed(1)}%). Hạn mức chỉnh được — tháng sau đặt 500 MB.</p></div>
+              </div>
+              <div style="margin-top:16px;"><b>⚠️ Lượt bất thường gần nhất</b>
+              ${abnormalRows ? `<table class="table"><thead><tr><th>Thời gian</th><th>Máy</th><th>Bảng đã kéo</th><th style="text-align:right;">Dòng</th><th style="text-align:right;">Dung lượng</th></tr></thead><tbody>${abnormalRows}</tbody></table>` : `<p class="tiny">Không có lượt nào trên 100 KB.</p>`}
+              </div>`;
+          }
+          $("#syncDashboardBtn")?.addEventListener("click", async () => { const m = $("#syncDashboardModal"); if (m) m.style.display = "block"; await loadSyncLog(); renderSyncDashboard(); });
+          $("#syncDashboardClose")?.addEventListener("click", () => { const m = $("#syncDashboardModal"); if (m) m.style.display = "none"; });
+          $("#syncDashboardModal")?.addEventListener("click", (e) => { if (e.target.id === "syncDashboardModal") e.target.style.display = "none"; });
+
           ["#syncLogDevice", "#syncLogFrom", "#syncLogTo", "#syncLogTable", "#syncLogAbnormal", "#syncLogThreshold", "#syncLogPageSize"].forEach((sel) => {
             $(sel)?.addEventListener("change", () => { syncLogState.page = 1; loadSyncLog(); });
           });
