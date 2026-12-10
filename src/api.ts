@@ -174,6 +174,9 @@ import {
   DEFAULT_PRODUCT_RULES,
   type TimelineTrackType,
   neonTransferLimitBytes,
+  getNeonApiStatus,
+  saveNeonApiConfig,
+  fetchNeonUsage,
 } from "./storage/db.js";
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
@@ -1144,6 +1147,26 @@ async function handleSyncLog(req: IncomingMessage, res: ServerResponse) {
     dashFrom: q.get("dashFrom") ?? undefined,
   });
   sendJson(res, 200, { ok: true, ...report });
+}
+
+/** Neon API key for the official usage number — stored only on this
+ *  machine (local_secrets, never mirrored); the response never echoes it. */
+async function handleNeonApi(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (req.method === "GET") {
+    if (new URL(req.url ?? "", "http://localhost").searchParams.get("refresh") === "1") await fetchNeonUsage(true);
+    sendJson(res, 200, { ok: true, ...getNeonApiStatus() });
+    return;
+  }
+  try {
+    const body = (await readJsonBody(req)) as unknown as { apiKey?: string; projectId?: string };
+    await saveNeonApiConfig(String(body.apiKey ?? ""), String(body.projectId ?? ""));
+    const st = getNeonApiStatus();
+    sendJson(res, 200, { ok: !st.lastError, ...st });
+  } catch (e) {
+    sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
+  }
 }
 
 async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
@@ -8741,6 +8764,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/storage/servers") {
       await handleServersUsage(req, res);
+      return;
+    }
+
+    if (url.pathname === "/api/storage/neon-api" && (req.method === "GET" || req.method === "POST")) {
+      await handleNeonApi(req, res);
       return;
     }
 

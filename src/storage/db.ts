@@ -1061,6 +1061,24 @@ db.exec(`
     updated_at TEXT NOT NULL,
     PRIMARY KEY(day, device_id, account_email)
   );
+  -- Real bytes on the Postgres wire per machine per day (2026-12-10):
+  -- every query, empty polls included — what Neon actually sends out.
+  CREATE TABLE IF NOT EXISTS sync_wire_daily (
+    day TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_label TEXT NOT NULL,
+    rx_bytes INTEGER NOT NULL DEFAULT 0,
+    tx_bytes INTEGER NOT NULL DEFAULT 0,
+    connections INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(day, device_id)
+  );
+  -- Machine-local secrets (never mirrored to Postgres): Neon API key.
+  CREATE TABLE IF NOT EXISTS local_secrets (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 try { db.exec("ALTER TABLE assets ADD COLUMN updated_at TEXT"); } catch { /* exists */ }
 for (const col of ["device_id TEXT","device_label TEXT","account_email TEXT","warning TEXT"]) { try { db.exec(`ALTER TABLE sync_transfer_log ADD COLUMN ${col}`); } catch { /* exists */ } }
@@ -1118,6 +1136,92 @@ pgPool?.on("error", (error) => {
   console.error("Postgres pool idle client error:", error instanceof Error ? error.message : error);
 });
 let pgWriteQueue: Promise<void> = Promise.resolve();
+
+// ===== Wire meter (2026-12-10): real bytes Neon sends this process =====
+// Counts every byte read off each pooled connection's socket (all
+// queries: empty polls, writes' replies, dashboard reads), plus TLS
+// record framing and a fixed per-connection cost for the TLS handshake
+// (certificate chain) + SCRAM auth that happen before "connect" fires.
+const WIRE_CONNECT_RX = 6 * 1024, WIRE_CONNECT_TX = 2 * 1024, WIRE_TLS_RECORD = 16 * 1024, WIRE_TLS_OVERHEAD = 29;
+const wireMem = { day: "", rx: 0, tx: 0, conns: 0 };
+function wireAdd(rx: number, tx: number, conns = 0) {
+  const day = localDayKey();
+  if (wireMem.day && wireMem.day !== day) wireFlushLocal();
+  wireMem.day = day; wireMem.rx += rx; wireMem.tx += tx; wireMem.conns += conns;
+}
+pgPool?.on("connect", (client) => {
+  try {
+    wireAdd(WIRE_CONNECT_RX, WIRE_CONNECT_TX, 1);
+    const stream = (client as unknown as { connection?: { stream?: NodeJS.ReadWriteStream & { write: (...a: unknown[]) => boolean } } }).connection?.stream;
+    if (!stream) return;
+    const tls = (n: number) => n + Math.ceil(n / WIRE_TLS_RECORD) * WIRE_TLS_OVERHEAD;
+    stream.on("data", (b: Buffer) => wireAdd(tls(b.length), 0));
+    const write = stream.write.bind(stream);
+    stream.write = (chunk: unknown, ...rest: unknown[]) => { const n = Buffer.isBuffer(chunk) ? chunk.length : typeof chunk === "string" ? Buffer.byteLength(chunk) : 0; wireAdd(0, tls(n)); return write(chunk, ...rest); };
+  } catch { /* metering must never break the pool */ }
+});
+let wireLastMirrorAt = 0;
+function wireFlushLocal() {
+  if (!wireMem.day || (!wireMem.rx && !wireMem.tx && !wireMem.conns)) return;
+  try {
+    const { deviceId, deviceLabel } = syncDeviceIdentity();
+    db.prepare(`INSERT INTO sync_wire_daily (day, device_id, device_label, rx_bytes, tx_bytes, connections, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(day, device_id) DO UPDATE SET device_label = excluded.device_label, rx_bytes = rx_bytes + excluded.rx_bytes,
+        tx_bytes = tx_bytes + excluded.tx_bytes, connections = connections + excluded.connections, updated_at = excluded.updated_at`)
+      .run(wireMem.day, deviceId, deviceLabel, wireMem.rx, wireMem.tx, wireMem.conns, new Date().toISOString());
+    db.prepare("DELETE FROM sync_wire_daily WHERE day < ?").run(localDayKey(new Date(Date.now() - 70 * 86400_000)));
+  } catch (e) { console.warn("wire meter flush failed:", e instanceof Error ? e.message : String(e)); }
+  wireMem.rx = 0; wireMem.tx = 0; wireMem.conns = 0;
+}
+/** Mirror this machine's wire totals up (GREATEST, like the daily summary),
+ *  at most every 15 min — each mirror write is itself a few hundred bytes. */
+function wireMirrorUp(force = false) {
+  wireFlushLocal();
+  if (!pgPool || (!force && Date.now() - wireLastMirrorAt < 15 * 60_000)) return;
+  wireLastMirrorAt = Date.now();
+  try {
+    const { deviceId } = syncDeviceIdentity();
+    const rows = db.prepare("SELECT * FROM sync_wire_daily WHERE device_id = ? AND day >= ?").all(deviceId, localDayKey(new Date(Date.now() - 2 * 86400_000))) as Array<Record<string, unknown>>;
+    for (const r of rows) void pgExec(
+      `INSERT INTO sync_wire_daily (day, device_id, device_label, rx_bytes, tx_bytes, connections, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (day, device_id) DO UPDATE SET device_label = EXCLUDED.device_label, rx_bytes = GREATEST(sync_wire_daily.rx_bytes, EXCLUDED.rx_bytes),
+         tx_bytes = GREATEST(sync_wire_daily.tx_bytes, EXCLUDED.tx_bytes), connections = GREATEST(sync_wire_daily.connections, EXCLUDED.connections), updated_at = EXCLUDED.updated_at`,
+      [r.day, r.device_id, r.device_label, Number(r.rx_bytes), Number(r.tx_bytes), Number(r.connections), r.updated_at]);
+  } catch (e) { console.warn("wire meter mirror failed:", e instanceof Error ? e.message : String(e)); }
+}
+if (pgPool) {
+  setInterval(() => wireFlushLocal(), 60_000).unref();
+  setInterval(() => wireMirrorUp(), 5 * 60_000).unref();
+}
+// A machine whose local disk was wiped (Server web on every Render
+// redeploy) restarts its counters at 0 while Neon keeps the day's
+// earlier total under GREATEST — the restart would silently drop it.
+// Once per process per day, if Neon is ahead of local, add Neon's
+// total in so counting resumes from where the previous process was.
+const counterSeeded = new Set<string>();
+async function seedCountersFromNeon(day: string) {
+  const pool = pgPool; if (!pool || counterSeeded.has(day)) return;
+  counterSeeded.add(day);
+  try {
+    const { deviceId } = syncDeviceIdentity();
+    const email = syncAccountEmail();
+    const s = (await pool.query("SELECT merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day = $1 AND device_id = $2 AND account_email = $3", [day, deviceId, email])).rows[0] as { merges: string; total_rows: string; approx_bytes: string } | undefined;
+    const loc = db.prepare("SELECT merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day = ? AND device_id = ? AND account_email = ?").get(day, deviceId, email) as { merges: number; total_rows: number; approx_bytes: number } | undefined;
+    if (s && Number(s.approx_bytes) > Number(loc?.approx_bytes ?? 0)) {
+      db.prepare(`INSERT INTO sync_daily_summary (day, device_id, device_label, account_email, merges, total_rows, approx_bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(day, device_id, account_email) DO UPDATE SET merges = merges + excluded.merges, total_rows = total_rows + excluded.total_rows, approx_bytes = approx_bytes + excluded.approx_bytes`)
+        .run(day, deviceId, syncDeviceIdentity().deviceLabel, email, Number(s.merges), Number(s.total_rows), Number(s.approx_bytes), new Date().toISOString());
+    }
+    const w = (await pool.query("SELECT rx_bytes, tx_bytes, connections FROM sync_wire_daily WHERE day = $1 AND device_id = $2", [day, deviceId])).rows[0] as { rx_bytes: string; tx_bytes: string; connections: string } | undefined;
+    wireFlushLocal();
+    const wl = db.prepare("SELECT rx_bytes FROM sync_wire_daily WHERE day = ? AND device_id = ?").get(day, deviceId) as { rx_bytes: number } | undefined;
+    if (w && Number(w.rx_bytes) > Number(wl?.rx_bytes ?? 0)) {
+      db.prepare(`INSERT INTO sync_wire_daily (day, device_id, device_label, rx_bytes, tx_bytes, connections, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(day, device_id) DO UPDATE SET rx_bytes = rx_bytes + excluded.rx_bytes, tx_bytes = tx_bytes + excluded.tx_bytes, connections = connections + excluded.connections`)
+        .run(day, deviceId, syncDeviceIdentity().deviceLabel, Number(w.rx_bytes), Number(w.tx_bytes), Number(w.connections), new Date().toISOString());
+    }
+  } catch (e) { counterSeeded.delete(day); console.warn("counter seed from Neon failed:", e instanceof Error ? e.message : String(e)); }
+}
 
 // This app's own tables (dropped AND recreated fresh by the steps below).
 const LEGACY_MIRROR_TABLES = [
@@ -1705,6 +1809,8 @@ async function initPostgresMirror() {
     { label: "sync_watermarks_remote", sql: `CREATE TABLE IF NOT EXISTS sync_watermarks_remote (device_id TEXT NOT NULL, table_name TEXT NOT NULL, watermark TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(device_id, table_name))` },
     { label: "sync_log_detail", sql: `CREATE TABLE IF NOT EXISTS sync_log_detail (at TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', tables_json TEXT NOT NULL, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1, warning TEXT, PRIMARY KEY(at, device_id))` },
     { label: "sync_daily_summary", sql: `CREATE TABLE IF NOT EXISTS sync_daily_summary (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', merges INTEGER NOT NULL DEFAULT 0, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id, account_email))` },
+    { label: "sync_wire_daily", sql: `CREATE TABLE IF NOT EXISTS sync_wire_daily (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, rx_bytes BIGINT NOT NULL DEFAULT 0, tx_bytes BIGINT NOT NULL DEFAULT 0, connections INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id))` },
+    { label: "neon_usage_snapshot", sql: `CREATE TABLE IF NOT EXISTS neon_usage_snapshot (id TEXT PRIMARY KEY, data_transfer_bytes BIGINT NOT NULL DEFAULT 0, written_data_bytes BIGINT NOT NULL DEFAULT 0, period_start TEXT, period_end TEXT, fetched_at TEXT NOT NULL, device_label TEXT NOT NULL DEFAULT '')` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
     { label: "assets.storage_class", sql: `ALTER TABLE assets ADD COLUMN IF NOT EXISTS storage_class TEXT NOT NULL DEFAULT 'project_asset'` },
@@ -2232,6 +2338,8 @@ function recordSyncTransfer(fetched: Array<{ table: string; rows: DbRow[] }>, to
     // per machine/day) so every machine sees account-wide totals and
     // the server's summary survives Render redeploys.
     const day = localDayKey();
+    if (!counterSeeded.has(day)) void seedCountersFromNeon(day);
+    wireMirrorUp();
     db.prepare(`INSERT INTO sync_daily_summary (day, device_id, device_label, account_email, merges, total_rows, approx_bytes, updated_at)
       VALUES (?, ?, ?, ?, 1, ?, ?, ?)
       ON CONFLICT(day, device_id, account_email) DO UPDATE SET device_label = excluded.device_label,
@@ -2279,6 +2387,71 @@ export function syncTransferSummary() {
 
 /** Hạn mức truyền dữ liệu Neon theo tháng (giờ VN): 5 GB tới hết 12/2026, từ 01/2027 còn 500 MB. */
 export function neonTransferLimitBytes(day: string): number { return day >= "2027-01-01" ? 500 * 1024 ** 2 : 5 * 1024 ** 3; }
+// ===== Neon API (official project usage), key kept on this machine only =====
+type NeonApiConfig = { apiKey: string; projectId: string; source: "env" | "local" };
+function getLocalSecret(name: string): string { try { return (db.prepare("SELECT value FROM local_secrets WHERE name = ?").get(name) as { value: string } | undefined)?.value ?? ""; } catch { return ""; } }
+function setLocalSecret(name: string, value: string) {
+  if (value) db.prepare("INSERT INTO local_secrets (name, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(name, value, new Date().toISOString());
+  else db.prepare("DELETE FROM local_secrets WHERE name = ?").run(name);
+}
+function neonApiConfig(): NeonApiConfig | null {
+  if (process.env.NEON_API_KEY) return { apiKey: process.env.NEON_API_KEY, projectId: process.env.NEON_PROJECT_ID || "", source: "env" };
+  const apiKey = getLocalSecret("neon_api_key");
+  return apiKey ? { apiKey, projectId: getLocalSecret("neon_project_id"), source: "local" } : null;
+}
+export type NeonUsageSnapshot = { dataTransferBytes: number; writtenDataBytes: number; periodStart: string | null; periodEnd: string | null; fetchedAt: string; deviceLabel: string; projectId?: string; projectName?: string };
+let neonUsageCache: NeonUsageSnapshot | null = null;
+let neonUsageError: string | null = null;
+let neonUsageInflight: Promise<NeonUsageSnapshot | null> | null = null;
+async function neonApiGet(path: string, apiKey: string): Promise<Record<string, unknown>> {
+  const res = await fetch("https://console.neon.tech/api/v2" + path, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+  if (res.status === 401) throw new Error("API key không hợp lệ hoặc đã bị xoá (401).");
+  if (res.status === 403) throw new Error("API key không có quyền xem project này (403).");
+  if (res.status === 404) throw new Error("Không tìm thấy project — kiểm tra lại Project ID (404).");
+  if (!res.ok) throw new Error(`Neon API lỗi ${res.status}.`);
+  return (await res.json()) as Record<string, unknown>;
+}
+/** Read the project's usage counters from the Neon API (console.neon.tech —
+ *  not the database, so this costs no Neon data transfer). */
+export async function fetchNeonUsage(force = false): Promise<NeonUsageSnapshot | null> {
+  const cfg = neonApiConfig(); if (!cfg) return null;
+  if (!force && neonUsageCache && Date.now() - Date.parse(neonUsageCache.fetchedAt) < 10 * 60_000) return neonUsageCache;
+  if (neonUsageInflight) return neonUsageInflight;
+  neonUsageInflight = (async () => {
+    try {
+      let projectId = cfg.projectId;
+      if (!projectId) {
+        const list = ((await neonApiGet("/projects?limit=100", cfg.apiKey)).projects as Array<{ id: string }> | undefined) ?? [];
+        if (list.length !== 1) throw new Error(list.length ? `Tài khoản có ${list.length} project — hãy nhập Project ID.` : "Không thấy project nào với key này.");
+        projectId = list[0].id;
+      }
+      const p = (await neonApiGet(`/projects/${encodeURIComponent(projectId)}`, cfg.apiKey)).project as Record<string, unknown> | undefined;
+      if (!p) throw new Error("Neon API không trả về thông tin project.");
+      if (p.data_transfer_bytes === undefined) throw new Error("Neon API không trả về số truyền dữ liệu (data_transfer_bytes) cho gói này.");
+      const snap: NeonUsageSnapshot = { dataTransferBytes: Number(p.data_transfer_bytes) || 0, writtenDataBytes: Number(p.written_data_bytes) || 0, periodStart: (p.consumption_period_start as string) ?? null, periodEnd: (p.consumption_period_end as string) ?? null, fetchedAt: new Date().toISOString(), deviceLabel: syncDeviceIdentity().deviceLabel, projectId, projectName: String(p.name ?? "") };
+      neonUsageCache = snap; neonUsageError = null;
+      void pgExec(`INSERT INTO neon_usage_snapshot (id, data_transfer_bytes, written_data_bytes, period_start, period_end, fetched_at, device_label) VALUES ('project',$1,$2,$3,$4,$5,$6)
+        ON CONFLICT (id) DO UPDATE SET data_transfer_bytes = EXCLUDED.data_transfer_bytes, written_data_bytes = EXCLUDED.written_data_bytes, period_start = EXCLUDED.period_start, period_end = EXCLUDED.period_end, fetched_at = EXCLUDED.fetched_at, device_label = EXCLUDED.device_label`,
+        [snap.dataTransferBytes, snap.writtenDataBytes, snap.periodStart, snap.periodEnd, snap.fetchedAt, snap.deviceLabel]);
+      return snap;
+    } catch (e) { neonUsageError = e instanceof Error ? e.message : String(e); return null; }
+    finally { neonUsageInflight = null; }
+  })();
+  return neonUsageInflight;
+}
+export function getNeonApiStatus() {
+  const cfg = neonApiConfig();
+  return { configured: !!cfg, source: cfg?.source ?? null, keyHint: cfg ? cfg.apiKey.slice(0, 5) + "…" + cfg.apiKey.slice(-4) : null, projectId: cfg?.projectId || neonUsageCache?.projectId || null, lastError: neonUsageError, snapshot: neonUsageCache };
+}
+export async function saveNeonApiConfig(apiKey: string, projectId: string) {
+  const key = apiKey.trim(), pid = projectId.trim();
+  if (key && !/^napi_[A-Za-z0-9]{20,}$/.test(key)) throw new Error("API key Neon phải bắt đầu bằng napi_.");
+  if (pid && !/^[a-z0-9-]{6,64}$/.test(pid)) throw new Error("Project ID không đúng dạng (vd: aged-wildflower-123456).");
+  setLocalSecret("neon_api_key", key); setLocalSecret("neon_project_id", key ? pid : "");
+  neonUsageCache = null; neonUsageError = null;
+  return key ? fetchNeonUsage(true) : null;
+}
+
 export interface SyncLogFilters { device?: string; from?: string; to?: string; table?: string; minBytes?: number; onlyErrors?: boolean; page?: number; pageSize?: number; dashFrom?: string }
 /** Full sync-log report: account-wide summary (today + last 30 days,
  *  per machine, from Neon daily summaries merged with local) plus
@@ -2305,6 +2478,29 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
       const res = await pgPool.query("SELECT day, device_id, device_label, account_email, merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day >= $1", [from30]);
       absorb(res.rows as SumRow[]);
     } catch (e) { console.warn("sync daily summary Neon read failed:", e instanceof Error ? e.message : String(e)); }
+  }
+  // Reconcile with the per-pass detail rows (Neon mirror): a machine whose
+  // counter restarted (Server web after a Render redeploy) under-reports
+  // in its summary; the detail rows are each pass, so per machine/day take
+  // the larger of the two. Zero-row passes have 0 bytes, so bytes match.
+  let detailRows: Array<Record<string, unknown>> = [];
+  try {
+    if (pgPool) detailRows = (await pgPool.query("SELECT at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning FROM sync_log_detail WHERE at >= $1 ORDER BY at DESC LIMIT 5000", [`${from30}T00:00:00`])).rows as Array<Record<string, unknown>>;
+  } catch (e) { console.warn("sync log detail read failed:", e instanceof Error ? e.message : String(e)); }
+  if (!detailRows.length) { try { detailRows = db.prepare("SELECT * FROM sync_transfer_log WHERE at >= ? ORDER BY id DESC LIMIT 5000").all(`${from30}T00:00:00`) as Array<Record<string, unknown>>; } catch { /* old local DB */ } }
+  {
+    const det = new Map<string, SumRow>();
+    for (const r of detailRows) {
+      const day = localDayKey(new Date(String(r.at)));
+      const key = `${day}|${r.device_id}|${r.account_email ?? ""}`;
+      const d = det.get(key) ?? { day, device_id: String(r.device_id ?? "unknown"), device_label: String(r.device_label ?? r.device_id ?? "—"), account_email: String(r.account_email ?? ""), merges: 0, total_rows: 0, approx_bytes: 0 };
+      d.merges++; d.total_rows += Number(r.total_rows) || 0; d.approx_bytes += Number(r.approx_bytes) || 0; det.set(key, d);
+    }
+    for (const [key, d] of det) {
+      const cur = byKey.get(key);
+      if (!cur) byKey.set(key, d);
+      else if (d.approx_bytes > cur.approx_bytes) byKey.set(key, { ...cur, approx_bytes: d.approx_bytes, total_rows: Math.max(cur.total_rows, d.total_rows), merges: Math.max(cur.merges, d.merges) });
+    }
   }
   const sums = [...byKey.values()];
   const allMachines = new Map<string, string>();
@@ -2357,12 +2553,6 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
   const dailyMap = new Map<string, { day: string; merges: number; approxBytes: number; abnormalBytes: number }>();
   let abnormalRecent: ReturnType<typeof mapSyncLogRow>[] = [];
   try {
-    let detailRows: Array<Record<string, unknown>> = [];
-    if (pgPool) {
-      const res = await pgPool.query("SELECT at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning FROM sync_log_detail WHERE at >= $1 ORDER BY at DESC LIMIT 5000", [`${from30}T00:00:00`]);
-      detailRows = res.rows as Array<Record<string, unknown>>;
-    }
-    if (!detailRows.length) detailRows = db.prepare("SELECT * FROM sync_transfer_log WHERE at >= ? ORDER BY id DESC LIMIT 5000").all(`${from30}T00:00:00`) as Array<Record<string, unknown>>;
     const vn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false });
     for (const r of detailRows) {
       const parts = Object.fromEntries(vn.formatToParts(new Date(String(r.at))).map((x) => [x.type, x.value]));
@@ -2405,7 +2595,34 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
     d.merges += r.merges; d.approxBytes += r.approx_bytes; days.set(r.day, d);
   }
   for (const d of dailyMap.values()) if (!days.has(d.day)) days.set(d.day, { ...d });
+  // Same per-machine reconciliation for the chart's last-30-day part.
+  {
+    const recon = new Map<string, number>();
+    for (const r of sums) recon.set(r.day, (recon.get(r.day) ?? 0) + r.approx_bytes);
+    for (const [day, bytes] of recon) { const d = days.get(day); if (d && bytes > d.approxBytes) d.approxBytes = bytes; }
+  }
+  // Wire meter (real bytes on the Postgres connection, every machine) and
+  // the official Neon API number (if a key is set up on some machine).
+  wireFlushLocal();
+  const wireKey = new Map<string, { day: string; device_id: string; device_label: string; rx: number; tx: number; conns: number }>();
+  const absorbWire = (rows: Array<Record<string, unknown>>) => { for (const r of rows) { const k = `${r.day}|${r.device_id}`; const rx = Number(r.rx_bytes) || 0; const cur = wireKey.get(k); if (!cur || rx > cur.rx) wireKey.set(k, { day: String(r.day), device_id: String(r.device_id), device_label: String(r.device_label), rx, tx: Number(r.tx_bytes) || 0, conns: Number(r.connections) || 0 }); } };
+  try { absorbWire(db.prepare("SELECT * FROM sync_wire_daily WHERE day >= ?").all(dashFrom) as Array<Record<string, unknown>>); } catch { /* old local DB */ }
+  // This process's not-yet-flushed bytes are already in local after wireFlushLocal().
+  let official: NeonUsageSnapshot | null = null;
+  if (pgPool) {
+    try { absorbWire((await pgPool.query("SELECT day, device_id, device_label, rx_bytes, tx_bytes, connections FROM sync_wire_daily WHERE day >= $1", [dashFrom])).rows); } catch (e) { console.warn("wire daily read failed:", e instanceof Error ? e.message : String(e)); }
+    try { const o = (await pgPool.query("SELECT * FROM neon_usage_snapshot WHERE id = 'project'")).rows[0] as Record<string, unknown> | undefined;
+      if (o) official = { dataTransferBytes: Number(o.data_transfer_bytes), writtenDataBytes: Number(o.written_data_bytes), periodStart: (o.period_start as string) ?? null, periodEnd: (o.period_end as string) ?? null, fetchedAt: String(o.fetched_at), deviceLabel: String(o.device_label || "") }; } catch { /* table not created yet */ }
+  }
+  const mine = await fetchNeonUsage().catch(() => null);
+  if (mine && (!official || mine.fetchedAt >= official.fetchedAt)) official = mine;
+  const wireDays = new Map<string, { day: string; rxBytes: number; txBytes: number; connections: number; devices: Record<string, number> }>();
+  for (const w of wireKey.values()) { const d = wireDays.get(w.day) ?? { day: w.day, rxBytes: 0, txBytes: 0, connections: 0, devices: {} }; d.rxBytes += w.rx; d.txBytes += w.tx; d.connections += w.conns; d.devices[w.device_id] = (d.devices[w.device_id] ?? 0) + w.rx; wireDays.set(w.day, d); }
+  const wireLabels: Record<string, string> = {}; for (const w of wireKey.values()) wireLabels[w.device_id] = w.device_label;
   return {
+    wire: { daily: [...wireDays.values()].sort((a, b) => a.day.localeCompare(b.day)), labels: wireLabels, since: [...wireDays.keys()].sort()[0] ?? null },
+    neonOfficial: official,
+    neonApi: getNeonApiStatus(),
     dashboard: { hourly, daily: [...days.values()].filter((d) => d.day >= dashFrom).sort((a, b) => a.day.localeCompare(b.day)), dailyFrom: dashFrom, abnormalRecent },
     today: { day: today, ...bucket(sums.filter((r) => r.day === today)) },
     last30: { from: from30, to: today, ...bucket(sums) },
