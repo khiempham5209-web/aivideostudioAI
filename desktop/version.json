@@ -1,5 +1,5 @@
 {
-  "version": "1.3.5",
+  "version": "1.3.6",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Sua log lich su truyen: nhip heartbeat dung moc chat, gom theo ngay gio Viet Nam, chi tiet theo ca tai khoan, co dinh so dong. Gom tu 1.3.4: tab Log lich su truyen moi, cai dat hop nhat theo tung truong, chot chong lap dong bo, cau hinh trang trung bay merge tung truong."
+  "notes": "Dau trang dong bo luu ben tren Neon theo ID may (khoi dong lai khong tai lai tu dau). Gian nhip dong bo khi ranh: 12 giay -> 60 giay -> 3 phut khi lien tuc khong co du lieu moi; co thay doi that la nhanh lai ngay."
 }
