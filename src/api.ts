@@ -3039,15 +3039,25 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
     if (!enabled) return;
     const cfg = sanitizeWorkConfig(parts.workConfig, project.mode);
     if (cfg.video === "off") return;
-    const dupe = listClaudeRequests(project.owner_email, "story_production").some((r) => {
-      if (r.status !== "pending") return false;
-      try {
-        const pl = JSON.parse(r.payload_json || "{}") as Record<string, unknown>;
-        return pl.projectId === projectId && pl.autoAssembleAfterVoice === true
-          && ((voiceAssetId && pl.voiceAssetId === voiceAssetId) || (voiceJobId && pl.voiceJobId === voiceJobId));
-      } catch { return false; }
-    });
+    const pendingForProject = listClaudeRequests(project.owner_email, "story_production")
+      .filter((r) => r.status === "pending")
+      .map((r) => {
+        try { return { r, pl: JSON.parse(r.payload_json || "{}") as Record<string, unknown> }; } catch { return { r, pl: {} as Record<string, unknown> }; }
+      })
+      .filter(({ pl }) => pl.projectId === projectId);
+    const pendingAssembles = pendingForProject.filter(({ pl }) => pl.autoAssembleAfterVoice === true && pl.assembleOnly === true);
+    const dupe = pendingAssembles.some(({ pl }) =>
+      (voiceAssetId && pl.voiceAssetId === voiceAssetId) || (voiceJobId && pl.voiceJobId === voiceJobId));
     if (dupe) return;
+    // Voice tạo lại: lệnh ghép cũ (voice cũ) còn chờ thì đóng lại, chỉ giữ
+    // lệnh ghép theo voice mới nhất — Muse không ghép hai lần.
+    for (const { r } of pendingAssembles) {
+      updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh ghép mới (voice được tạo lại)." });
+    }
+    // Lệnh giao việc chính còn đang làm Video: lệnh ghép phải chờ video gốc
+    // của lệnh đó rồi mới ghép (không ghép lên video cũ / chưa có video).
+    const mainVideoRequest = pendingForProject.find(({ pl }) => pl.assembleOnly !== true
+      && (pl.parts as Record<string, unknown> | undefined)?.video === "Muse");
     const cc = (parts.characterConfig && typeof parts.characterConfig === "object" ? parts.characterConfig : {}) as Record<string, unknown>;
     const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
     const durationSec = Number(project.target_duration_sec) || 30;
@@ -3081,13 +3091,31 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
         outfit: typeof cc.outfit === "string" ? cc.outfit : "",
         outfitAuto: !(typeof cc.outfit === "string" && cc.outfit.trim()),
         characterRule: "Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; trang phục trống thì tự chọn hợp sản phẩm/bối cảnh, có ghi thì làm đúng ghi chú. Sản phẩm giữ đúng ngoại hình ảnh gốc, quay như điện thoại thật.",
-        videoNote: "Voice exe đã tạo xong — Muse ghép voice + video, gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh, giao video final vào hàng Video của dự án.",
+        videoNote: "Voice exe đã tạo xong — Muse ghép voice + video, gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh, giao video final vào hàng Video của dự án."
+          + (mainVideoRequest ? ` Lệnh ${mainVideoRequest.r.id} còn đang làm video gốc: làm xong video của lệnh đó trước, rồi mới ghép voice này vào.` : ""),
+        waitForRequestId: mainVideoRequest?.r.id ?? null,
+        // Gate đóng lệnh chỉ nhận video giao SAU khi lệnh này tạo ra.
+        requireFreshVideo: true,
       },
     });
     const prevVideo = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
     parts.video = { ...prevVideo, status: "doing", note: "Voice xong — đã tự giao Muse ghép voice + video", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
     updateProjectParts(projectId, JSON.stringify(parts));
+    try {
+      createNotification({
+        ownerEmail: project.owner_email,
+        kind: "auto_assemble",
+        title: `🎬 Voice xong — đã giao Muse ghép video: ${project.title || project.topic || "Dự án AFF"}`,
+        body: mainVideoRequest ? "Muse làm xong video gốc rồi sẽ ghép voice vào." : "Muse ghép voice + video (nhạc nền, SFX) và giao vào dự án.",
+        linkPage: "project",
+        linkId: projectId,
+        dedupeKey: `auto-assemble:${request.id}`,
+      });
+    } catch (error) {
+      console.error("Notification create failed (auto-assemble):", error instanceof Error ? error.message : String(error));
+    }
     emitDesktopDataChanged();
+    emitNotificationsChanged();
     console.log(`[auto-assemble] project=${projectId} voice xong -> đã giao Muse ghép voice+video, request=${request.id}`);
   } catch (error) {
     console.error("Auto-assemble after voice failed:", error instanceof Error ? error.message : String(error));
@@ -5374,6 +5402,20 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     };
     body.payload = payload;
   }
+  // AFF: thông tin sản phẩm lấy từ dữ liệu server, không tin danh sách
+  // đang mở trên trình duyệt (chưa mở trang Kho thì client gửi rỗng).
+  if (kind === "story_production" && (body.payload as Record<string, unknown> | undefined)?.mode === "affiliate") {
+    const payload = body.payload as Record<string, unknown>;
+    const project = typeof payload.projectId === "string" ? getProject(payload.projectId) : undefined;
+    const productId = (typeof payload.productId === "string" && payload.productId) || project?.product_id || "";
+    const product = productId ? getProduct(user.email, productId) : undefined;
+    if (product) {
+      payload.productId = product.id;
+      if (!String(payload.productName ?? "").trim()) payload.productName = product.product_name || "";
+      if (!String(payload.keyPoints ?? "").trim()) payload.keyPoints = product.key_points || "";
+      if (!String(payload.originalUrl ?? "").trim()) payload.originalUrl = product.original_url || "";
+    }
+  }
   // Dedupe: the same filing sent twice in quick succession — the owner
   // re-pressing while the free server wakes and the app looks frozen —
   // must create ONE request, not twins (hit live 2026-12-07: 3 identical
@@ -5927,6 +5969,12 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
       if (cfg.metadata === "Muse") owed.push("title", "tags");
       if (cfg.video === "Muse") owed.push("video");
       const missing = owed.filter((k) => !partHasDelivery(projectId, parts, k));
+      // Lệnh tự ghép voice + video: video có sẵn từ trước (chưa ghép) không
+      // tính — phải là video giao sau khi lệnh này được tạo.
+      if (payload.requireFreshVideo === true && owed.includes("video") && !missing.includes("video")) {
+        const fresh = listAssets(projectId).some((a) => (a.type === "video" || a.file_path.includes("claude-video")) && Date.parse(a.created_at) >= since);
+        if (!fresh) missing.push("video (bản đã ghép voice mới — video giao trước lệnh này không tính)");
+      }
       return missing.length ? `Chưa giao nội dung/file cho phần: ${missing.join(", ")} — giao qua POST /api/bridge/projects/:id/part-files (hoặc script endpoint) trước khi đóng yêu cầu.` : null;
     }
     default: return null;
