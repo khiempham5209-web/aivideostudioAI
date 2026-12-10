@@ -173,10 +173,6 @@ import {
   setChatReadMarker,
   DEFAULT_PRODUCT_RULES,
   type TimelineTrackType,
-  neonTransferLimitBytes,
-  getNeonApiStatus,
-  saveNeonApiConfig,
-  fetchNeonUsage,
 } from "./storage/db.js";
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
@@ -269,7 +265,7 @@ interface CreateVideoBody {
   contentQueueRow?: number;
   mode?: string;
   platform?: string;
-  /** Story work-parts config (parts_json.workConfig) — content mode only. */
+  /** Work-parts config (parts_json.workConfig) — Story and AFF. */
   workConfig?: unknown;
 }
 
@@ -1122,7 +1118,7 @@ async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
     }
   }
   sendJson(res, 200, {
-    neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: neonTransferLimitBytes(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date())), computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
+    neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: 5 * 1024 ** 3, computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
     render: usage.render,
     vercel: usage.vercel,
     providerMeasuredAt: new Date(usage.at).toISOString(),
@@ -1140,33 +1136,12 @@ async function handleSyncLog(req: IncomingMessage, res: ServerResponse) {
     from: q.get("from") ?? undefined,
     to: q.get("to") ?? undefined,
     table: q.get("table") ?? undefined,
-    minBytes: q.get("minBytes") != null && q.get("minBytes") !== "" && Number.isFinite(Number(q.get("minBytes"))) ? Number(q.get("minBytes")) : undefined,
+    minBytes: Number(q.get("minBytes") || 0) || undefined,
     onlyErrors: q.get("onlyErrors") === "1",
     page: Number(q.get("page") || 1),
     pageSize: Number(q.get("pageSize") || 50),
-    dashFrom: q.get("dashFrom") ?? undefined,
   });
   sendJson(res, 200, { ok: true, ...report });
-}
-
-/** Neon API key for the official usage number — stored only on this
- *  machine (local_secrets, never mirrored); the response never echoes it. */
-async function handleNeonApi(req: IncomingMessage, res: ServerResponse) {
-  const user = requireUser(req, res);
-  if (!user) return;
-  if (req.method === "GET") {
-    if (new URL(req.url ?? "", "http://localhost").searchParams.get("refresh") === "1") await fetchNeonUsage(true);
-    sendJson(res, 200, { ok: true, ...getNeonApiStatus() });
-    return;
-  }
-  try {
-    const body = (await readJsonBody(req)) as unknown as { apiKey?: string; projectId?: string };
-    await saveNeonApiConfig(String(body.apiKey ?? ""), String(body.projectId ?? ""));
-    const st = getNeonApiStatus();
-    sendJson(res, 200, { ok: !st.lastError, ...st });
-  } catch (e) {
-    sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
-  }
 }
 
 async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
@@ -2887,6 +2862,7 @@ function startAudioJob(projectId: string, jobId: string) {
         audio_path: paths.audio,
         finished_at: new Date().toISOString(),
       });
+      maybeAutoAssembleAfterVoice(projectId, voiceAsset?.id, jobId);
     } catch (error) {
       clearInterval(watchdog);
       const message = error instanceof Error ? error.message : String(error);
@@ -2940,7 +2916,7 @@ async function handleCreateVideo(req: IncomingMessage, res: ServerResponse) {
   });
 }
 
-/* Story work-parts config (Khieme, 2026-12-07): each Story project
+/* Work-parts config (Khieme, 2026-12-07; AFF parity 2026-12-10): each project
  * carries, inside parts_json.workConfig, who produces each part —
  * Muse does ONLY the parts assigned to it. script / illustrations /
  * thumbnail / metadata can go to Muse or nobody; voice belongs to
@@ -2963,13 +2939,18 @@ const WORK_CONFIG_ALLOWED: Record<string, string[]> = {
   thumbnail: ["Muse", "off"],
   metadata: ["Muse", "off"],
 };
-function sanitizeWorkConfig(input: unknown): Record<string, string> {
+function sanitizeWorkConfig(input: unknown, mode?: string): Record<string, string> {
   const src = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const defaults = mode === "affiliate"
+    ? { ...WORK_CONFIG_DEFAULTS, illustrations: "off" }
+    : WORK_CONFIG_DEFAULTS;
   const out: Record<string, string> = {};
   for (const key of Object.keys(WORK_CONFIG_DEFAULTS)) {
     const value = typeof src[key] === "string" ? (src[key] as string) : "";
-    out[key] = WORK_CONFIG_ALLOWED[key].includes(value) ? value : WORK_CONFIG_DEFAULTS[key];
+    out[key] = WORK_CONFIG_ALLOWED[key].includes(value) ? value : defaults[key];
   }
+  // AFF never owes comic illustrations — product media is the visual.
+  if (mode === "affiliate") out.illustrations = "off";
   return out;
 }
 function stampProjectWorkConfig(projectId: string, config: Record<string, string>) {
@@ -3011,6 +2992,80 @@ function setProjectPartAuto(
     emitDesktopDataChanged();
   } catch (error) {
     console.error("Auto part status failed:", error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Tự ghép voice + video (chốt 2026-12-10): AFF mặc định bật — exe tạo
+ *  voice thành công thì server tự filed lệnh cho Muse ghép voice vào
+ *  video (kèm nhạc/SFX), không chờ chủ bấm giao việc lại. Toggle tắt
+ *  trên thẻ AFF (parts_json.autoAssemble.enabled=false) hoặc phần Video
+ *  đặt "off" thì không giao. Chống trùng: cùng voice asset/job đã có
+ *  lệnh assemble đang pending thì không tạo lệnh thứ hai. */
+function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, voiceJobId?: string) {
+  try {
+    const project = getProject(projectId);
+    if (!project || project.mode !== "affiliate") return;
+    let parts: Record<string, unknown> = {};
+    try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+    const aa = parts.autoAssemble;
+    const enabled = aa === undefined ? true
+      : typeof aa === "boolean" ? aa
+      : (aa as Record<string, unknown>)?.enabled !== false;
+    if (!enabled) return;
+    const cfg = sanitizeWorkConfig(parts.workConfig, project.mode);
+    if (cfg.video === "off") return;
+    const dupe = listClaudeRequests(project.owner_email, "story_production").some((r) => {
+      if (r.status !== "pending") return false;
+      try {
+        const pl = JSON.parse(r.payload_json || "{}") as Record<string, unknown>;
+        return pl.projectId === projectId && pl.autoAssembleAfterVoice === true
+          && ((voiceAssetId && pl.voiceAssetId === voiceAssetId) || (voiceJobId && pl.voiceJobId === voiceJobId));
+      } catch { return false; }
+    });
+    if (dupe) return;
+    const cc = (parts.characterConfig && typeof parts.characterConfig === "object" ? parts.characterConfig : {}) as Record<string, unknown>;
+    const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
+    const durationSec = Number(project.target_duration_sec) || 30;
+    const voiceSpeed = Number(project.voice_speed) || 1;
+    const request = createClaudeRequest({
+      ownerEmail: project.owner_email,
+      kind: "story_production",
+      payload: {
+        projectId,
+        mode: "affiliate",
+        title: project.title || project.topic || "",
+        // Completion gate đọc payload.parts: lệnh này chỉ nợ phần Video.
+        parts: { ...cfg, script: "off", illustrations: "off", thumbnail: "off", metadata: "off", video: "Muse" },
+        assembleOnly: true,
+        autoAssembleAfterVoice: true,
+        voiceAssetId: voiceAssetId || null,
+        voiceJobId: voiceJobId || null,
+        aspectRatio: project.aspect_ratio || "9:16",
+        targetDurationSec: durationSec,
+        durationSec,
+        voiceSpeed,
+        targetWords: Math.round(durationSec * 2.5 * voiceSpeed),
+        productId: project.product_id || null,
+        productName: product?.product_name || project.title || "",
+        keyPoints: product?.key_points || "",
+        originalUrl: product?.original_url || "",
+        platform: project.platform || "generic",
+        prompt: project.topic || "",
+        style: typeof parts.style === "string" ? parts.style : "",
+        character: typeof cc.character === "string" && cc.character.trim() ? cc.character : "Ômaichi",
+        outfit: typeof cc.outfit === "string" ? cc.outfit : "",
+        outfitAuto: !(typeof cc.outfit === "string" && cc.outfit.trim()),
+        characterRule: "Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; trang phục trống thì tự chọn hợp sản phẩm/bối cảnh, có ghi thì làm đúng ghi chú. Sản phẩm giữ đúng ngoại hình ảnh gốc, quay như điện thoại thật.",
+        videoNote: "Voice exe đã tạo xong — Muse ghép voice + video, gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh, giao video final vào hàng Video của dự án.",
+      },
+    });
+    const prevVideo = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+    parts.video = { ...prevVideo, status: "doing", note: "Voice xong — đã tự giao Muse ghép voice + video", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+    updateProjectParts(projectId, JSON.stringify(parts));
+    emitDesktopDataChanged();
+    console.log(`[auto-assemble] project=${projectId} voice xong -> đã giao Muse ghép voice+video, request=${request.id}`);
+  } catch (error) {
+    console.error("Auto-assemble after voice failed:", error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -3079,8 +3134,10 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     updateProject(project.id, { title: body.projectName.trim() });
     project.title = body.projectName.trim();
   }
-  if (mode === "content" && body.workConfig && typeof body.workConfig === "object") {
-    stampProjectWorkConfig(project.id, sanitizeWorkConfig(body.workConfig));
+  if (body.workConfig && typeof body.workConfig === "object") {
+    stampProjectWorkConfig(project.id, sanitizeWorkConfig(body.workConfig, mode));
+  } else if (mode === "affiliate") {
+    stampProjectWorkConfig(project.id, sanitizeWorkConfig(null, mode));
   }
   // Phong cách chọn ở form Tạo dự án mới phải đi theo dự án sang thẻ
   // Quản lý (trước đây chỉ nối vào prompt rồi mất) — lưu vào parts_json.
@@ -5281,7 +5338,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
   // blocks of 10 scenes, speed by content. Injected server-side into
   // every story_production payload so Muse always receives the rule,
   // whichever client filed the delegation.
-  if (kind === "story_production") {
+  if (kind === "story_production" && (body.payload as Record<string, unknown> | undefined)?.mode !== "affiliate") {
     const payload = (body.payload && typeof body.payload === "object" ? body.payload : {}) as Record<string, unknown>;
     payload.transitionRule = {
       transitions: ["crossfade", "circle-open", "fade-through-black"],
@@ -5329,15 +5386,16 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     if (project) {
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-      parts.script = { ...(parts.script as object ?? {}), status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      parts.script = { ...(parts.script as object ?? {}), status: "doing", note: "Đã giao Muse viết kịch bản", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
       updateProjectParts(project.id, JSON.stringify(parts));
+      emitDesktopDataChanged();
     }
   }
-  // story_production (Mục 3 + config phần việc 2026-12-07): the owner
-  // pressed "Giao Muse làm" on a Story project — mark exactly the
-  // parts whose workConfig assigns them to Muse as waiting, so the
-  // Quản lý Story card shows what Muse owes; parts assigned to the
-  // exe or to nobody are left untouched.
+  // story_production (Mục 3 + config phần việc 2026-12-07; AFF card
+  // parity 2026-12-10, payload.mode="affiliate"): the owner pressed
+  // "Giao Muse làm" — mark exactly the parts whose workConfig assigns
+  // them to Muse as doing, so the management card shows Đang xử lý
+  // realtime; parts assigned to the exe or to nobody are untouched.
   if (kind === "story_production") {
     const payload = (body.payload ?? {}) as Record<string, unknown>;
     const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
@@ -5345,8 +5403,8 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     if (project) {
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-      const cfg = sanitizeWorkConfig(parts.workConfig);
-      const waiting = { status: "waiting", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      const cfg = sanitizeWorkConfig(parts.workConfig, project.mode);
+      const waiting = { status: "doing", note: "Đã giao Muse, đang xử lý", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
       const keep = (k: string) => ({ ...((parts[k] as object) ?? {}), ...waiting });
       if (cfg.script === "Muse") parts.script = keep("script");
       if (cfg.illustrations === "Muse") parts.illustrations = keep("illustrations");
@@ -5354,6 +5412,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
       if (cfg.metadata === "Muse") { parts.title = keep("title"); parts.tags = keep("tags"); }
       if (cfg.video === "Muse") parts.video = keep("video");
       updateProjectParts(project.id, JSON.stringify(parts));
+      emitDesktopDataChanged();
     }
   }
   sendJson(res, 201, { ok: true, request });
@@ -5485,7 +5544,25 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     else if (typeof metaIn[metaKey] === "string") current[metaKey] = metaIn[metaKey];
   }
   if (body.workConfig && typeof body.workConfig === "object") {
-    current.workConfig = sanitizeWorkConfig(body.workConfig);
+    current.workConfig = sanitizeWorkConfig(body.workConfig, project.mode);
+  }
+  // Nhân vật AFF (chốt 2026-12-10): mặc định Ômaichi, trang phục trống =
+  // Muse tự chọn hợp sản phẩm. Lưu per-project trong parts_json.
+  // Tự ghép sau voice (chốt 2026-12-10): mặc định BẬT cho AFF — exe tạo
+  // voice xong thì server tự giao Muse ghép voice + video. Tắt bằng
+  // toggle trên thẻ AFF; lưu per-project trong parts_json.autoAssemble.
+  if (typeof body.autoAssemble === "boolean") {
+    current.autoAssemble = { enabled: body.autoAssemble };
+  } else if (body.autoAssemble && typeof body.autoAssemble === "object") {
+    current.autoAssemble = { enabled: (body.autoAssemble as Record<string, unknown>).enabled !== false };
+  }
+  if (body.characterConfig && typeof body.characterConfig === "object") {
+    const cc = body.characterConfig as Record<string, unknown>;
+    const clean = (v: unknown, cap: number) => typeof v === "string" ? v.trim().slice(0, cap) : "";
+    current.characterConfig = {
+      character: clean(cc.character, 200) || "Ômaichi",
+      outfit: clean(cc.outfit, 500),
+    };
   }
   // Chốt tỉ lệ + độ dài ngay trên thẻ Quản lý trước khi giao việc
   // (chủ chốt 2026-12-09) — lưu thẳng vào cột dự án để mọi khâu sau
@@ -5817,7 +5894,7 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
       if (!project) return "Yêu cầu không gắn dự án hợp lệ.";
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-      const cfg = sanitizeWorkConfig((payload.parts as Record<string, unknown>) ?? parts.workConfig);
+      const cfg = sanitizeWorkConfig((payload.parts as Record<string, unknown>) ?? parts.workConfig, project.mode);
       const owed: string[] = [];
       if (cfg.script === "Muse") owed.push("script");
       if (cfg.illustrations === "Muse") owed.push("illustrations");
@@ -7595,9 +7672,6 @@ interface DesktopVersionInfo {
   version: string;
   downloadUrl: string;
   notes?: string;
-  /** Lowest version still allowed to run. Older machines get a blocking
-   *  "update required" screen. Absent = every release is required. */
-  minVersion?: string;
 }
 
 async function readDesktopVersionFile(): Promise<DesktopVersionInfo> {
@@ -7605,58 +7679,13 @@ async function readDesktopVersionFile(): Promise<DesktopVersionInfo> {
   return JSON.parse(text) as DesktopVersionInfo;
 }
 
-/** >0 when a is newer than b ("1.4.10" > "1.4.9"). */
-function compareVersions(a: string, b: string): number {
-  const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
-
 async function handleDesktopVersion(_req: IncomingMessage, res: ServerResponse) {
-  // Public, secret-free info. Every installed exe page (origin
-  // http://127.0.0.1:8787) up to 1.4.3 fetches this cross-origin straight
-  // from the browser; without this header the browser blocked the answer
-  // and the update banner never appeared on any machine.
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Cache-Control", "no-store");
   try {
     const info = await readDesktopVersionFile();
     sendJson(res, 200, info);
   } catch {
     sendJson(res, 200, { version: "0.0.0", downloadUrl: "" });
   }
-}
-
-let latestDesktopVersionSeen: DesktopVersionInfo | null = null;
-
-/** Local-desktop-only: compares this install with the live backend's
- *  version server-side (no browser CORS involved). */
-async function handleDesktopUpdateStatus(_req: IncomingMessage, res: ServerResponse) {
-  res.setHeader("Cache-Control", "no-store");
-  if (IS_PRODUCTION) {
-    sendJson(res, 200, { updateAvailable: false, required: false });
-    return;
-  }
-  const current = await readDesktopVersionFile().catch(() => ({ version: "0.0.0", downloadUrl: "" }) as DesktopVersionInfo);
-  try {
-    const latestRes = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/version`, { signal: AbortSignal.timeout(10000) });
-    if (!latestRes.ok) throw new Error(`HTTP ${latestRes.status}`);
-    latestDesktopVersionSeen = (await latestRes.json()) as DesktopVersionInfo;
-  } catch {
-    // Offline — fall back to whatever the push channel last announced.
-  }
-  const latest = latestDesktopVersionSeen;
-  if (!latest?.version) {
-    sendJson(res, 200, { current: current.version, updateAvailable: false, required: false });
-    return;
-  }
-  const updateAvailable = compareVersions(latest.version, current.version) > 0;
-  const required = updateAvailable && compareVersions(latest.minVersion || latest.version, current.version) > 0;
-  sendJson(res, 200, { current: current.version, latest: latest.version, notes: latest.notes ?? "", updateAvailable, required });
 }
 
 /** Local-desktop-only: fetches the installer the live backend currently
@@ -7904,18 +7933,6 @@ async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, to
     clients.delete(res);
     if (!clients.size) desktopEventClients.delete(email);
   });
-  // Announce the current release on every (re)connect. A Render deploy
-  // drops every line, so desktops reconnect and learn a new version
-  // within seconds. Only version numbers — free text could contain an
-  // event name older desktops substring-match on.
-  const info = await readDesktopVersionFile().catch(() => null);
-  if (info?.version) {
-    try {
-      res.write(`event: version\ndata: ${JSON.stringify({ version: info.version, minVersion: info.minVersion ?? null })}\n\n`);
-    } catch {
-      // Dead socket — removed by its close handler.
-    }
-  }
 }
 
 /** Desktop side, page-facing half: the app page inside the exe
@@ -7965,25 +7982,7 @@ function startDesktopEventsConsumer() {
           while (idx >= 0) {
             const chunk = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 2);
-            if (chunk.startsWith("event: version") || chunk.includes("\nevent: version")) {
-              try {
-                const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
-                const announced = JSON.parse(dataLine ? dataLine.slice(6) : "{}") as { version?: string; minVersion?: string | null };
-                const current = await readDesktopVersionFile();
-                if (announced.version && compareVersions(announced.version, current.version) > 0) {
-                  console.log(`Desktop update: v${announced.version} available (running v${current.version}).`);
-                  for (const res of localEventClients) {
-                    try {
-                      res.write("event: update-available\ndata: {}\n\n");
-                    } catch {
-                      // Dead socket — removed by its close handler.
-                    }
-                  }
-                }
-              } catch {
-                // Malformed announcement — the page's own boot check still runs.
-              }
-            } else if (chunk.includes("event: data-changed")) {
+            if (chunk.includes("event: data-changed")) {
               await mergeBridgeTablesFromPostgres({ force: true }).catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
               broadcastLocalDataChanged();
             } else if (chunk.includes("event: notifications-changed")) {
@@ -8190,11 +8189,6 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "GET" && url.pathname === "/api/desktop/version") {
       await handleDesktopVersion(req, res);
-      return;
-    }
-
-    if (req.method === "GET" && url.pathname === "/api/desktop/update-status") {
-      await handleDesktopUpdateStatus(req, res);
       return;
     }
 
@@ -8847,11 +8841,6 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (req.method === "GET" && url.pathname === "/api/storage/servers") {
       await handleServersUsage(req, res);
-      return;
-    }
-
-    if (url.pathname === "/api/storage/neon-api" && (req.method === "GET" || req.method === "POST")) {
-      await handleNeonApi(req, res);
       return;
     }
 
