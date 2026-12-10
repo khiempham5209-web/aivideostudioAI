@@ -13594,21 +13594,54 @@
         { key: "metadata", label: "🏷️ Tiêu đề + mô tả + hashtag", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
       ];
       const DEFAULT_WORK_CONFIG = { script: "Muse", illustrations: "Muse", voice: "exe", video: "exe", thumbnail: "Muse", metadata: "Muse" };
-      function workConfigFromParts(parts) {
-        const cfg = { ...DEFAULT_WORK_CONFIG, ...((parts && parts.workConfig) || {}) };
+      // AFF dùng cùng cơ chế giao việc như Story, chỉ bỏ phần tranh minh
+      // họa (AFF dùng ảnh/video sản phẩm thật, không vẽ tranh từng cảnh).
+      const AFF_WORK_PART_DEFS = WORK_PART_DEFS.filter((def) => def.key !== "illustrations");
+      const DEFAULT_AFF_WORK_CONFIG = { ...DEFAULT_WORK_CONFIG, illustrations: "off" };
+      function workPartDefsForKind(kind) { return kind === "affiliate" ? AFF_WORK_PART_DEFS : WORK_PART_DEFS; }
+      function defaultWorkConfigForKind(kind) { return kind === "affiliate" ? DEFAULT_AFF_WORK_CONFIG : DEFAULT_WORK_CONFIG; }
+      function workConfigFromParts(parts, kind = "content") {
+        const defaults = defaultWorkConfigForKind(kind);
+        const cfg = { ...defaults, ...((parts && parts.workConfig) || {}) };
         for (const def of WORK_PART_DEFS) {
-          if (!def.options.some(([v]) => v === cfg[def.key])) cfg[def.key] = DEFAULT_WORK_CONFIG[def.key];
+          if (!def.options.some(([v]) => v === cfg[def.key])) cfg[def.key] = defaults[def.key];
         }
+        if (kind === "affiliate") cfg.illustrations = "off";
         return cfg;
       }
-      function workConfigSelectsHtml(cfg, attr) {
-        return WORK_PART_DEFS.map((def) => `<div><label>${def.label}</label><select ${attr}="${def.key}">${def.options.map(([v, l]) => `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join("");
+      function workConfigSelectsHtml(cfg, attr, kind = "content") {
+        return workPartDefsForKind(kind).map((def) => `<div><label>${def.label}</label><select ${attr}="${def.key}">${def.options.map(([v, l]) => `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join("");
       }
-      function readWorkConfigFrom(root, attr) {
-        const cfg = { ...DEFAULT_WORK_CONFIG };
+      function readWorkConfigFrom(root, attr, kind = "content") {
+        const cfg = { ...defaultWorkConfigForKind(kind) };
         if (!root) return cfg;
         root.querySelectorAll(`[${attr}]`).forEach((sel) => { cfg[sel.getAttribute(attr)] = sel.value; });
+        if (kind === "affiliate") cfg.illustrations = "off";
         return cfg;
+      }
+      // Nhân vật AFF (chốt 2026-12-10): mặc định Ômaichi cố định mặt/tóc/dáng,
+      // trang phục để trống = Muse tự chọn hợp sản phẩm/bối cảnh.
+      function characterConfigFromParts(parts) {
+        const c = (parts && parts.characterConfig) || {};
+        return { character: typeof c.character === "string" && c.character.trim() ? c.character : "Ômaichi", outfit: typeof c.outfit === "string" ? c.outfit : "" };
+      }
+      function readCharacterConfigFrom(box, pid) {
+        return {
+          character: box.querySelector(`[data-char-name="${pid}"]`)?.value?.trim() || "Ômaichi",
+          outfit: box.querySelector(`[data-char-outfit="${pid}"]`)?.value?.trim() || "",
+        };
+      }
+      // Tự ghép sau voice (chốt 2026-12-10): mặc định BẬT — exe tạo voice
+      // xong, server tự giao Muse ghép voice + video.
+      function autoAssembleFromParts(parts) {
+        const aa = parts && parts.autoAssemble;
+        if (aa === undefined) return true;
+        if (typeof aa === "boolean") return aa;
+        return aa.enabled !== false;
+      }
+      function readAutoAssembleFrom(box, pid) {
+        const el = box.querySelector(`[data-auto-assemble="${pid}"]`);
+        return el ? !!el.checked : true;
       }
       const PART_STATUS = {
         todo: { label: "Đang xử lý", bg: "#6b7280", fg: "#fff" },
@@ -13695,7 +13728,7 @@
         story_key: "Key story",
         channel_reload: "Nạp số liệu kênh",
         aff_script: "Kịch bản AFF",
-        story_production: "🎬 Sản xuất Story",
+        story_production: "🎬 Sản xuất Story / AFF",
       };
       const REQUEST_HISTORY_KINDS = ["product_search", "story_key", "channel_reload", "aff_script", "story_production"];
       const REQUEST_HISTORY_PAGE_SIZE = 20;
@@ -13723,7 +13756,7 @@
         }
         if (r.kind === "channel_reload") return `Kênh ${p.platform || "tiktok"}`;
         if (r.kind === "aff_script") return p.productName || "Kịch bản sản phẩm AFF";
-        if (r.kind === "story_production") return p.title ? `Dự án: ${p.title}` : "Sản xuất Story theo phần việc đã bật";
+        if (r.kind === "story_production") return p.title ? `Dự án ${p.mode === "affiliate" ? "AFF" : "Story"}: ${p.title}` : "Sản xuất theo phần việc đã bật";
         return "";
       }
       // Dòng duy nhất dưới mỗi form giao việc trong trang Kho: badge số
@@ -14066,7 +14099,7 @@
           aggColor: PART_STATUS[aggStatus].bg,
           doneCount: partStatuses.filter((s) => s === "done").length,
           bucket,
-          scriptWaiting: !!(parts.script && parts.script.status === "waiting"),
+          scriptWaiting: !!(parts.script && ["waiting", "doing"].includes(parts.script.status) && parts.script.provider === "Muse"),
         };
       }
       // Thẻ chi tiết ĐẦY ĐỦ của 1 dự án — đúng nguyên văn thẻ cũ (header +
@@ -14110,7 +14143,7 @@
         const parts = info.parts;
         const product = info.product;
         const extraDefs = [{ key: "script", label: "✍️ Kịch bản" }, { key: "illustrations", label: "🎨 Tranh minh họa" }]
-          .filter((def) => { const pt = parts[def.key] || {}; return (Array.isArray(pt.files) && pt.files.length) || pt.text || pt.status === "waiting"; });
+          .filter((def) => { const pt = parts[def.key] || {}; return (kind === "affiliate" && def.key === "script") || (Array.isArray(pt.files) && pt.files.length) || pt.text || ["waiting", "doing"].includes(pt.status); });
         const rows = [...extraDefs, ...PART_DEFS].map((def) => {
           const part = parts[def.key] || { status: "todo" };
           // Kết quả Muse đã giao vào dự án (file + text) — xem/tải ngay
@@ -14173,15 +14206,19 @@
             </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="7" style="padding:8px 6px;">${detailHtml}</td></tr>`;
         }).join("");
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
-        const wcBlock = kind === "content" ? `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
+        const wcBlock = `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
               <strong>⚙️ Phần việc — ai làm phần nào</strong>
-              <div data-wc-box="${project.id}" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">${workConfigSelectsHtml(workConfigFromParts(parts), "data-wc-key")}</div>
+              <div data-wc-box="${project.id}" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">${workConfigSelectsHtml(workConfigFromParts(parts, kind), "data-wc-key", kind)}</div>
+              ${kind === "affiliate" ? (() => { const cc = characterConfigFromParts(parts); return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div><label>👤 Nhân vật</label><input data-char-name="${project.id}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" /></div>
+                <div><label>👗 Trang phục (trống = tự chọn hợp sản phẩm)</label><input data-char-outfit="${project.id}" value="${escapeHtml(cc.outfit)}" placeholder="VD: áo thun trắng, quần jean" /></div>
+              </div><p class="tiny">Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; chỉ trang phục thay đổi. Phần Video gồm nhạc nền + âm thanh phụ khớp cảnh do Muse tạo cùng video; voice clone tạo trên exe rồi ghép.</p><label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" data-auto-assemble="${project.id}" ${autoAssembleFromParts(parts) ? "checked" : ""} /> 🎬 Tự giao Muse ghép voice + video ngay khi exe tạo voice xong</label>`; })() : ""}
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button class="btn" type="button" data-wc-save="${project.id}">Lưu phần việc</button>
                 <button class="btn primary" type="button" data-wc-delegate="${project.id}">🤖 Giao Muse làm các phần đã bật</button>
               </div>
-              <p class="tiny">Muse chỉ làm các phần đang giao cho Muse. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn.</p>
-            </div>` : "";
+              <p class="tiny">Muse chỉ làm các phần đang giao cho Muse${kind === "affiliate" ? " (kịch bản AFF viết theo sản phẩm, độ dài và tốc độ đọc đã chốt)" : ""}. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn; các phần đã giao chuyển Đang xử lý ngay.</p>
+            </div>`;
         return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
             <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · ⏱ ${durationLabel(projectDurationSec(project))} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -14392,8 +14429,8 @@
         box.querySelectorAll("[data-wc-save]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.wcSave;
           try {
-            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key");
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...readChotFrom(box, pid) }) });
+            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key", kind);
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...(kind === "affiliate" ? { characterConfig: readCharacterConfigFrom(box, pid), autoAssemble: readAutoAssembleFrom(box, pid) } : {}), ...readChotFrom(box, pid) }) });
             toast("Đã lưu phần việc của dự án.");
             await loadProductionProjects();
           } catch (err) { showError(err); }
@@ -14401,17 +14438,47 @@
         box.querySelectorAll("[data-wc-delegate]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.wcDelegate;
           try {
-            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key");
+            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key", kind);
             const chot = readChotFrom(box, pid);
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...chot }) });
-            const claudeParts = WORK_PART_DEFS.filter((d) => cfg[d.key] === "Muse").map((d) => d.label);
+            const characterConfig = kind === "affiliate" ? readCharacterConfigFrom(box, pid) : null;
+            const autoAssemble = kind === "affiliate" ? readAutoAssembleFrom(box, pid) : null;
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...(characterConfig ? { characterConfig, autoAssemble } : {}), ...chot }) });
+            const claudeParts = workPartDefsForKind(kind).filter((d) => cfg[d.key] === "Muse").map((d) => d.label);
             if (!claudeParts.length) {
               toast("Chưa có phần nào đang giao cho Muse — hãy chọn ít nhất một phần là 'Muse làm' trước.");
               await loadProductionProjects();
               return;
             }
             const proj = (ui.projects || []).find((p) => p.id === pid);
-            await createClaudeRequest("story_production", { projectId: pid, title: proj?.title || proj?.topic || "", parts: cfg, aspectRatio: chot.aspectRatio, targetDurationSec: chot.targetDurationSec });
+            const product = kind === "affiliate" && proj?.product_id ? (state.products || []).find((p) => p.id === proj.product_id) : null;
+            const durationSec = chot.targetDurationSec || projectDurationSec(proj || {});
+            const voiceSpeed = Number(proj?.voice_speed) || 1;
+            await createClaudeRequest("story_production", {
+              projectId: pid,
+              mode: kind === "affiliate" ? "affiliate" : "content",
+              title: proj?.title || proj?.topic || "",
+              parts: cfg,
+              aspectRatio: chot.aspectRatio,
+              targetDurationSec: durationSec,
+              ...(kind === "affiliate" ? {
+                productId: proj?.product_id || null,
+                productName: product?.product_name || proj?.title || "",
+                keyPoints: product?.key_points || "",
+                originalUrl: product?.original_url || "",
+                platform: proj?.platform || "generic",
+                durationSec,
+                voiceSpeed,
+                targetWords: Math.round(durationSec * 2.5 * voiceSpeed),
+                prompt: proj?.topic || "",
+                style: parseProjectParts(proj || {}).style || "",
+                character: characterConfig?.character || "Ômaichi",
+                outfit: characterConfig?.outfit || "",
+                outfitAuto: !(characterConfig?.outfit || "").trim(),
+                characterRule: "Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; trang phục trống thì tự chọn hợp sản phẩm/bối cảnh, có ghi thì làm đúng ghi chú. Sản phẩm giữ đúng ngoại hình ảnh gốc, quay như điện thoại thật.",
+                autoAssembleAfterVoice: autoAssemble,
+                videoNote: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh do Muse tạo cùng video; voice clone do exe tạo rồi ghép." + (autoAssemble ? " Tự ghép: exe tạo voice xong server tự giao Muse ghép voice + video." : ""),
+              } : {}),
+            });
             toast(`Đã giao Muse làm: ${claudeParts.join(" · ")}`);
             await loadProductionProjects();
           } catch (err) { showError(err); }
