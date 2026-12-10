@@ -1,5 +1,5 @@
 {
-  "version": "1.3.8",
+  "version": "1.3.9",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Dashboard dang popup: bieu do theo ky cuoc (thang nay mac dinh, thang truoc, 30 ngay, tuy chon), che do tung ngay / cong don so voi han muc, xu huong theo gio (tat ca / bo bat thuong), cot theo gio tach mau theo may, thanh ti trong theo may khong con bi an, khoi han muc + muc tieu 500 MB + muc duoc dung moi ngay, luot bat thuong co ly do va bam de loc log."
+  "notes": "Log lich su truyen: o Dung luong loc ngay khong can tich o (bo checkbox Chi luot bat thuong), mac dinh Tat ca tu 0 B, them muc >0 B / >1 KB / >10 KB, them nut Bo loc, cot Dong va Dung luong can phai khong xuong dong."
 }
