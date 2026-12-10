@@ -2350,7 +2350,34 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
     } catch (e) { console.warn("sync log detail Neon read failed:", e instanceof Error ? e.message : String(e)); }
   }
   const tableNames = Object.keys(MERGE_TABLE_STAMPS);
+  // Dashboard aggregates from real detail rows (Neon mirror, local fallback).
+  const hourly = Array.from({ length: 24 }, (_, h) => ({ hour: h, merges: 0, approxBytes: 0, abnormalBytes: 0 }));
+  const dailyMap = new Map<string, { day: string; merges: number; approxBytes: number }>();
+  let abnormalRecent: ReturnType<typeof mapSyncLogRow>[] = [];
+  try {
+    let detailRows: Array<Record<string, unknown>> = [];
+    if (pgPool) {
+      const res = await pgPool.query("SELECT at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning FROM sync_log_detail WHERE at >= $1 ORDER BY at DESC LIMIT 5000", [`${from30}T00:00:00`]);
+      detailRows = res.rows as Array<Record<string, unknown>>;
+    }
+    if (!detailRows.length) detailRows = db.prepare("SELECT * FROM sync_transfer_log WHERE at >= ? ORDER BY id DESC LIMIT 5000").all(`${from30}T00:00:00`) as Array<Record<string, unknown>>;
+    const vn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false });
+    for (const r of detailRows) {
+      const parts = Object.fromEntries(vn.formatToParts(new Date(String(r.at))).map((x) => [x.type, x.value]));
+      const day = `${parts.year}-${parts.month}-${parts.day}`;
+      const bytes = Number(r.approx_bytes) || 0;
+      const d = dailyMap.get(day) ?? { day, merges: 0, approxBytes: 0 };
+      d.merges++; d.approxBytes += bytes; dailyMap.set(day, d);
+      if (day === today) {
+        const h = hourly[Number(parts.hour) % 24];
+        h.merges++; h.approxBytes += bytes;
+        if (bytes > 102400) h.abnormalBytes += bytes;
+      }
+    }
+    abnormalRecent = detailRows.filter((r) => Number(r.approx_bytes) > 102400).slice(0, 10).map((r, idx) => mapSyncLogRow({ id: idx, ...r }));
+  } catch (e) { console.warn("sync dashboard aggregate failed:", e instanceof Error ? e.message : String(e)); }
   return {
+    dashboard: { hourly, daily: [...dailyMap.values()].sort((a, b) => a.day.localeCompare(b.day)), abnormalRecent },
     today: { day: today, ...bucket(sums.filter((r) => r.day === today)) },
     last30: { from: from30, to: today, ...bucket(sums) },
     transferLimitBytes: 5 * 1024 ** 3,
@@ -2468,9 +2495,26 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
     } catch (e) { console.warn("remote watermark restore failed:", e instanceof Error ? e.message : String(e)); }
   }
   const fetched: Array<{ table: string; rows: DbRow[]; maxStamp: string }> = [];
+  // Layer 3: one combined freshness query instead of ~20 per-table
+  // queries when nothing changed. Tables whose newest stamp is not
+  // past our watermark are skipped without a fetch query.
+  const freshTables = new Set<string>(tables);
+  try {
+    const parts = tables.map((t) => {
+      const stamp = MERGE_TABLE_STAMPS[t];
+      const expr = t === "assets" || t === "sessions" || t === "login_email_codes" || t === "device_tokens" ? "COALESCE(updated_at, created_at)" : `"${stamp}"`;
+      return `SELECT '${t}' AS t, MAX(${expr}) AS m FROM ${t}`;
+    });
+    const res = await pool.query(parts.join(" UNION ALL "));
+    for (const r of res.rows as Array<{ t: string; m: string | null }>) {
+      const wm = getWatermark(r.t);
+      if (wm && r.m && normalizeStamp(r.m) <= wm) freshTables.delete(r.t);
+    }
+  } catch (e) { console.warn("merge freshness pre-check failed, fetching all:", e instanceof Error ? e.message : String(e)); }
   const fetchFailures: string[] = [];
   const guardWarnings: string[] = [];
   for (const table of tables) {
+    if (!freshTables.has(table)) { fetched.push({ table, rows: [], maxStamp: getWatermark(table) ?? "" }); continue; }
     if (repeatGuardBackedOff(table)) continue; // anti-repeat backoff; watermark untouched, next pull catches up
     const stamp = MERGE_TABLE_STAMPS[table];
     const watermark = getWatermark(table);
