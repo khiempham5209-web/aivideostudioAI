@@ -11931,7 +11931,13 @@
         captureCreateDefaults();
       });
       updateAffiliateDurationHint();
-      applyCreateDefaults();
+      // Chạy sau khi cả script nạp xong: setCreateMode dùng
+      // DEFAULT_WORK_CONFIG (khai báo phía dưới). Gọi ngay tại đây thì máy
+      // nào đã lưu "mặc định form Tạo dự án" sẽ ném ReferenceError và
+      // làm dừng toàn bộ khởi động app (kẹt "Đang kiểm tra server").
+      setTimeout(() => {
+        try { applyCreateDefaults(); } catch (error) { console.error("applyCreateDefaults failed:", error); }
+      }, 0);
       $("#createProductSelect")?.addEventListener("change", () => {
         $("#conceptWizardList").style.display = "none";
         $("#conceptWizardList").innerHTML = "";
