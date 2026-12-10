@@ -1,5 +1,5 @@
 {
-  "version": "1.4.5",
+  "version": "1.4.6",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Giao viec AFF nhu Story: nhan vat Omaichi + trang phuc, quy tac di kem lenh, tu giao Muse ghep voice + video sau khi exe tao voice xong (co thong bao chuong). Lenh ghep chi dong khi co video moi, tao voice lai thi thay lenh cu, cho video goc xong moi ghep; thong tin san pham tu dien tu kho."
+  "notes": "Sua hien thi o tick \"Tu giao Muse ghep voice + video\" tren the AFF: o tick nam sat ngay truoc dong chu, khong con bi day ra giua."
 }
