@@ -1,5 +1,5 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Neon API: may nao co key (Render hoac PC) tu lay so Neon tinh chinh thuc 30 phut mot lan va ghi len Neon, moi may deu thay so moi ma khong can mo Dashboard tren web."
+  "notes": "Dashboard nhe hon: Neon tu cong tong roi chi gui ket qua (khong con keo ca log 30 ngay moi lan mo), bam lai trong 1 phut dung ket qua vua lay. So lieu khong doi."
 }
