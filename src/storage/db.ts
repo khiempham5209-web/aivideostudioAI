@@ -2439,6 +2439,16 @@ export async function fetchNeonUsage(force = false): Promise<NeonUsageSnapshot |
   })();
   return neonUsageInflight;
 }
+// Any machine that has a key (Render via NEON_API_KEY, or a PC where it was
+// entered) refreshes the official number on its own every 30 min and
+// writes it to Neon, so every other machine's Dashboard stays current
+// without anyone opening the web one. The call goes to console.neon.tech,
+// not the database: it costs no Neon data transfer.
+if (pgPool) {
+  const tick = () => { if (neonApiConfig()) void fetchNeonUsage(true); };
+  setTimeout(tick, 30_000).unref();
+  setInterval(tick, 30 * 60_000).unref();
+}
 export function getNeonApiStatus() {
   const cfg = neonApiConfig();
   return { configured: !!cfg, source: cfg?.source ?? null, keyHint: cfg ? cfg.apiKey.slice(0, 5) + "…" + cfg.apiKey.slice(-4) : null, projectId: cfg?.projectId || neonUsageCache?.projectId || null, lastError: neonUsageError, snapshot: neonUsageCache };
