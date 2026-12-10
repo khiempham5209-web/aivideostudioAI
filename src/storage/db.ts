@@ -1702,6 +1702,7 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_auto_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_config TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
+    { label: "sync_watermarks_remote", sql: `CREATE TABLE IF NOT EXISTS sync_watermarks_remote (device_id TEXT NOT NULL, table_name TEXT NOT NULL, watermark TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(device_id, table_name))` },
     { label: "sync_log_detail", sql: `CREATE TABLE IF NOT EXISTS sync_log_detail (at TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', tables_json TEXT NOT NULL, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1, warning TEXT, PRIMARY KEY(at, device_id))` },
     { label: "sync_daily_summary", sql: `CREATE TABLE IF NOT EXISTS sync_daily_summary (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', merges INTEGER NOT NULL DEFAULT 0, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id, account_email))` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
@@ -2013,6 +2014,16 @@ function setWatermark(table: string, watermark: string) {
   db.prepare(
     "INSERT INTO sync_watermarks (table_name, watermark, updated_at) VALUES (?, ?, ?) ON CONFLICT(table_name) DO UPDATE SET watermark = excluded.watermark, updated_at = excluded.updated_at",
   ).run(table, next, new Date().toISOString());
+  // Durable per-device watermark on Neon: survives Render redeploys so
+  // the server never re-pulls everything after a restart. Forward-only.
+  try {
+    const { deviceId } = syncDeviceIdentity();
+    void pgExec(
+      `INSERT INTO sync_watermarks_remote (device_id, table_name, watermark, updated_at) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (device_id, table_name) DO UPDATE SET watermark = GREATEST(sync_watermarks_remote.watermark, EXCLUDED.watermark), updated_at = EXCLUDED.updated_at`,
+      [deviceId, table, next, new Date().toISOString()],
+    );
+  } catch { /* mirror is best-effort; local watermark still works */ }
 }
 /** WHERE clause + param for an incremental pull. Inside the overlap
  *  window (watermark stamp is recent): >= watermark-overlap, catching
@@ -2388,6 +2399,15 @@ let trailingMergeTimer: ReturnType<typeof setTimeout> | null = null;
  *  merge immediately, so realtime behavior is unchanged; a throttled
  *  call schedules one trailing merge so nothing is ever dropped. */
 const MERGE_MIN_INTERVAL_MS = 12_000;
+let emptyMergeStreak = 0;
+function mergeMinIntervalMs(): number {
+  // Idle backoff: consecutive empty merges stretch the polling gap so
+  // an untouched app stops paying per-query overhead all night. Any
+  // real change (or a forced merge) resets to the fast interval.
+  if (emptyMergeStreak >= 10) return 180_000;
+  if (emptyMergeStreak >= 4) return 60_000;
+  return MERGE_MIN_INTERVAL_MS;
+}
 
 export function mergeBridgeTablesFromPostgres(options?: { force?: boolean; tables?: MergeTable[] }): Promise<void> {
   if (!pgPool) return Promise.resolve();
@@ -2399,7 +2419,7 @@ export function mergeBridgeTablesFromPostgres(options?: { force?: boolean; table
     return mergeInFlight;
   }
   const sinceLast = Date.now() - lastMergeStartedAt;
-  if (!options?.force && sinceLast < MERGE_MIN_INTERVAL_MS) {
+  if (!options?.force && sinceLast < mergeMinIntervalMs()) {
     scheduleTrailingMerge(options);
     return Promise.resolve();
   }
@@ -2412,7 +2432,7 @@ export function mergeBridgeTablesFromPostgres(options?: { force?: boolean; table
 
 function scheduleTrailingMerge(options?: { force?: boolean; tables?: MergeTable[] }) {
   if (trailingMergeTimer) return;
-  const delay = options?.force ? 250 : Math.max(250, MERGE_MIN_INTERVAL_MS - (Date.now() - lastMergeStartedAt));
+  const delay = options?.force ? 250 : Math.max(250, mergeMinIntervalMs() - (Date.now() - lastMergeStartedAt));
   trailingMergeTimer = setTimeout(() => {
     trailingMergeTimer = null;
     void mergeBridgeTablesFromPostgres({ force: true, tables: options?.tables }).catch((error) =>
@@ -2434,6 +2454,19 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   const tables = (onlyTables?.length ? onlyTables : (Object.keys(MERGE_TABLE_STAMPS) as MergeTable[])).filter(
     (t) => t in MERGE_TABLE_STAMPS,
   );
+  // First merge after a restart/redeploy: local watermarks may be gone
+  // (ephemeral disk) — restore this device's durable watermarks from
+  // Neon instead of full-pulling every table. A genuinely new machine
+  // has no remote rows and still full-pulls once, then seeds.
+  if (tables.some((t) => !getWatermark(t))) {
+    try {
+      const { deviceId } = syncDeviceIdentity();
+      const res = await pool.query("SELECT table_name, watermark FROM sync_watermarks_remote WHERE device_id = $1", [deviceId]);
+      for (const r of res.rows as Array<{ table_name: string; watermark: string }>) {
+        if (!getWatermark(r.table_name)) setWatermark(r.table_name, r.watermark);
+      }
+    } catch (e) { console.warn("remote watermark restore failed:", e instanceof Error ? e.message : String(e)); }
+  }
   const fetched: Array<{ table: string; rows: DbRow[]; maxStamp: string }> = [];
   const fetchFailures: string[] = [];
   const guardWarnings: string[] = [];
@@ -2621,6 +2654,7 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   if (tombstoneMax) setWatermark("__tombstones__", tombstoneMax);
   setWatermark("__last_sync__", new Date().toISOString());
   const failed = [...fetchFailures, ...mergeFailures];
+  emptyMergeStreak = fetched.some((f) => f.rows.length > 0) || tombstones.length ? 0 : emptyMergeStreak + 1;
   recordSyncTransfer(fetched, tombstones.length, failed.length === 0, guardWarnings.length ? guardWarnings.join(" ") : null);
   if (failed.length) {
     lastMergeError = `tables failed to merge: ${failed.join(", ")}`;
