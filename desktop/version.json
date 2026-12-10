@@ -1,5 +1,5 @@
 {
-  "version": "1.3.6",
+  "version": "1.3.7",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Dau trang dong bo luu ben tren Neon theo ID may (khoi dong lai khong tai lai tu dau). Gian nhip dong bo khi ranh: 12 giay -> 60 giay -> 3 phut khi lien tuc khong co du lieu moi; co thay doi that la nhanh lai ngay."
+  "notes": "Dashboard Neon trong trang Quan ly dung luong (nut canh Lam moi, bang full khung, du lieu that). Gop cau hoi kiem tra dong bo thanh mot."
 }
