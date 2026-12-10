@@ -4610,7 +4610,8 @@
           window.loadSyncLog = loadSyncLog;
           // ===== Dashboard (popup) — dữ liệu thật từ /api/storage/sync-log =====
           const sdash = { period: "month", dayMode: "daily", areaMode: "all", from: "", to: "", extraDaily: null, extraFrom: "" };
-          const SDASH_TARGET = 500 * 1024 * 1024; // mục tiêu tháng sau: 500 MB
+          const SDASH_TARGET = 500 * 1024 * 1024; // mục tiêu: 500 MB/tháng (hạn mức Neon từ 01/2027)
+          const sdashLimitFor = (day) => day >= "2027-01-01" ? SDASH_TARGET : 5 * 1024 ** 3; // khớp neonTransferLimitBytes ở server
           const sdashVnDay = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
           const sdashKey = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
           const sdashParse = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -4649,7 +4650,7 @@
           function sdashDayChart(r) {
             const svg = $("#sdashDay"), tip = $("#sdashDayTip"); if (!svg) return;
             const [from, to, name] = sdashRange(r); $("#sdashDayTitle").textContent = name;
-            const today = r.today.day, dm = sdashDailyMap(r), LIMIT = r.transferLimitBytes || 5 * 1024 ** 3;
+            const today = r.today.day, dm = sdashDailyMap(r), LIMIT = sdashLimitFor(from);
             const days = []; for (let d = sdashParse(from); sdashKey(d) <= to; d.setDate(d.getDate() + 1)) { const k = sdashKey(d), x = dm.get(k); days.push({ k, future: k > today, today: k === today, v: k > today ? null : (x?.approxBytes || 0), a: x?.abnormalBytes || 0 }); if (days.length > 400) break; }
             const n = days.length; if (!n) { svg.innerHTML = ""; return; }
             const W = 1060, H = 165, VH = 200, L = 56, R = 14, T = 14, DAY = LIMIT / n, slot = (W - L - R) / n, cx = (i) => L + slot * i + slot / 2;
@@ -4661,22 +4662,26 @@
             if (passed < n) s += `<rect x="${L + slot * passed}" y="${T}" width="${slot * (n - passed)}" height="${H - T}" fill="currentColor" opacity=".04"/>`;
             if (sdash.dayMode === "daily") {
               $("#sdashDayHint").textContent = `— đã dùng ${r2Fmt(used)} · đường đỏ ~${r2Fmt(DAY)}/ngày (${r2Fmt(LIMIT)} ÷ ${n}) · cột đỏ = vượt mức ngày`;
-              const max = Math.max(DAY * 1.5, ...days.map((x) => x.v || 0)) * 1.1, y = (v) => T + (H - T) * (1 - v / max), bw = Math.min(22, slot * .62);
+              const peak = Math.max(0, ...days.map((x) => x.v || 0)), fit = DAY <= peak * 6 || !peak; /* chỉ kéo trục lên tới mức ngày khi số liệu gần chạm nó — không thì cột bị ép sát đáy */
+              const max = (fit ? Math.max(DAY * 1.15, peak) : peak) * 1.18 || 1024, y = (v) => T + (H - T) * (1 - v / max), bw = Math.min(22, slot * .62);
               s += axis(max, y);
+              if (!fit) $("#sdashDayHint").textContent = `— đã dùng ${r2Fmt(used)} · mức ngày ~${r2Fmt(DAY)} (${r2Fmt(LIMIT)} ÷ ${n}) cao hơn nhiều, nằm ngoài khung · trục co theo số liệu`;
               days.forEach((x, i) => { if (x.future) { s += `<rect x="${cx(i) - bw / 2}" y="${H - 2}" width="${bw}" height="2" rx="1" fill="currentColor" opacity=".2"/>`; return; }
                 const hh = Math.max(2, H - y(x.v)), over = x.v > DAY;
                 s += `<rect x="${cx(i) - bw / 2}" y="${H - hh}" width="${bw}" height="${hh}" rx="3" fill="${over ? "#e5484d" : "#14b8a6"}" opacity="${x.today ? .65 : 1}"/>`;
-                if (over) s += `<text x="${cx(i)}" y="${H - hh - 5}" text-anchor="middle" style="fill:var(--text,#e8edf5);font-weight:600">${r2Fmt(x.v)}</text>`; });
-              s += `<line x1="${L}" x2="${W - R}" y1="${y(DAY)}" y2="${y(DAY)}" stroke="#e5484d" stroke-dasharray="5 4" opacity=".8"/>`;
+                if (over || (x.v && x.v === peak) || x.today) s += `<text x="${cx(i)}" y="${H - hh - 5}" text-anchor="middle" style="fill:var(--text,#e8edf5);font-weight:600">${r2Fmt(x.v)}</text>`; });
+              if (fit) s += `<line x1="${L}" x2="${W - R}" y1="${y(DAY)}" y2="${y(DAY)}" stroke="#e5484d" stroke-dasharray="5 4" opacity=".8"/>`;
               info = (i) => { const x = days[i]; return { y: x.future ? H : y(x.v), html: x.future ? `<b>${sdashLab(x.k)}</b>chưa tới` : `<b>${r2Fmt(x.v)}</b>${sdashLab(x.k)}${x.a ? ` · <span style="color:#e5484d">bất thường ${r2Fmt(x.a)}</span>` : ""}${x.today ? " · đang chạy" : ""}` }; };
             } else {
               const past = days.filter((x) => !x.future && !x.today).slice(-7).map((x) => Math.max(0, x.v - x.a)).sort((a, b) => a - b), avg = past.length ? past[Math.floor(past.length / 2)] : 0;
               const proj = used + avg * (n - passed);
               $("#sdashDayHint").textContent = `— đường gạch: dùng đều tới ${r2Fmt(LIMIT)} · ước tính cuối kỳ ${r2Fmt(proj)}`;
               let acc = 0; const cum = days.map((x) => x.future ? null : (acc += x.v));
-              const max = Math.max(LIMIT, proj, acc) * 1.08, y = (v) => T + (H - T) * (1 - v / max);
+              const top = Math.max(proj, acc), fit = LIMIT <= top * 1.6 || !top; /* hạn mức xa hơn nhiều so với số đã dùng → co trục theo số liệu */
+              const max = (fit ? Math.max(LIMIT, top) * 1.08 : top * 1.25) || 1024, y = (v) => T + (H - T) * (1 - v / max);
               s += axis(max, y);
-              s += `<line x1="${cx(0)}" y1="${y(DAY)}" x2="${cx(n - 1)}" y2="${y(LIMIT)}" stroke="#e5484d" stroke-dasharray="6 5" opacity=".8"/><text x="${cx(n - 1)}" y="${y(LIMIT) - 6}" text-anchor="end" style="fill:#e5484d">hạn mức ${r2Fmt(LIMIT)}</text>`;
+              if (fit) s += `<line x1="${cx(0)}" y1="${y(DAY)}" x2="${cx(n - 1)}" y2="${y(LIMIT)}" stroke="#e5484d" stroke-dasharray="6 5" opacity=".8"/><text x="${cx(n - 1)}" y="${y(LIMIT) - 6}" text-anchor="end" style="fill:#e5484d">hạn mức ${r2Fmt(LIMIT)}</text>`;
+              else $("#sdashDayHint").textContent = `— ước tính cuối kỳ ${r2Fmt(proj)} · hạn mức ${r2Fmt(LIMIT)} cao hơn nhiều, nằm ngoài khung · trục co theo số liệu`;
               s += `<defs><linearGradient id="sdashCg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14b8a6" stop-opacity=".45"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient></defs>`;
               if (passed) { const line = cum.slice(0, passed).map((v, i) => `${i ? "L" : "M"}${cx(i)},${y(v)}`).join(" ");
                 s += `<path d="${line} L${cx(passed - 1)},${H} L${cx(0)},${H} Z" fill="url(#sdashCg)"/><path d="${line}" fill="none" stroke="#14b8a6" stroke-width="2.5"/>`;
@@ -4776,7 +4781,7 @@
                 <div class="sdash-box"><h4 style="margin-bottom:10px;">Hạn mức</h4>
                   <div class="sdash-lim"><span>Tháng này — ${r2Fmt(LIMIT)}</span><b>${r2Fmt(monthUsed)} · ${pctMonth.toFixed(pctMonth < 1 ? 1 : 0)}%</b></div>
                   <div class="sdash-bar"><span style="width:${Math.min(100, pctMonth)}%;background:${pctMonth >= 100 ? "#e5484d" : pctMonth >= 80 ? "#e0a526" : "#14b8a6"}"></span></div>
-                  <div class="sdash-lim"><span>Mục tiêu tháng sau — ${r2Fmt(SDASH_TARGET)}</span><b>ước tính ~${r2Fmt(proj)} · ${Math.round(pctProj)}%</b></div>
+                  <div class="sdash-lim"><span>${LIMIT > SDASH_TARGET ? "Mục tiêu tháng sau" : "Ước tính cả tháng"} — ${r2Fmt(SDASH_TARGET)}</span><b>ước tính ~${r2Fmt(proj)} · ${Math.round(pctProj)}%</b></div>
                   <div class="sdash-bar"><span style="width:${Math.min(100, pctProj)}%;background:${pctProj >= 100 ? "#e5484d" : pctProj >= 80 ? "#e0a526" : "#2fae6a"}"></span></div>
                   <div class="sdash-lim"><span>Hôm nay được dùng ~${r2Fmt(allowDay)} <span class="muted2">(${r2Fmt(SDASH_TARGET)} ÷ ${daysInMonth})</span></span><b style="color:${todayBytes > allowDay ? "#e5484d" : "#2fae6a"}">${r2Fmt(todayBytes)} ${todayBytes > allowDay ? "· vượt" : "· còn ~" + r2Fmt(allowDay - todayBytes) + " ✓"}</b></div>
                   <div class="sdash-bar"><span style="width:${Math.min(100, todayBytes / allowDay * 100)}%;background:${todayBytes > allowDay ? "#e5484d" : "#2fae6a"}"></span></div>

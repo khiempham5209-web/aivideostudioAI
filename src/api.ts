@@ -173,6 +173,7 @@ import {
   setChatReadMarker,
   DEFAULT_PRODUCT_RULES,
   type TimelineTrackType,
+  neonTransferLimitBytes,
 } from "./storage/db.js";
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
@@ -1118,7 +1119,7 @@ async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
     }
   }
   sendJson(res, 200, {
-    neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: 5 * 1024 ** 3, computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
+    neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: neonTransferLimitBytes(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date())), computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
     render: usage.render,
     vercel: usage.vercel,
     providerMeasuredAt: new Date(usage.at).toISOString(),

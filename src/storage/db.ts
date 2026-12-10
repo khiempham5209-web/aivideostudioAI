@@ -2277,6 +2277,8 @@ export function syncTransferSummary() {
   return { month: { merges: m.n, rows: m.rows, approxBytes: m.bytes, since: monthStart }, today: { merges: d.n, rows: d.rows, approxBytes: d.bytes, since: dayStart }, last30: { merges: l30.n, rows: l30.rows, approxBytes: l30.bytes, since: last30Start } };
 }
 
+/** Hạn mức truyền dữ liệu Neon theo tháng (giờ VN): 5 GB tới hết 12/2026, từ 01/2027 còn 500 MB. */
+export function neonTransferLimitBytes(day: string): number { return day >= "2027-01-01" ? 500 * 1024 ** 2 : 5 * 1024 ** 3; }
 export interface SyncLogFilters { device?: string; from?: string; to?: string; table?: string; minBytes?: number; onlyErrors?: boolean; page?: number; pageSize?: number; dashFrom?: string }
 /** Full sync-log report: account-wide summary (today + last 30 days,
  *  per machine, from Neon daily summaries merged with local) plus
@@ -2407,7 +2409,7 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
     dashboard: { hourly, daily: [...days.values()].filter((d) => d.day >= dashFrom).sort((a, b) => a.day.localeCompare(b.day)), dailyFrom: dashFrom, abnormalRecent },
     today: { day: today, ...bucket(sums.filter((r) => r.day === today)) },
     last30: { from: from30, to: today, ...bucket(sums) },
-    transferLimitBytes: 5 * 1024 ** 3,
+    transferLimitBytes: neonTransferLimitBytes(today),
     filtered: { merges: agg.n, rows: agg.rows, approxBytes: agg.bytes },
     entries: rows.map(mapSyncLogRow),
     page, pageSize, totalPages: Math.max(1, Math.ceil(agg.n / pageSize)),
