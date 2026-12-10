@@ -1865,6 +1865,44 @@
         display: flex;
       }
 
+      .desktop-update-required {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(2, 6, 23, 0.78);
+        backdrop-filter: blur(4px);
+      }
+      .desktop-update-required.show {
+        display: flex;
+      }
+      .desktop-update-required-card {
+        max-width: 460px;
+        width: 100%;
+        padding: 24px;
+        border-radius: 12px;
+        border: 1px solid rgba(96, 165, 250, 0.35);
+        background: #0f172a;
+        color: #e2e8f0;
+        display: grid;
+        gap: 10px;
+      }
+      .desktop-update-required-card h2 {
+        margin: 0;
+        font-size: 20px;
+      }
+      .desktop-update-required-card p {
+        margin: 0;
+      }
+      body.light .desktop-update-required-card {
+        background: #ffffff;
+        color: #0f172a;
+        border-color: rgba(29, 78, 216, 0.35);
+      }
+
       #userButton:hover {
         background: rgba(30, 41, 59, 0.95);
       }
@@ -3144,6 +3182,17 @@
         <div class="desktop-update-banner" id="desktopUpdateBanner">
           <span id="desktopUpdateText">Có bản cập nhật mới cho app.</span>
           <button class="btn primary" id="desktopUpdateButton" type="button">Cập nhật ngay</button>
+        </div>
+
+        <div class="desktop-update-required" id="desktopUpdateRequired" role="dialog" aria-modal="true" aria-labelledby="desktopUpdateRequiredTitle">
+          <div class="desktop-update-required-card">
+            <h2 id="desktopUpdateRequiredTitle">Cần cập nhật để tiếp tục</h2>
+            <p id="desktopUpdateRequiredVersion"></p>
+            <p class="tiny" id="desktopUpdateRequiredNotes"></p>
+            <p class="tiny">Mọi máy phải cùng phiên bản để dữ liệu và tính năng mới khớp nhau. Nếu đang render video, đợi xong rồi hãy bấm — app sẽ đóng để cài.</p>
+            <p class="tiny" id="desktopUpdateRequiredStatus"></p>
+            <button class="btn primary" id="desktopUpdateRequiredButton" type="button">Cập nhật ngay</button>
+          </div>
         </div>
 
         <section class="page active" id="dashboard">
@@ -15938,6 +15987,9 @@
         // cập nhật tại chỗ ở bất cứ đâu người dùng đang đứng.
         const source = new EventSource("/api/desktop/events-local");
         source.addEventListener("data-changed", scheduleRefresh);
+        // Render vừa deploy bản mới: server trong máy báo qua kênh đẩy,
+        // không cần mở lại app mới thấy yêu cầu cập nhật.
+        source.addEventListener("update-available", () => checkDesktopUpdate());
         // Đọc thông báo/chat ở máy khác: cập nhật badge lặng lẽ,
         // không toast, không ding (số chỉ giảm).
         source.addEventListener("notifications-changed", () => {
@@ -16198,39 +16250,47 @@
         const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
         if (!isLocal) return;
         try {
-          const [localInfo, remoteInfo] = await Promise.all([
-            fetch("/api/desktop/version").then((r) => r.json()),
-            fetch("https://aivideostudioaibackend.onrender.com/api/desktop/version").then((r) => r.json()),
-          ]);
-          if (!isNewerVersion(remoteInfo.version, localInfo.version)) return;
+          // Hỏi server trong máy — server tự hỏi Render, không qua trình
+          // duyệt nên không vướng CORS (bản ≤1.4.3 hỏi thẳng Render và bị
+          // chặn im lặng, banner không bao giờ hiện).
+          const info = await fetch("/api/desktop/update-status", { cache: "no-store" }).then((r) => r.json());
+          if (!info || !info.updateAvailable) return;
           api("/api/notifications", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               kind: "update_available",
-              title: `Có bản cập nhật mới: v${remoteInfo.version}`,
-              body: `Đang dùng v${localInfo.version}. Bấm vào thông báo này để mở banner cập nhật.`,
-              dedupeKey: `update:${remoteInfo.version}`,
+              title: `Có bản cập nhật mới: v${info.latest}`,
+              body: `Đang dùng v${info.current}. Bấm vào thông báo này để mở banner cập nhật.`,
+              dedupeKey: `update:${info.latest}`,
             }),
           }).then(() => loadNotifications().catch(() => {})).catch(() => {});
-          $("#desktopUpdateText").textContent = `Có bản cập nhật mới: v${remoteInfo.version} (đang dùng v${localInfo.version}).`;
+          $("#desktopUpdateText").textContent = `Có bản cập nhật mới: v${info.latest} (đang dùng v${info.current}).`;
           $("#desktopUpdateBanner").classList.add("show");
-          $("#desktopUpdateButton").addEventListener("click", async () => {
-            const button = $("#desktopUpdateButton");
-            button.disabled = true;
-            button.textContent = "Đang tải bản cập nhật...";
-            try {
-              await api("/api/desktop/self-update", { method: "POST" });
-              button.textContent = "Đang mở trình cài đặt...";
-              $("#desktopUpdateText").textContent = "App sẽ đóng trong giây lát để cài bản mới — làm theo hướng dẫn cài đặt hiện ra.";
-            } catch (error) {
-              button.disabled = false;
-              button.textContent = "Cập nhật ngay";
-              showError(error);
-            }
-          }, { once: true });
+          $("#desktopUpdateButton").onclick = () => runDesktopSelfUpdate($("#desktopUpdateButton"), $("#desktopUpdateText"));
+          if (info.required) {
+            $("#desktopUpdateRequiredVersion").textContent = `Bản mới v${info.latest} — máy này đang dùng v${info.current}.`;
+            $("#desktopUpdateRequiredNotes").textContent = info.notes || "";
+            $("#desktopUpdateRequired").classList.add("show");
+            $("#desktopUpdateRequiredButton").onclick = () => runDesktopSelfUpdate($("#desktopUpdateRequiredButton"), $("#desktopUpdateRequiredStatus"));
+          }
         } catch {
-          // Can't reach the production version endpoint (offline, etc.) — silently skip.
+          // Offline — silently skip; the push channel re-triggers this when back online.
+        }
+      }
+
+      async function runDesktopSelfUpdate(button, statusEl) {
+        if (button.disabled) return;
+        button.disabled = true;
+        button.textContent = "Đang tải bản cập nhật...";
+        try {
+          await api("/api/desktop/self-update", { method: "POST" });
+          button.textContent = "Đang mở trình cài đặt...";
+          if (statusEl) statusEl.textContent = "App sẽ đóng trong giây lát để cài bản mới — làm theo hướng dẫn cài đặt hiện ra.";
+        } catch (error) {
+          button.disabled = false;
+          button.textContent = "Cập nhật ngay";
+          showError(error);
         }
       }
 

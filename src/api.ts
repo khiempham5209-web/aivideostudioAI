@@ -7595,6 +7595,9 @@ interface DesktopVersionInfo {
   version: string;
   downloadUrl: string;
   notes?: string;
+  /** Lowest version still allowed to run. Older machines get a blocking
+   *  "update required" screen. Absent = every release is required. */
+  minVersion?: string;
 }
 
 async function readDesktopVersionFile(): Promise<DesktopVersionInfo> {
@@ -7602,13 +7605,58 @@ async function readDesktopVersionFile(): Promise<DesktopVersionInfo> {
   return JSON.parse(text) as DesktopVersionInfo;
 }
 
+/** >0 when a is newer than b ("1.4.10" > "1.4.9"). */
+function compareVersions(a: string, b: string): number {
+  const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 async function handleDesktopVersion(_req: IncomingMessage, res: ServerResponse) {
+  // Public, secret-free info. Every installed exe page (origin
+  // http://127.0.0.1:8787) up to 1.4.3 fetches this cross-origin straight
+  // from the browser; without this header the browser blocked the answer
+  // and the update banner never appeared on any machine.
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "no-store");
   try {
     const info = await readDesktopVersionFile();
     sendJson(res, 200, info);
   } catch {
     sendJson(res, 200, { version: "0.0.0", downloadUrl: "" });
   }
+}
+
+let latestDesktopVersionSeen: DesktopVersionInfo | null = null;
+
+/** Local-desktop-only: compares this install with the live backend's
+ *  version server-side (no browser CORS involved). */
+async function handleDesktopUpdateStatus(_req: IncomingMessage, res: ServerResponse) {
+  res.setHeader("Cache-Control", "no-store");
+  if (IS_PRODUCTION) {
+    sendJson(res, 200, { updateAvailable: false, required: false });
+    return;
+  }
+  const current = await readDesktopVersionFile().catch(() => ({ version: "0.0.0", downloadUrl: "" }) as DesktopVersionInfo);
+  try {
+    const latestRes = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/version`, { signal: AbortSignal.timeout(10000) });
+    if (!latestRes.ok) throw new Error(`HTTP ${latestRes.status}`);
+    latestDesktopVersionSeen = (await latestRes.json()) as DesktopVersionInfo;
+  } catch {
+    // Offline — fall back to whatever the push channel last announced.
+  }
+  const latest = latestDesktopVersionSeen;
+  if (!latest?.version) {
+    sendJson(res, 200, { current: current.version, updateAvailable: false, required: false });
+    return;
+  }
+  const updateAvailable = compareVersions(latest.version, current.version) > 0;
+  const required = updateAvailable && compareVersions(latest.minVersion || latest.version, current.version) > 0;
+  sendJson(res, 200, { current: current.version, latest: latest.version, notes: latest.notes ?? "", updateAvailable, required });
 }
 
 /** Local-desktop-only: fetches the installer the live backend currently
@@ -7856,6 +7904,18 @@ async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, to
     clients.delete(res);
     if (!clients.size) desktopEventClients.delete(email);
   });
+  // Announce the current release on every (re)connect. A Render deploy
+  // drops every line, so desktops reconnect and learn a new version
+  // within seconds. Only version numbers — free text could contain an
+  // event name older desktops substring-match on.
+  const info = await readDesktopVersionFile().catch(() => null);
+  if (info?.version) {
+    try {
+      res.write(`event: version\ndata: ${JSON.stringify({ version: info.version, minVersion: info.minVersion ?? null })}\n\n`);
+    } catch {
+      // Dead socket — removed by its close handler.
+    }
+  }
 }
 
 /** Desktop side, page-facing half: the app page inside the exe
@@ -7905,7 +7965,25 @@ function startDesktopEventsConsumer() {
           while (idx >= 0) {
             const chunk = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 2);
-            if (chunk.includes("event: data-changed")) {
+            if (chunk.startsWith("event: version") || chunk.includes("\nevent: version")) {
+              try {
+                const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
+                const announced = JSON.parse(dataLine ? dataLine.slice(6) : "{}") as { version?: string; minVersion?: string | null };
+                const current = await readDesktopVersionFile();
+                if (announced.version && compareVersions(announced.version, current.version) > 0) {
+                  console.log(`Desktop update: v${announced.version} available (running v${current.version}).`);
+                  for (const res of localEventClients) {
+                    try {
+                      res.write("event: update-available\ndata: {}\n\n");
+                    } catch {
+                      // Dead socket — removed by its close handler.
+                    }
+                  }
+                }
+              } catch {
+                // Malformed announcement — the page's own boot check still runs.
+              }
+            } else if (chunk.includes("event: data-changed")) {
               await mergeBridgeTablesFromPostgres({ force: true }).catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
               broadcastLocalDataChanged();
             } else if (chunk.includes("event: notifications-changed")) {
@@ -8112,6 +8190,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "GET" && url.pathname === "/api/desktop/version") {
       await handleDesktopVersion(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/desktop/update-status") {
+      await handleDesktopUpdateStatus(req, res);
       return;
     }
 
