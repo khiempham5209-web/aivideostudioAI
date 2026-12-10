@@ -2324,7 +2324,7 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
   if (filters.from) { where.push("at >= ?"); params.push(`${filters.from}T00:00:00`); }
   if (filters.to) { where.push("at <= ?"); params.push(`${filters.to}T23:59:59.999`); }
   if (filters.table && filters.table !== "all") { where.push("tables_json LIKE ?"); params.push(`%"table":"${filters.table.replace(/[^a-z_]/g, "")}"%`); }
-  if (filters.minBytes && filters.minBytes > 0) { where.push("approx_bytes > ?"); params.push(filters.minBytes); }
+  if (filters.minBytes != null && filters.minBytes >= 0) { where.push("approx_bytes > ?"); params.push(filters.minBytes); }
   if (filters.onlyErrors) where.push("ok = 0");
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   let agg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_transfer_log ${whereSql}`).get(...params) as { n: number; rows: number; bytes: number };
@@ -2337,7 +2337,7 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
       if (filters.from) { pgWhere.push(`at >= $${i++}`); pgParams.push(`${filters.from}T00:00:00`); }
       if (filters.to) { pgWhere.push(`at <= $${i++}`); pgParams.push(`${filters.to}T23:59:59.999`); }
       if (filters.table && filters.table !== "all") { pgWhere.push(`tables_json LIKE $${i++}`); pgParams.push(`%"table":"${filters.table.replace(/[^a-z_]/g, "")}"%`); }
-      if (filters.minBytes && filters.minBytes > 0) { pgWhere.push(`approx_bytes > $${i++}`); pgParams.push(filters.minBytes); }
+      if (filters.minBytes != null && filters.minBytes >= 0) { pgWhere.push(`approx_bytes > $${i++}`); pgParams.push(filters.minBytes); }
       if (filters.onlyErrors) pgWhere.push("ok = 0");
       const pgWhereSql = pgWhere.length ? `WHERE ${pgWhere.join(" AND ")}` : "";
       const aggRes = await pgPool.query(`SELECT COUNT(*) AS n, COALESCE(SUM(total_rows),0) AS rows, COALESCE(SUM(approx_bytes),0) AS bytes FROM sync_log_detail ${pgWhereSql}`, pgParams);

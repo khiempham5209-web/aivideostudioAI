@@ -1136,7 +1136,7 @@ async function handleSyncLog(req: IncomingMessage, res: ServerResponse) {
     from: q.get("from") ?? undefined,
     to: q.get("to") ?? undefined,
     table: q.get("table") ?? undefined,
-    minBytes: Number(q.get("minBytes") || 0) || undefined,
+    minBytes: q.get("minBytes") != null && q.get("minBytes") !== "" && Number.isFinite(Number(q.get("minBytes"))) ? Number(q.get("minBytes")) : undefined,
     onlyErrors: q.get("onlyErrors") === "1",
     page: Number(q.get("page") || 1),
     pageSize: Number(q.get("pageSize") || 50),

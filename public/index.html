@@ -3947,8 +3947,8 @@
                 <label class="tiny">Từ <input type="date" id="syncLogFrom" style="width:auto;flex:0 0 auto;"></label>
                 <label class="tiny">đến <input type="date" id="syncLogTo" style="width:auto;flex:0 0 auto;"></label>
                 <label class="tiny">Bảng <select id="syncLogTable" style="width:auto;flex:0 0 auto;"><option value="all">Tất cả</option></select></label>
-                <label class="tiny" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><input type="checkbox" id="syncLogAbnormal" style="width:auto;margin:0;"> Chỉ lượt bất thường</label>
-                <select id="syncLogThreshold" style="width:auto;flex:0 0 auto;"><option value="51200">&gt;50 KB</option><option value="102400" selected>&gt;100 KB</option><option value="512000">&gt;500 KB</option><option value="1048576">&gt;1 MB</option><option value="errors">chỉ lượt lỗi</option></select>
+                <label class="tiny">Dung lượng <select id="syncLogThreshold" style="width:auto;flex:0 0 auto;"><option value="" selected>Tất cả (từ 0 B)</option><option value="0">&gt;0 B (có dữ liệu)</option><option value="1024">&gt;1 KB</option><option value="10240">&gt;10 KB</option><option value="51200">&gt;50 KB</option><option value="102400">&gt;100 KB (bất thường)</option><option value="512000">&gt;500 KB</option><option value="1048576">&gt;1 MB</option><option value="errors">Chỉ lượt lỗi</option></select></label>
+                <button class="btn" id="syncLogReset" type="button">Bỏ lọc</button>
               </div>
               <p class="tiny" id="syncLogFiltered"></p>
               <div id="syncLogList" class="tiny" style="overflow:auto;"></div>
@@ -4565,14 +4565,13 @@
             const from = $("#syncLogFrom")?.value || "";
             const to = $("#syncLogTo")?.value || "";
             const tbl = $("#syncLogTable")?.value || "all";
-            const abnormal = $("#syncLogAbnormal")?.checked;
-            const threshold = $("#syncLogThreshold")?.value || "102400";
+            const threshold = $("#syncLogThreshold")?.value || "";
             const pageSize = $("#syncLogPageSize")?.value || "50";
             const qs = new URLSearchParams({ device: dev, table: tbl, page: String(syncLogState.page), pageSize });
             if (from) qs.set("from", from);
             if (to) qs.set("to", to);
-            if (abnormal && threshold === "errors") qs.set("onlyErrors", "1");
-            else if (abnormal) qs.set("minBytes", threshold);
+            if (threshold === "errors") qs.set("onlyErrors", "1");
+            else if (threshold !== "") qs.set("minBytes", threshold);
             try {
               const r = await api("/api/storage/sync-log?" + qs.toString()); window.__syncReport = r;
               const fmtDay = (d) => { const [y, m, dd] = String(d).split("-"); return `${dd}/${m}/${y}`; };
@@ -4597,8 +4596,8 @@
               const filt = $("#syncLogFiltered");
               if (filt) filt.innerHTML = `<b>Tổng theo bộ lọc:</b> ${r.filtered.merges.toLocaleString("vi-VN")} lượt · ${r.filtered.rows.toLocaleString("vi-VN")} dòng · <b>${r2Fmt(r.filtered.approxBytes)}</b>`;
               list.innerHTML = (r.entries || []).length
-                ? "<table class='table'><thead><tr><th>Thời gian</th><th>Máy</th><th>Bảng đã kéo</th><th>Dòng</th><th>Dung lượng</th><th></th></tr></thead><tbody>" +
-                  r.entries.map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).map((t) => t.table + " (" + t.rows.toLocaleString("vi-VN") + ")").join(", ") || "— không có gì mới"}${e.warning ? `<div style="color:#f59e0b;">${r2Esc(e.warning)}</div>` : ""}</td><td>${e.totalRows.toLocaleString("vi-VN")}</td><td>${r2Fmt(e.approxBytes)}</td><td>${e.ok ? "✅" : "⚠️ lỗi"}</td></tr>`).join("") + "</tbody></table>"
+                ? "<table class='table'><thead><tr><th style='white-space:nowrap;'>Thời gian</th><th>Máy</th><th>Bảng đã kéo</th><th style='white-space:nowrap;text-align:right;'>Dòng</th><th style='white-space:nowrap;text-align:right;'>Dung lượng</th><th></th></tr></thead><tbody>" +
+                  r.entries.map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).map((t) => t.table + " (" + t.rows.toLocaleString("vi-VN") + ")").join(", ") || "— không có gì mới"}${e.warning ? `<div style="color:#f59e0b;">${r2Esc(e.warning)}</div>` : ""}</td><td style="text-align:right;">${e.totalRows.toLocaleString("vi-VN")}</td><td style="text-align:right;white-space:nowrap;">${r2Fmt(e.approxBytes)}</td><td>${e.ok ? "✅" : "⚠️ lỗi"}</td></tr>`).join("") + "</tbody></table>"
                 : "Chưa có lượt đồng bộ nào khớp bộ lọc (chi tiết lưu trên máy này 30 ngày).";
               const pager = $("#syncLogPager");
               if (pager) {
@@ -4796,7 +4795,7 @@
               const e = (d.abnormalRecent || [])[Number(tr.dataset.sdab)]; if (!e) return;
               const dev = $("#syncLogDevice"); if (dev && e.deviceId && [...dev.options].some((o) => o.value === e.deviceId)) dev.value = e.deviceId;
               /* log lọc ngày theo giờ UTC — chỉ lọc máy + bất thường để lượt này chắc chắn hiện ra */ if ($("#syncLogFrom")) $("#syncLogFrom").value = ""; if ($("#syncLogTo")) $("#syncLogTo").value = "";
-              if ($("#syncLogAbnormal")) $("#syncLogAbnormal").checked = true; if ($("#syncLogThreshold")) $("#syncLogThreshold").value = "102400";
+              if ($("#syncLogThreshold")) $("#syncLogThreshold").value = "102400";
               closeSyncDashboard(); syncLogState.page = 1; loadSyncLog().then(() => $("#syncLogList")?.scrollIntoView({ behavior: "smooth", block: "start" }));
             }));
           }
@@ -4814,8 +4813,13 @@
           $("#syncDashboardModal")?.addEventListener("click", (e) => { if (e.target.id === "syncDashboardModal") closeSyncDashboard(); });
           document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#syncDashboardModal")?.style.display === "flex") closeSyncDashboard(); });
 
-          ["#syncLogDevice", "#syncLogFrom", "#syncLogTo", "#syncLogTable", "#syncLogAbnormal", "#syncLogThreshold", "#syncLogPageSize"].forEach((sel) => {
+          ["#syncLogDevice", "#syncLogFrom", "#syncLogTo", "#syncLogTable", "#syncLogThreshold", "#syncLogPageSize"].forEach((sel) => {
             $(sel)?.addEventListener("change", () => { syncLogState.page = 1; loadSyncLog(); });
+          });
+          $("#syncLogReset")?.addEventListener("click", () => {
+            if ($("#syncLogDevice")) $("#syncLogDevice").value = "all"; if ($("#syncLogTable")) $("#syncLogTable").value = "all";
+            if ($("#syncLogFrom")) $("#syncLogFrom").value = ""; if ($("#syncLogTo")) $("#syncLogTo").value = ""; if ($("#syncLogThreshold")) $("#syncLogThreshold").value = "";
+            syncLogState.page = 1; loadSyncLog();
           });
 
           async function loadServerUsage() {
