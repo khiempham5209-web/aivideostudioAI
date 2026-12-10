@@ -1,5 +1,5 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Bao cap nhat tu dong: mo app la thay banner neu co ban moi, va man hinh bat buoc cap nhat de moi may cung phien ban. App dang mo cung tu biet khi co ban moi (qua kenh dong bo), khong can mo lai."
+  "notes": "Giao viec AFF nhu Story: nhan vat Omaichi + trang phuc, quy tac di kem lenh, tu giao Muse ghep voice + video sau khi exe tao voice xong (co thong bao chuong). Lenh ghep chi dong khi co video moi, tao voice lai thi thay lenh cu, cho video goc xong moi ghep; thong tin san pham tu dien tu kho."
 }
