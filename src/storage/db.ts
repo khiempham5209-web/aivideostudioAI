@@ -2429,7 +2429,7 @@ export async function fetchNeonUsage(force = false): Promise<NeonUsageSnapshot |
       if (!p) throw new Error("Neon API không trả về thông tin project.");
       if (p.data_transfer_bytes === undefined) throw new Error("Neon API không trả về số truyền dữ liệu (data_transfer_bytes) cho gói này.");
       const snap: NeonUsageSnapshot = { dataTransferBytes: Number(p.data_transfer_bytes) || 0, writtenDataBytes: Number(p.written_data_bytes) || 0, periodStart: (p.consumption_period_start as string) ?? null, periodEnd: (p.consumption_period_end as string) ?? null, fetchedAt: new Date().toISOString(), deviceLabel: syncDeviceIdentity().deviceLabel, projectId, projectName: String(p.name ?? "") };
-      neonUsageCache = snap; neonUsageError = null;
+      neonUsageCache = snap; neonUsageError = null; invalidateSyncLogReportCache();
       void pgExec(`INSERT INTO neon_usage_snapshot (id, data_transfer_bytes, written_data_bytes, period_start, period_end, fetched_at, device_label) VALUES ('project',$1,$2,$3,$4,$5,$6)
         ON CONFLICT (id) DO UPDATE SET data_transfer_bytes = EXCLUDED.data_transfer_bytes, written_data_bytes = EXCLUDED.written_data_bytes, period_start = EXCLUDED.period_start, period_end = EXCLUDED.period_end, fetched_at = EXCLUDED.fetched_at, device_label = EXCLUDED.device_label`,
         [snap.dataTransferBytes, snap.writtenDataBytes, snap.periodStart, snap.periodEnd, snap.fetchedAt, snap.deviceLabel]);
@@ -2466,7 +2466,20 @@ export interface SyncLogFilters { device?: string; from?: string; to?: string; t
 /** Full sync-log report: account-wide summary (today + last 30 days,
  *  per machine, from Neon daily summaries merged with local) plus
  *  filtered/paginated detail from this machine's 30-day log. */
+// Dashboard/log reads cost Neon data transfer, so a repeat view within a
+// minute (refresh clicks, re-opening the popup) reuses the last result.
+const syncReportCache = new Map<string, { at: number; value: Awaited<ReturnType<typeof computeSyncLogReport>> }>();
+export function invalidateSyncLogReportCache() { syncReportCache.clear(); }
 export async function getSyncLogReport(filters: SyncLogFilters = {}) {
+  if (!pgPool) return computeSyncLogReport(filters);
+  const key = JSON.stringify(filters), hit = syncReportCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  const value = await computeSyncLogReport(filters);
+  for (const [k, v] of syncReportCache) if (Date.now() - v.at >= 60_000) syncReportCache.delete(k);
+  syncReportCache.set(key, { at: Date.now(), value });
+  return value;
+}
+async function computeSyncLogReport(filters: SyncLogFilters = {}) {
   const pageSize = [50, 100, 200, 300, 400, 500].includes(Number(filters.pageSize)) ? Number(filters.pageSize) : 50;
   const page = Math.max(1, Number(filters.page) || 1);
   const today = localDayKey();
@@ -2483,34 +2496,69 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
     }
   };
   try { absorb(db.prepare("SELECT * FROM sync_daily_summary WHERE day >= ?").all(from30) as SumRow[]); } catch { /* table may not exist on very old local DB */ }
+  // One Neon read of the daily summaries, from the start of the previous
+  // month (the chart needs that far back), reused below for the chart.
+  const [ty0, tm0] = today.split("-").map(Number);
+  const pgSumFrom = `${tm0 === 1 ? ty0 - 1 : ty0}-${String(tm0 === 1 ? 12 : tm0 - 1).padStart(2, "0")}-01` < from30 ? `${tm0 === 1 ? ty0 - 1 : ty0}-${String(tm0 === 1 ? 12 : tm0 - 1).padStart(2, "0")}-01` : from30;
+  let pgSumRows: SumRow[] | null = null;
   if (pgPool) {
     try {
-      const res = await pgPool.query("SELECT day, device_id, device_label, account_email, merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day >= $1", [from30]);
-      absorb(res.rows as SumRow[]);
+      pgSumRows = (await pgPool.query("SELECT day, device_id, device_label, account_email, merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day >= $1", [pgSumFrom])).rows as SumRow[];
+      absorb(pgSumRows.filter((r) => r.day >= from30));
     } catch (e) { console.warn("sync daily summary Neon read failed:", e instanceof Error ? e.message : String(e)); }
   }
-  // Reconcile with the per-pass detail rows (Neon mirror): a machine whose
-  // counter restarted (Server web after a Render redeploy) under-reports
-  // in its summary; the detail rows are each pass, so per machine/day take
-  // the larger of the two. Zero-row passes have 0 bytes, so bytes match.
-  let detailRows: Array<Record<string, unknown>> = [];
-  try {
-    if (pgPool) detailRows = (await pgPool.query("SELECT at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning FROM sync_log_detail WHERE at >= $1 ORDER BY at DESC LIMIT 5000", [`${from30}T00:00:00`])).rows as Array<Record<string, unknown>>;
-  } catch (e) { console.warn("sync log detail read failed:", e instanceof Error ? e.message : String(e)); }
-  if (!detailRows.length) { try { detailRows = db.prepare("SELECT * FROM sync_transfer_log WHERE at >= ? ORDER BY id DESC LIMIT 5000").all(`${from30}T00:00:00`) as Array<Record<string, unknown>>; } catch { /* old local DB */ } }
-  {
-    const det = new Map<string, SumRow>();
-    for (const r of detailRows) {
-      const day = localDayKey(new Date(String(r.at)));
-      const key = `${day}|${r.device_id}|${r.account_email ?? ""}`;
-      const d = det.get(key) ?? { day, device_id: String(r.device_id ?? "unknown"), device_label: String(r.device_label ?? r.device_id ?? "—"), account_email: String(r.account_email ?? ""), merges: 0, total_rows: 0, approx_bytes: 0 };
-      d.merges++; d.total_rows += Number(r.total_rows) || 0; d.approx_bytes += Number(r.approx_bytes) || 0; det.set(key, d);
-    }
-    for (const [key, d] of det) {
-      const cur = byKey.get(key);
-      if (!cur) byKey.set(key, d);
-      else if (d.approx_bytes > cur.approx_bytes) byKey.set(key, { ...cur, approx_bytes: d.approx_bytes, total_rows: Math.max(cur.total_rows, d.total_rows), merges: Math.max(cur.merges, d.merges) });
-    }
+  // Per-pass detail (Neon mirror of every machine), aggregated ON Neon so
+  // only small result tables cross the wire — never the raw 30-day rows:
+  //  · per VN day × machine: passes, rows, bytes, abnormal (>100 KB) bytes
+  //  · today per VN hour × machine: normal / abnormal bytes
+  //  · the 10 latest abnormal passes (with their table lists)
+  // Local log is the fallback (no Neon cost) when Neon has none / fails.
+  type DetAgg = SumRow & { abnormal_bytes: number };
+  let detAgg: DetAgg[] = [];
+  let hourRows: Array<{ hour: number; device_id: string; merges: number; normal: number; abnormal: number }> = [];
+  let abnormalRaw: Array<Record<string, unknown>> = [];
+  const todayStartIso = new Date(`${today}T00:00:00+07:00`).toISOString();
+  let detFromNeon = false;
+  if (pgPool) {
+    try {
+      const vnTs = "(at::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')";
+      const [a, h, ab] = await Promise.all([
+        pgPool.query(`SELECT to_char(${vnTs}, 'YYYY-MM-DD') AS day, device_id, MAX(device_label) AS device_label, account_email, COUNT(*) AS merges, COALESCE(SUM(total_rows),0) AS total_rows, COALESCE(SUM(approx_bytes),0) AS approx_bytes, COALESCE(SUM(CASE WHEN approx_bytes > 102400 THEN approx_bytes ELSE 0 END),0) AS abnormal_bytes FROM sync_log_detail WHERE at >= $1 GROUP BY 1, device_id, account_email`, [`${from30}T00:00:00`]),
+        pgPool.query(`SELECT EXTRACT(HOUR FROM ${vnTs})::int AS hour, device_id, COUNT(*) AS merges, COALESCE(SUM(CASE WHEN approx_bytes <= 102400 THEN approx_bytes ELSE 0 END),0) AS normal, COALESCE(SUM(CASE WHEN approx_bytes > 102400 THEN approx_bytes ELSE 0 END),0) AS abnormal FROM sync_log_detail WHERE at >= $1 GROUP BY 1, 2`, [todayStartIso]),
+        pgPool.query("SELECT at, device_id, device_label, account_email, tables_json, total_rows, approx_bytes, ok, warning FROM sync_log_detail WHERE at >= $1 AND approx_bytes > 102400 ORDER BY at DESC LIMIT 10", [`${from30}T00:00:00`]),
+      ]);
+      detAgg = (a.rows as Array<Record<string, unknown>>).map((r) => ({ day: String(r.day), device_id: String(r.device_id ?? "unknown"), device_label: String(r.device_label ?? r.device_id ?? "—"), account_email: String(r.account_email ?? ""), merges: Number(r.merges), total_rows: Number(r.total_rows), approx_bytes: Number(r.approx_bytes), abnormal_bytes: Number(r.abnormal_bytes) }));
+      hourRows = (h.rows as Array<Record<string, unknown>>).map((r) => ({ hour: Number(r.hour), device_id: String(r.device_id ?? "unknown"), merges: Number(r.merges), normal: Number(r.normal), abnormal: Number(r.abnormal) }));
+      abnormalRaw = ab.rows as Array<Record<string, unknown>>;
+      detFromNeon = detAgg.length > 0;
+    } catch (e) { console.warn("sync log detail aggregate (Neon) failed:", e instanceof Error ? e.message : String(e)); }
+  }
+  if (!detFromNeon) {
+    try {
+      const local = db.prepare("SELECT * FROM sync_transfer_log WHERE at >= ? ORDER BY id DESC LIMIT 5000").all(`${from30}T00:00:00`) as Array<Record<string, unknown>>;
+      const vn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false });
+      const agg = new Map<string, DetAgg>(), hrs = new Map<string, { hour: number; device_id: string; merges: number; normal: number; abnormal: number }>();
+      for (const r of local) {
+        const parts = Object.fromEntries(vn.formatToParts(new Date(String(r.at))).map((x) => [x.type, x.value]));
+        const day = `${parts.year}-${parts.month}-${parts.day}`, bytes = Number(r.approx_bytes) || 0, dev = String(r.device_id ?? "unknown"), ab = bytes > 102400 ? bytes : 0;
+        const k = `${day}|${dev}|${r.account_email ?? ""}`;
+        const d = agg.get(k) ?? { day, device_id: dev, device_label: String(r.device_label ?? dev), account_email: String(r.account_email ?? ""), merges: 0, total_rows: 0, approx_bytes: 0, abnormal_bytes: 0 };
+        d.merges++; d.total_rows += Number(r.total_rows) || 0; d.approx_bytes += bytes; d.abnormal_bytes += ab; agg.set(k, d);
+        if (day === today) { const hour = Number(parts.hour) % 24, hk = `${hour}|${dev}`; const x = hrs.get(hk) ?? { hour, device_id: dev, merges: 0, normal: 0, abnormal: 0 }; x.merges++; if (ab) x.abnormal += ab; else x.normal += bytes; hrs.set(hk, x); }
+      }
+      detAgg = [...agg.values()]; hourRows = [...hrs.values()];
+      abnormalRaw = local.filter((r) => Number(r.approx_bytes) > 102400).slice(0, 10);
+    } catch { /* old local DB */ }
+  }
+  // Reconcile: a machine whose counter restarted (Server web after a Render
+  // redeploy) under-reports in its summary; the detail is every pass, so
+  // per machine/day take the larger. Zero-row passes have 0 bytes.
+  for (const d of detAgg) {
+    const key = `${d.day}|${d.device_id}|${d.account_email}`;
+    const cur = byKey.get(key);
+    const row: SumRow = { day: d.day, device_id: d.device_id, device_label: d.device_label, account_email: d.account_email, merges: d.merges, total_rows: d.total_rows, approx_bytes: d.approx_bytes };
+    if (!cur) byKey.set(key, row);
+    else if (d.approx_bytes > cur.approx_bytes) byKey.set(key, { ...cur, approx_bytes: d.approx_bytes, total_rows: Math.max(cur.total_rows, d.total_rows), merges: Math.max(cur.merges, d.merges) });
   }
   const sums = [...byKey.values()];
   const allMachines = new Map<string, string>();
@@ -2558,27 +2606,12 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
     } catch (e) { console.warn("sync log detail Neon read failed:", e instanceof Error ? e.message : String(e)); }
   }
   const tableNames = Object.keys(MERGE_TABLE_STAMPS);
-  // Dashboard aggregates from real detail rows (Neon mirror, local fallback).
+  // Dashboard aggregates from the detail aggregates above.
   const hourly = Array.from({ length: 24 }, (_, h) => ({ hour: h, merges: 0, approxBytes: 0, abnormalBytes: 0, devices: {} as Record<string, number> }));
   const dailyMap = new Map<string, { day: string; merges: number; approxBytes: number; abnormalBytes: number }>();
-  let abnormalRecent: ReturnType<typeof mapSyncLogRow>[] = [];
-  try {
-    const vn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false });
-    for (const r of detailRows) {
-      const parts = Object.fromEntries(vn.formatToParts(new Date(String(r.at))).map((x) => [x.type, x.value]));
-      const day = `${parts.year}-${parts.month}-${parts.day}`;
-      const bytes = Number(r.approx_bytes) || 0;
-      const d = dailyMap.get(day) ?? { day, merges: 0, approxBytes: 0, abnormalBytes: 0 };
-      d.merges++; d.approxBytes += bytes; if (bytes > 102400) d.abnormalBytes += bytes; dailyMap.set(day, d);
-      if (day === today) {
-        const h = hourly[Number(parts.hour) % 24];
-        h.merges++; h.approxBytes += bytes;
-        if (bytes > 102400) h.abnormalBytes += bytes;
-        else { const dev = String(r.device_id || "unknown"); h.devices[dev] = (h.devices[dev] || 0) + bytes; }
-      }
-    }
-    abnormalRecent = detailRows.filter((r) => Number(r.approx_bytes) > 102400).slice(0, 10).map((r, idx) => mapSyncLogRow({ id: idx, ...r }));
-  } catch (e) { console.warn("sync dashboard aggregate failed:", e instanceof Error ? e.message : String(e)); }
+  for (const d of detAgg) { const x = dailyMap.get(d.day) ?? { day: d.day, merges: 0, approxBytes: 0, abnormalBytes: 0 }; x.merges += d.merges; x.approxBytes += d.approx_bytes; x.abnormalBytes += d.abnormal_bytes; dailyMap.set(d.day, x); }
+  for (const r of hourRows) { const h = hourly[r.hour % 24]; h.merges += r.merges; h.approxBytes += r.normal + r.abnormal; h.abnormalBytes += r.abnormal; if (r.normal) h.devices[r.device_id] = (h.devices[r.device_id] || 0) + r.normal; }
+  const abnormalRecent = abnormalRaw.map((r, idx) => mapSyncLogRow({ id: idx, ...r }));
   // Dashboard day series for a calendar-month view: per-day account totals
   // from the daily summaries (every machine, every merge) over
   // [dashFrom | first day of previous month, today]; abnormal bytes per
@@ -2596,7 +2629,7 @@ export async function getSyncLogReport(filters: SyncLogFilters = {}) {
   };
   try { absorbDay(db.prepare("SELECT * FROM sync_daily_summary WHERE day >= ?").all(dashFrom) as SumRow[]); } catch { /* old local DB */ }
   if (pgPool) {
-    try { absorbDay((await pgPool.query("SELECT day, device_id, device_label, account_email, merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day >= $1", [dashFrom])).rows as SumRow[]); }
+    try { absorbDay(pgSumRows && dashFrom >= pgSumFrom ? pgSumRows.filter((r) => r.day >= dashFrom) : (await pgPool.query("SELECT day, device_id, device_label, account_email, merges, total_rows, approx_bytes FROM sync_daily_summary WHERE day >= $1", [dashFrom])).rows as SumRow[]); }
     catch (e) { console.warn("sync dashboard daily read failed:", e instanceof Error ? e.message : String(e)); }
   }
   const days = new Map<string, { day: string; merges: number; approxBytes: number; abnormalBytes: number }>();
