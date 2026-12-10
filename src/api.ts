@@ -1140,6 +1140,7 @@ async function handleSyncLog(req: IncomingMessage, res: ServerResponse) {
     onlyErrors: q.get("onlyErrors") === "1",
     page: Number(q.get("page") || 1),
     pageSize: Number(q.get("pageSize") || 50),
+    dashFrom: q.get("dashFrom") ?? undefined,
   });
   sendJson(res, 200, { ok: true, ...report });
 }

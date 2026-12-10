@@ -3958,14 +3958,56 @@
               </div>
             </div></div>
           </div>
-          <div id="syncDashboardModal" style="display:none;width:100%;">
-            <div style="width:100%;background:var(--panel,#16181d);color:inherit;border:1px solid rgba(127,127,127,.35);border-radius:18px;padding:20px;margin-bottom:14px;">
-              <div style="position:relative;text-align:center;">
-                <h3 style="margin:0;font-size:19px;">📊 Dashboard sử dụng Neon</h3>
-                <p class="tiny" id="syncDashboardSub" style="margin:4px 0 0;"></p>
-                <button class="btn" id="syncDashboardClose" type="button" style="position:absolute;right:0;top:0;">✕ Đóng</button>
+          <div id="syncDashboardModal" class="sdash-ov" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="syncDashboardTitle">
+            <style>
+              .sdash-ov{position:fixed;inset:0;z-index:120;background:rgba(5,8,12,.62);backdrop-filter:blur(2px);align-items:center;justify-content:center;padding:24px}
+              .sdash{width:min(1120px,100%);max-height:88vh;overflow:auto;background:var(--panel,#1d2026);color:var(--text,#e8edf5);border:1px solid var(--line,#34373d);border-radius:18px;padding:0 22px 22px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+              .sdash-head{position:sticky;top:0;z-index:3;background:var(--panel,#1d2026);display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 0 12px}
+              .sdash-head h3{margin:0;font-size:19px}
+              .sdash .muted2{color:var(--muted,#8b96a8);font-size:12.5px}
+              .sdash-badge{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+              .sdash-badge.ok{background:rgba(47,174,106,.16);color:#2fae6a}.sdash-badge.warn{background:rgba(224,165,38,.18);color:#d4950f}.sdash-badge.over{background:rgba(229,72,77,.16);color:#e5484d}
+              .sdash-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+              .sdash-box,.sdash-kpi{border:1px solid var(--line,#3a3d44);border-radius:14px;background:var(--panel-2,#26292e);min-width:0}
+              .sdash-kpi{padding:12px 14px}.sdash-kpi .v{font-size:22px;font-weight:800;margin:4px 0 2px}.sdash-kpi.alert .v{color:#e5484d}
+              .sdash-box{padding:14px 16px;margin-bottom:14px}
+              .sdash-box h4{margin:0;font-size:15px}
+              .sdash-row{display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;margin-bottom:8px}
+              .sdash-grid3{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px}
+              .sdash-grid3>.sdash-box{margin-bottom:14px}
+              .sdash svg text{fill:var(--muted,#8b96a8);font-size:10px;font-family:inherit}
+              .sdash-seg{display:flex;border:1px solid var(--line,#3a3d44);border-radius:9px;padding:2px;background:var(--bg,#16181d)}
+              .sdash-seg button{border:0;background:transparent;color:var(--muted,#8b96a8);font:inherit;font-size:12px;padding:4px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
+              .sdash-seg button.on{background:var(--panel,#3a3d44);color:var(--text,#e8edf5);box-shadow:0 0 0 1px var(--line,#3a3d44)}
+              .sdash select,.sdash input[type=date]{width:auto;flex:0 0 auto;font-size:12px;padding:5px 8px}
+              .sdash-tip{position:absolute;pointer-events:none;background:var(--bg,#15171a);border:1px solid var(--line,#3a3d44);border-radius:8px;padding:6px 9px;font-size:12px;white-space:nowrap;transform:translate(-50%,-112%);z-index:2}
+              .sdash-tip b{display:block;font-size:13px}
+              .sdash table{width:100%;border-collapse:collapse;font-size:13px}
+              .sdash th{color:var(--muted,#8b96a8);font-weight:600;text-align:left;padding:6px;border-bottom:1px solid var(--line,#3a3d44);white-space:nowrap}
+              .sdash td{padding:8px 6px;border-bottom:1px solid var(--line,#33363c);white-space:nowrap}
+              .sdash .num{text-align:right}
+              .sdash-share{width:100%;min-width:36px;height:7px;border-radius:9px;background:color-mix(in srgb,var(--muted,#8b96a8) 28%,transparent);overflow:hidden}
+              .sdash-share>span{display:block;height:100%;border-radius:9px;background:#14b8a6}
+              .sdash-bar{height:9px;border-radius:9px;background:color-mix(in srgb,var(--muted,#8b96a8) 28%,transparent);overflow:hidden;margin:6px 0 12px}
+              .sdash-bar>span{display:block;height:100%;border-radius:9px}
+              .sdash-lim{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+              .sdash-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12px}
+              .sdash-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+              .sdash-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+              .sdash-trunc{max-width:320px;overflow:hidden;text-overflow:ellipsis}
+              .sdash-pill{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(229,72,77,.15);color:#e5484d;font-weight:700;font-size:12px}
+              .sdash-reason{display:inline-block;padding:2px 7px;border-radius:6px;background:color-mix(in srgb,var(--muted,#8b96a8) 18%,transparent);font-size:11.5px}
+              .sdash tr.click{cursor:pointer}.sdash tr.click:hover td{background:color-mix(in srgb,var(--muted,#8b96a8) 10%,transparent)}
+              .sdash-x{width:32px;height:32px;padding:0;line-height:1}
+              @media (max-width:980px){.sdash-grid3{grid-template-columns:1fr 1fr}}
+              @media (max-width:760px){.sdash-kpis{grid-template-columns:repeat(2,1fr)}.sdash-grid3{grid-template-columns:1fr}}
+            </style>
+            <div class="sdash" id="syncDashboardPanel">
+              <div class="sdash-head">
+                <div><h3 id="syncDashboardTitle">📊 Dashboard</h3><div class="muted2" id="syncDashboardSub"></div></div>
+                <div style="display:flex;gap:10px;align-items:center;"><span class="sdash-badge ok" id="syncDashboardBadge">● Trong ngân sách</span><button class="btn sdash-x" id="syncDashboardClose" type="button" title="Đóng (Esc)" aria-label="Đóng">✕</button></div>
               </div>
-              <div id="syncDashboardBody" style="margin-top:16px;">Đang tải dữ liệu thật…</div>
+              <div id="syncDashboardBody">Đang tải dữ liệu thật…</div>
             </div>
           </div>
           <div id="storagePaneServers" style="display:none;">
@@ -4567,39 +4609,210 @@
             } catch (e) { card.textContent = "Không tải được log đồng bộ."; }
           }
           window.loadSyncLog = loadSyncLog;
+          // ===== Dashboard (popup) — dữ liệu thật từ /api/storage/sync-log =====
+          const sdash = { period: "month", dayMode: "daily", areaMode: "all", from: "", to: "", extraDaily: null, extraFrom: "" };
+          const SDASH_TARGET = 500 * 1024 * 1024; // mục tiêu tháng sau: 500 MB
+          const sdashVnDay = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+          const sdashKey = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+          const sdashParse = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+          const sdashLab = (k) => k.slice(8, 10) + "/" + k.slice(5, 7);
+          const sdashN = (n) => Number(n || 0).toLocaleString("vi-VN");
+          function sdashColors(r) {
+            const pal = ["#1f8fff", "#2fae6a", "#f59e0b", "#ec4899", "#06b6d4"]; const map = {}; let i = 0;
+            const ids = new Set([...(r.last30?.machines || []), ...(r.today?.machines || [])].map((m) => m.deviceId));
+            ids.forEach((id) => { map[id] = id === "server-web" ? "#7c5cd6" : pal[i++ % pal.length]; });
+            return map;
+          }
+          function sdashTipBind(svg, tip, W, H, n, xAt, info) {
+            const hit = svg.querySelector("[data-hit]"), g = svg.querySelector("[data-guide]"); if (!hit) return;
+            hit.addEventListener("mousemove", (e) => {
+              const rc = svg.getBoundingClientRect(), sx = (e.clientX - rc.left) * W / rc.width;
+              let best = 0, bd = Infinity; for (let i = 0; i < n; i++) { const d = Math.abs(xAt(i) - sx); if (d < bd) { bd = d; best = i; } }
+              const t = info(best); if (!t) return;
+              g.setAttribute("x1", xAt(best)); g.setAttribute("x2", xAt(best)); g.setAttribute("visibility", "visible");
+              tip.hidden = false; tip.style.left = (xAt(best) * rc.width / W) + "px"; tip.style.top = (t.y * rc.height / H) + "px"; tip.innerHTML = t.html;
+            });
+            hit.addEventListener("mouseleave", () => { tip.hidden = true; g.setAttribute("visibility", "hidden"); });
+          }
+          function sdashRange(r) {
+            const today = r.today.day, t = sdashParse(today);
+            if (sdash.period === "prev") { const f = new Date(t.getFullYear(), t.getMonth() - 1, 1), e = new Date(t.getFullYear(), t.getMonth(), 0); return [sdashKey(f), sdashKey(e), "Tháng " + (f.getMonth() + 1) + "/" + f.getFullYear()]; }
+            if (sdash.period === "last30") { const f = new Date(t); f.setDate(f.getDate() - 29); return [sdashKey(f), today, "30 ngày gần nhất"]; }
+            if (sdash.period === "custom" && sdash.from && sdash.to && sdash.from <= sdash.to) return [sdash.from, sdash.to, sdashLab(sdash.from) + "/" + sdash.from.slice(0, 4) + " – " + sdashLab(sdash.to) + "/" + sdash.to.slice(0, 4)];
+            const f = new Date(t.getFullYear(), t.getMonth(), 1), e = new Date(t.getFullYear(), t.getMonth() + 1, 0);
+            return [sdashKey(f), sdashKey(e), "Tháng " + (t.getMonth() + 1) + "/" + t.getFullYear()];
+          }
+          function sdashDailyMap(r) {
+            const m = new Map(); (r.dashboard?.daily || []).forEach((d) => m.set(d.day, d));
+            (sdash.extraDaily || []).forEach((d) => { if (!m.has(d.day)) m.set(d.day, d); });
+            return m;
+          }
+          function sdashDayChart(r) {
+            const svg = $("#sdashDay"), tip = $("#sdashDayTip"); if (!svg) return;
+            const [from, to, name] = sdashRange(r); $("#sdashDayTitle").textContent = name;
+            const today = r.today.day, dm = sdashDailyMap(r), LIMIT = r.transferLimitBytes || 5 * 1024 ** 3;
+            const days = []; for (let d = sdashParse(from); sdashKey(d) <= to; d.setDate(d.getDate() + 1)) { const k = sdashKey(d), x = dm.get(k); days.push({ k, future: k > today, today: k === today, v: k > today ? null : (x?.approxBytes || 0), a: x?.abnormalBytes || 0 }); if (days.length > 400) break; }
+            const n = days.length; if (!n) { svg.innerHTML = ""; return; }
+            const W = 1060, H = 165, VH = 200, L = 56, R = 14, T = 14, DAY = LIMIT / n, slot = (W - L - R) / n, cx = (i) => L + slot * i + slot / 2;
+            const passed = days.filter((x) => !x.future).length, used = days.reduce((a, x) => a + (x.v || 0), 0);
+            const step = n > 45 ? 7 : n > 20 ? 3 : 1;
+            const axis = (max, y) => { let s = ""; [0, .5, 1].forEach((f) => { const v = max * f, yy = y(v); s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/><text x="${L - 6}" y="${yy + 3}" text-anchor="end">${r2Fmt(v)}</text>`; });
+              days.forEach((x, i) => { if (i % step === 0 || i === n - 1 || x.today) s += `<text x="${cx(i)}" y="${H + 18}" text-anchor="middle" style="${x.today ? "fill:#14b8a6;font-weight:700" : x.future ? "opacity:.45" : ""}">${sdashLab(x.k)}</text>`; }); return s; };
+            let s = "", info;
+            if (passed < n) s += `<rect x="${L + slot * passed}" y="${T}" width="${slot * (n - passed)}" height="${H - T}" fill="currentColor" opacity=".04"/>`;
+            if (sdash.dayMode === "daily") {
+              $("#sdashDayHint").textContent = `— đã dùng ${r2Fmt(used)} · đường đỏ ~${r2Fmt(DAY)}/ngày (${r2Fmt(LIMIT)} ÷ ${n}) · cột đỏ = vượt mức ngày`;
+              const max = Math.max(DAY * 1.5, ...days.map((x) => x.v || 0)) * 1.1, y = (v) => T + (H - T) * (1 - v / max), bw = Math.min(22, slot * .62);
+              s += axis(max, y);
+              days.forEach((x, i) => { if (x.future) { s += `<rect x="${cx(i) - bw / 2}" y="${H - 2}" width="${bw}" height="2" rx="1" fill="currentColor" opacity=".2"/>`; return; }
+                const hh = Math.max(2, H - y(x.v)), over = x.v > DAY;
+                s += `<rect x="${cx(i) - bw / 2}" y="${H - hh}" width="${bw}" height="${hh}" rx="3" fill="${over ? "#e5484d" : "#14b8a6"}" opacity="${x.today ? .65 : 1}"/>`;
+                if (over) s += `<text x="${cx(i)}" y="${H - hh - 5}" text-anchor="middle" style="fill:var(--text,#e8edf5);font-weight:600">${r2Fmt(x.v)}</text>`; });
+              s += `<line x1="${L}" x2="${W - R}" y1="${y(DAY)}" y2="${y(DAY)}" stroke="#e5484d" stroke-dasharray="5 4" opacity=".8"/>`;
+              info = (i) => { const x = days[i]; return { y: x.future ? H : y(x.v), html: x.future ? `<b>${sdashLab(x.k)}</b>chưa tới` : `<b>${r2Fmt(x.v)}</b>${sdashLab(x.k)}${x.a ? ` · <span style="color:#e5484d">bất thường ${r2Fmt(x.a)}</span>` : ""}${x.today ? " · đang chạy" : ""}` }; };
+            } else {
+              const past = days.filter((x) => !x.future && !x.today).slice(-7).map((x) => Math.max(0, x.v - x.a)).sort((a, b) => a - b), avg = past.length ? past[Math.floor(past.length / 2)] : 0;
+              const proj = used + avg * (n - passed);
+              $("#sdashDayHint").textContent = `— đường gạch: dùng đều tới ${r2Fmt(LIMIT)} · ước tính cuối kỳ ${r2Fmt(proj)}`;
+              let acc = 0; const cum = days.map((x) => x.future ? null : (acc += x.v));
+              const max = Math.max(LIMIT, proj, acc) * 1.08, y = (v) => T + (H - T) * (1 - v / max);
+              s += axis(max, y);
+              s += `<line x1="${cx(0)}" y1="${y(DAY)}" x2="${cx(n - 1)}" y2="${y(LIMIT)}" stroke="#e5484d" stroke-dasharray="6 5" opacity=".8"/><text x="${cx(n - 1)}" y="${y(LIMIT) - 6}" text-anchor="end" style="fill:#e5484d">hạn mức ${r2Fmt(LIMIT)}</text>`;
+              s += `<defs><linearGradient id="sdashCg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14b8a6" stop-opacity=".45"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient></defs>`;
+              if (passed) { const line = cum.slice(0, passed).map((v, i) => `${i ? "L" : "M"}${cx(i)},${y(v)}`).join(" ");
+                s += `<path d="${line} L${cx(passed - 1)},${H} L${cx(0)},${H} Z" fill="url(#sdashCg)"/><path d="${line}" fill="none" stroke="#14b8a6" stroke-width="2.5"/>`;
+                if (passed < n) s += `<line x1="${cx(passed - 1)}" y1="${y(acc)}" x2="${cx(n - 1)}" y2="${y(proj)}" stroke="#14b8a6" stroke-width="2" stroke-dasharray="2 5" opacity=".85"/>`;
+                s += `<circle cx="${cx(passed - 1)}" cy="${y(acc)}" r="4.5" fill="#14b8a6"/>`; }
+              info = (i) => { const x = days[i]; return x.future ? { y: y(proj), html: `<b>${sdashLab(x.k)}</b>chưa tới · mức đều ${r2Fmt(DAY * (i + 1))}` } : { y: y(cum[i]), html: `<b>${r2Fmt(cum[i])}</b>cộng dồn tới ${sdashLab(x.k)} · mức đều ${r2Fmt(DAY * (i + 1))}` }; };
+            }
+            s += `<line data-guide y1="${T}" y2="${H}" stroke="currentColor" stroke-opacity=".3" visibility="hidden"/><rect data-hit x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/>`;
+            svg.innerHTML = s; sdashTipBind(svg, tip, W, VH, n, cx, info);
+          }
+          function sdashAreaChart(r) {
+            const svg = $("#sdashArea"), tip = $("#sdashAreaTip"); if (!svg) return;
+            const hours = r.dashboard?.hourly || []; const nowH = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", hour12: false }).format(new Date())) % 24;
+            const pts = hours.slice(0, nowH + 1).map((h) => ({ h: h.hour, v: sdash.areaMode === "all" ? h.approxBytes : h.approxBytes - h.abnormalBytes, a: h.abnormalBytes }));
+            const W = 860, H = 140, VH = 170, L = 52, R = 12, T = 12;
+            const max = Math.max(1024, ...pts.map((p) => p.v)) * 1.12, x = (i) => L + (W - L - R) * i / 23, y = (v) => T + (H - T) * (1 - v / max);
+            let d = "";
+            pts.forEach((p, i) => { if (!i) { d = `M${x(0)},${y(p.v)}`; return; }
+              const p0 = pts[i - 2] || pts[i - 1], p1 = pts[i - 1], p3 = pts[i + 1] || p;
+              const lo = Math.min(y(p1.v), y(p.v)), hi = Math.max(y(p1.v), y(p.v)), cl = (v) => Math.max(lo, Math.min(hi, v));
+              d += ` C${x(p1.h) + (x(p.h) - x(p0.h)) / 6},${cl(y(p1.v) + (y(p.v) - y(p0.v)) / 6)} ${x(p.h) - (x(p3.h) - x(p1.h)) / 6},${cl(y(p.v) - (y(p3.v) - y(p1.v)) / 6)} ${x(p.h)},${y(p.v)}`; });
+            let s = `<defs><linearGradient id="sdashAg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14b8a6" stop-opacity=".45"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient></defs>`;
+            [0, .5, 1].forEach((f) => { const v = max / 1.12 * f, yy = y(v); s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/><text x="${L - 6}" y="${yy + 3}" text-anchor="end">${r2Fmt(v)}</text>`; });
+            if (pts.length) { const last = pts[pts.length - 1]; s += `<path d="${d} L${x(last.h)},${H} L${x(0)},${H} Z" fill="url(#sdashAg)"/><path d="${d}" fill="none" stroke="#14b8a6" stroke-width="2.5" stroke-linejoin="round"/>`; }
+            for (let i = 0; i < 24; i += 2) s += `<text x="${x(i)}" y="${H + 18}" text-anchor="middle">${String(i).padStart(2, "0")}h</text>`;
+            if (sdash.areaMode === "all") pts.forEach((p) => { if (p.a) s += `<circle cx="${x(p.h)}" cy="${y(p.v)}" r="4" fill="#e5484d"/>`; });
+            s += `<line data-guide y1="${T}" y2="${H}" stroke="currentColor" stroke-opacity=".3" visibility="hidden"/><rect data-hit x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/>`;
+            svg.innerHTML = s;
+            sdashTipBind(svg, tip, W, VH, pts.length, x, (i) => { const p = pts[i]; return p && { y: y(p.v), html: `<b>${r2Fmt(p.v)}</b>${String(p.h).padStart(2, "0")}:00–${String(p.h + 1).padStart(2, "0")}:00${p.a && sdash.areaMode === "all" ? ` · <span style="color:#e5484d">bất thường ${r2Fmt(p.a)}</span>` : ""}` }; });
+          }
+          function sdashHourBars(r, colors) {
+            const svg = $("#sdashHour"); if (!svg) return;
+            const hours = r.dashboard?.hourly || [], W = 400, H = 130, L = 6, bw = (W - L) / 24;
+            const tot = (h) => (h.abnormalBytes || 0) + Object.values(h.devices || {}).reduce((a, v) => a + v, 0);
+            const max = Math.max(1024, ...hours.map(tot)); let s = "";
+            [1 / 3, 2 / 3, 1].forEach((f) => { const yy = H - (H - 10) * f; s += `<line x1="${L}" x2="${W}" y1="${yy}" y2="${yy}" stroke="currentColor" stroke-opacity=".15" stroke-dasharray="3 4"/>`; });
+            hours.forEach((h, i) => { const x = L + i * bw + 2; let yy = H;
+              const parts = [[h.abnormalBytes, "#e5484d", "bất thường"], ...Object.entries(h.devices || {}).map(([id, v]) => [v, colors[id] || "#94a3b8", id])];
+              parts.forEach(([v, c, lab]) => { if (!v) return; const hh = Math.max(2, (H - 10) * Math.sqrt(v / max)); yy -= hh; s += `<rect x="${x}" y="${yy}" width="${bw - 4}" height="${hh}" rx="2" fill="${c}"><title>${String(i).padStart(2, "0")}h · ${r2Fmt(v)}</title></rect>`; });
+              if (i % 3 === 0) s += `<text x="${x + (bw - 4) / 2}" y="${H + 14}" text-anchor="middle">${String(i).padStart(2, "0")}h</text>`; });
+            svg.innerHTML = s;
+          }
           function renderSyncDashboard() {
             const r = window.__syncReport; const body = $("#syncDashboardBody"); if (!body) return;
-            if (!r) { body.textContent = "Chưa có dữ liệu — bấm Làm mới trước."; return; }
-            const d = r.dashboard || { hourly: [], daily: [], abnormalRecent: [] };
-            $("#syncDashboardSub").textContent = "Dữ liệu thật từ log đồng bộ · hôm nay " + r.today.day.split("-").reverse().join("/");
-            const bars = (items, label, val, hot) => {
-              const max = Math.max(1, ...items.map(val));
-              return `<div style="display:flex;align-items:flex-end;gap:4px;height:150px;border-bottom:1px solid rgba(127,127,127,.4);">` + items.map((it) => `<div title="${label(it)}: ${r2Fmt(val(it))}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;"><div style="height:${Math.max(2, val(it) / max * 100)}%;background:${hot && hot(it) ? "#e5484d" : "var(--accent,#6e56cf)"};border-radius:4px 4px 0 0;"></div></div>`).join("") + `</div><div style="display:flex;gap:4px;">` + items.map((it) => `<span class="tiny" style="flex:1;text-align:center;">${label(it)}</span>`).join("") + `</div>`;
-            };
-            const kpi = (t, v, sub) => `<div style="background:rgba(127,127,127,.12);border-radius:12px;padding:12px;"><div class="tiny">${t}</div><div style="font-size:20px;font-weight:800;">${v}</div><div class="tiny">${sub}</div></div>`;
-            const pct30 = r.transferLimitBytes ? (r.last30.total.approxBytes / r.transferLimitBytes * 100) : 0;
-            const machineRows = (r.last30.machines || []).map((m) => { const share = r.last30.total.approxBytes ? Math.round(m.approxBytes / r.last30.total.approxBytes * 100) : 0; return `<tr><td>${r2Esc(m.deviceLabel)}</td><td style="text-align:right;">${m.merges.toLocaleString("vi-VN")}</td><td style="text-align:right;">${r2Fmt(m.approxBytes)}</td><td style="text-align:right;">${share}%</td></tr>`; }).join("");
-            const abnormalRows = (d.abnormalRecent || []).map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).slice(0, 3).map((t) => t.table + " (" + t.rows.toLocaleString("vi-VN") + ")").join(", ")}</td><td style="text-align:right;">${e.totalRows.toLocaleString("vi-VN")}</td><td style="text-align:right;color:#e5484d;font-weight:700;">${r2Fmt(e.approxBytes)}</td></tr>`).join("");
+            if (!r || !r.today) { body.textContent = "Chưa có dữ liệu — bấm Làm mới trước."; return; }
+            const d = r.dashboard || { hourly: [], daily: [], abnormalRecent: [] }, today = r.today.day, LIMIT = r.transferLimitBytes || 5 * 1024 ** 3;
+            const colors = sdashColors(r);
+            const now = new Date(); $("#syncDashboardSub").textContent = "Cập nhật " + now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) + " · " + today.split("-").reverse().join("/") + " · giờ Việt Nam · dữ liệu gom theo tài khoản";
+            const t = sdashParse(today), monthKey = today.slice(0, 7), daysInMonth = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate(), dayIdx = t.getDate();
+            const dm = sdashDailyMap(r); let monthUsed = 0; dm.forEach((x, k) => { if (k.startsWith(monthKey)) monthUsed += x.approxBytes; });
+            const past7 = []; for (let i = 1; i <= 7; i++) { const k = sdashKey(new Date(t.getFullYear(), t.getMonth(), t.getDate() - i)); const x = dm.get(k); past7.push(x ? Math.max(0, x.approxBytes - (x.abnormalBytes || 0)) : 0); }
+            const sorted7 = [...past7].sort((a, b) => a - b), avg7 = sorted7[3] /* trung vị 7 ngày: một ngày tải lớn bất thường không kéo lệch ước tính */, proj = monthUsed + avg7 * (daysInMonth - dayIdx);
+            const pctMonth = monthUsed / LIMIT * 100, pctProj = proj / SDASH_TARGET * 100;
+            const todayAb = (d.abnormalRecent || []).filter((e) => sdashVnDay(e.at) === today);
+            const todayAbBytes = (d.hourly || []).reduce((a, h) => a + (h.abnormalBytes || 0), 0);
+            const allowDay = SDASH_TARGET / daysInMonth, todayBytes = r.today.total.approxBytes;
+            const badge = $("#syncDashboardBadge"); if (badge) { const lv = pctMonth >= 100 ? "over" : pctMonth >= 80 ? "warn" : "ok"; badge.className = "sdash-badge " + lv; badge.textContent = lv === "over" ? "● Vượt hạn mức" : lv === "warn" ? "● Gần chạm hạn mức" : "● Trong ngân sách"; }
+            const kpi = (l, v, sub, cls = "") => `<div class="sdash-kpi ${cls}"><div class="muted2">${l}</div><div class="v">${v}</div><div class="muted2">${sub}</div></div>`;
+            const totToday = r.today.total.approxBytes || 0;
+            const machineRows = (r.today.machines || []).map((m) => { const share = totToday ? Math.round(m.approxBytes / totToday * 100) : 0;
+              return `<tr><td><span class="sdash-dot" style="background:${colors[m.deviceId] || "#94a3b8"}"></span>${r2Esc(m.deviceLabel)}</td><td class="num">${r2Fmt(m.approxBytes)}</td><td class="num">${sdashN(m.merges)}</td><td class="num">${share}%</td><td style="width:22%;"><div class="sdash-share"><span style="width:${share}%"></span></div></td></tr>`; }).join("");
+            const legend = `<span><i style="background:#e5484d"></i>Bất thường</span>` + (r.last30.machines || []).map((m) => `<span><i style="background:${colors[m.deviceId] || "#94a3b8"}"></i>${r2Esc(m.deviceLabel)}</span>`).join("");
+            const reason = (e) => e.warning ? r2Esc(e.warning) : e.totalRows >= 1000 ? "Tải lại toàn bộ (khởi động / mất mốc)" : "Lượt lớn";
+            const abRows = (d.abnormalRecent || []).map((e, i) => { const tb = (e.tables || []).filter((x) => x.rows > 0).sort((a, b) => b.rows - a.rows).map((x) => x.table + " (" + sdashN(x.rows) + ")").join(", ");
+              return `<tr class="click" data-sdab="${i}"><td>${new Date(e.at).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td><span class="sdash-reason">${reason(e)}</span></td><td><div class="sdash-trunc" title="${r2Esc(tb)}">${r2Esc(tb)}</div></td><td class="num">${sdashN(e.totalRows)}</td><td class="num"><span class="sdash-pill">${r2Fmt(e.approxBytes)}</span></td></tr>`; }).join("");
+            const mOpt = (v, label) => `<option value="${v}" ${sdash.period === v ? "selected" : ""}>${label}</option>`;
+            const fm = new Date(t.getFullYear(), t.getMonth(), 1), lm = new Date(t.getFullYear(), t.getMonth() + 1, 0), fp = new Date(t.getFullYear(), t.getMonth() - 1, 1), lp = new Date(t.getFullYear(), t.getMonth(), 0);
+            const dd = (x) => String(x.getDate()).padStart(2, "0") + "/" + String(x.getMonth() + 1).padStart(2, "0");
+            if (!sdash.from) { sdash.from = sdashKey(fm); sdash.to = sdashKey(lm); }
             body.innerHTML = `
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
-                ${kpi("Hôm nay", r2Fmt(r.today.total.approxBytes), r.today.total.merges.toLocaleString("vi-VN") + " lượt")}
-                ${kpi("30 ngày", r2Fmt(r.last30.total.approxBytes), pct30.toFixed(1) + "% hạn mức " + r2Fmt(r.transferLimitBytes))}
-                ${kpi("Bất thường gần nhất", (d.abnormalRecent || []).length + " lượt", "trên 100 KB")}
-                ${kpi("Máy đang xem", r2Esc(r.thisDevice?.deviceLabel || "—"), "dữ liệu gom theo tài khoản")}
+              <div class="sdash-kpis">
+                ${kpi("Hôm nay", r2Fmt(todayBytes), sdashN(r.today.total.merges) + " lượt")}
+                ${kpi("Tháng này", r2Fmt(monthUsed), "/ " + r2Fmt(LIMIT) + " · " + pctMonth.toFixed(pctMonth < 1 ? 1 : 0) + "%")}
+                ${kpi("Ước tính cả tháng", "~" + r2Fmt(proj), "theo nhịp thường 7 ngày qua · " + Math.round(pctProj) + "% của " + r2Fmt(SDASH_TARGET))}
+                ${kpi("Bất thường hôm nay", todayAb.length + " lượt", r2Fmt(todayAbBytes), todayAb.length ? "alert" : "")}
               </div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:14px;">
-                <div><b>Theo giờ — hôm nay</b>${bars(d.hourly || [], (h) => String(h.hour).padStart(2, "0") + "h", (h) => h.approxBytes, (h) => h.abnormalBytes > 0)}</div>
-                <div><b>Theo ngày — 30 ngày</b>${bars(d.daily || [], (x) => x.day.slice(8) + "/" + x.day.slice(5, 7), (x) => x.approxBytes, (x) => x.approxBytes > 16 * 1024 * 1024)}</div>
-                <div><b>Theo máy — 30 ngày</b><table class="table"><thead><tr><th>Máy</th><th style="text-align:right;">Lượt</th><th style="text-align:right;">Dung lượng</th><th style="text-align:right;">Tỉ trọng</th></tr></thead><tbody>${machineRows}</tbody></table></div>
-                <div><b>30 ngày / hạn mức</b><div style="height:12px;border-radius:99px;background:rgba(127,127,127,.25);overflow:hidden;margin:14px 0 8px;"><div style="height:100%;width:${Math.min(100, pct30)}%;background:var(--accent,#6e56cf);"></div></div><p class="tiny">${r2Fmt(r.last30.total.approxBytes)} / ${r2Fmt(r.transferLimitBytes)} (${pct30.toFixed(1)}%). Hạn mức chỉnh được — tháng sau đặt 500 MB.</p></div>
+              <div class="sdash-box">
+                <div class="sdash-row">
+                  <h4><span id="sdashDayTitle"></span> <span class="muted2" id="sdashDayHint" style="font-weight:400;"></span></h4>
+                  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                    <select id="sdashPeriod">${mOpt("month", "Tháng này (" + dd(fm) + " – " + dd(lm) + ")")}${mOpt("prev", "Tháng trước (" + dd(fp) + " – " + dd(lp) + ")")}${mOpt("last30", "30 ngày gần nhất")}${mOpt("custom", "Tùy chọn…")}</select>
+                    <span id="sdashCustom" ${sdash.period === "custom" ? "" : "hidden"}><input type="date" id="sdashFrom" value="${sdash.from}"> – <input type="date" id="sdashTo" value="${sdash.to}"></span>
+                    <div class="sdash-seg" id="sdashDaySeg"><button type="button" data-m="daily" class="${sdash.dayMode === "daily" ? "on" : ""}">Từng ngày</button><button type="button" data-m="cum" class="${sdash.dayMode === "cum" ? "on" : ""}">Cộng dồn</button></div>
+                  </div>
+                </div>
+                <div style="position:relative;"><svg id="sdashDay" viewBox="0 0 1060 200" width="100%"></svg><div class="sdash-tip" id="sdashDayTip" hidden></div></div>
               </div>
-              <div style="margin-top:16px;"><b>⚠️ Lượt bất thường gần nhất</b>
-              ${abnormalRows ? `<table class="table"><thead><tr><th>Thời gian</th><th>Máy</th><th>Bảng đã kéo</th><th style="text-align:right;">Dòng</th><th style="text-align:right;">Dung lượng</th></tr></thead><tbody>${abnormalRows}</tbody></table>` : `<p class="tiny">Không có lượt nào trên 100 KB.</p>`}
+              <div class="sdash-box">
+                <div class="sdash-row"><h4>Xu hướng truyền theo giờ — hôm nay <span class="muted2" style="font-weight:400;">tổng mọi máy</span></h4>
+                  <div class="sdash-seg" id="sdashAreaSeg"><button type="button" data-m="all" class="${sdash.areaMode === "all" ? "on" : ""}">Tất cả</button><button type="button" data-m="normal" class="${sdash.areaMode === "normal" ? "on" : ""}">Bỏ bất thường</button></div></div>
+                <div style="position:relative;"><svg id="sdashArea" viewBox="0 0 860 170" width="100%"></svg><div class="sdash-tip" id="sdashAreaTip" hidden></div></div>
+              </div>
+              <div class="sdash-grid3">
+                <div class="sdash-box"><h4 style="margin-bottom:10px;">Theo giờ — hôm nay</h4><svg id="sdashHour" viewBox="0 0 400 150" width="100%"></svg><div class="sdash-legend">${legend}</div></div>
+                <div class="sdash-box"><h4 style="margin-bottom:10px;">Theo máy <span class="muted2" style="font-weight:400;">hôm nay</span></h4>
+                  <div style="overflow-x:auto;"><table><thead><tr><th>Máy</th><th class="num">Hôm nay</th><th class="num">Lượt</th><th class="num">Tỉ trọng</th><th></th></tr></thead><tbody>${machineRows || `<tr><td colspan="5" class="muted2">Chưa có lượt nào hôm nay.</td></tr>`}</tbody></table></div></div>
+                <div class="sdash-box"><h4 style="margin-bottom:10px;">Hạn mức</h4>
+                  <div class="sdash-lim"><span>Tháng này — ${r2Fmt(LIMIT)}</span><b>${r2Fmt(monthUsed)} · ${pctMonth.toFixed(pctMonth < 1 ? 1 : 0)}%</b></div>
+                  <div class="sdash-bar"><span style="width:${Math.min(100, pctMonth)}%;background:${pctMonth >= 100 ? "#e5484d" : pctMonth >= 80 ? "#e0a526" : "#14b8a6"}"></span></div>
+                  <div class="sdash-lim"><span>Mục tiêu tháng sau — ${r2Fmt(SDASH_TARGET)}</span><b>ước tính ~${r2Fmt(proj)} · ${Math.round(pctProj)}%</b></div>
+                  <div class="sdash-bar"><span style="width:${Math.min(100, pctProj)}%;background:${pctProj >= 100 ? "#e5484d" : pctProj >= 80 ? "#e0a526" : "#2fae6a"}"></span></div>
+                  <div class="sdash-lim"><span>Hôm nay được dùng ~${r2Fmt(allowDay)} <span class="muted2">(${r2Fmt(SDASH_TARGET)} ÷ ${daysInMonth})</span></span><b style="color:${todayBytes > allowDay ? "#e5484d" : "#2fae6a"}">${r2Fmt(todayBytes)} ${todayBytes > allowDay ? "· vượt" : "· còn ~" + r2Fmt(allowDay - todayBytes) + " ✓"}</b></div>
+                  <div class="sdash-bar"><span style="width:${Math.min(100, todayBytes / allowDay * 100)}%;background:${todayBytes > allowDay ? "#e5484d" : "#2fae6a"}"></span></div>
+                  <div class="muted2">Số do app đo từ log đồng bộ (ước lượng dữ liệu kéo về). Số tính cước chính thức xem tại Neon Console.</div>
+                </div>
+              </div>
+              <div class="sdash-box" style="margin-bottom:0;"><h4 style="margin-bottom:10px;">⚠️ Lượt bất thường gần nhất</h4>
+                ${abRows ? `<div style="overflow-x:auto;"><table><thead><tr><th>Thời gian</th><th>Máy</th><th>Lý do</th><th>Bảng đã kéo</th><th class="num">Dòng</th><th class="num">Dung lượng</th></tr></thead><tbody>${abRows}</tbody></table></div><div class="muted2" style="margin-top:10px;">Bấm một lượt để đóng bảng này và lọc log chi tiết theo lượt đó.</div>` : `<div class="muted2">Không có lượt nào trên 100 KB trong 30 ngày.</div>`}
               </div>`;
+            sdashDayChart(r); sdashAreaChart(r); sdashHourBars(r, colors);
+            $("#sdashPeriod")?.addEventListener("change", (e) => { sdash.period = e.target.value; $("#sdashCustom").hidden = sdash.period !== "custom"; sdashEnsureRange(r); });
+            ["#sdashFrom", "#sdashTo"].forEach((id) => $(id)?.addEventListener("change", () => { sdash.from = $("#sdashFrom").value; sdash.to = $("#sdashTo").value; sdashEnsureRange(r); }));
+            $("#sdashDaySeg")?.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; sdash.dayMode = b.dataset.m; $$("#sdashDaySeg button").forEach((x) => x.classList.toggle("on", x === b)); sdashDayChart(r); });
+            $("#sdashAreaSeg")?.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; sdash.areaMode = b.dataset.m; $$("#sdashAreaSeg button").forEach((x) => x.classList.toggle("on", x === b)); sdashAreaChart(r); });
+            body.querySelectorAll("[data-sdab]").forEach((tr) => tr.addEventListener("click", () => {
+              const e = (d.abnormalRecent || [])[Number(tr.dataset.sdab)]; if (!e) return;
+              const dev = $("#syncLogDevice"); if (dev && e.deviceId && [...dev.options].some((o) => o.value === e.deviceId)) dev.value = e.deviceId;
+              /* log lọc ngày theo giờ UTC — chỉ lọc máy + bất thường để lượt này chắc chắn hiện ra */ if ($("#syncLogFrom")) $("#syncLogFrom").value = ""; if ($("#syncLogTo")) $("#syncLogTo").value = "";
+              if ($("#syncLogAbnormal")) $("#syncLogAbnormal").checked = true; if ($("#syncLogThreshold")) $("#syncLogThreshold").value = "102400";
+              closeSyncDashboard(); syncLogState.page = 1; loadSyncLog().then(() => $("#syncLogList")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+            }));
           }
-          $("#syncDashboardBtn")?.addEventListener("click", async () => { const m = $("#syncDashboardModal"); if (m) m.style.display = "block"; await loadSyncLog(); renderSyncDashboard(); });
-          $("#syncDashboardClose")?.addEventListener("click", () => { const m = $("#syncDashboardModal"); if (m) m.style.display = "none"; });
-          $("#syncDashboardModal")?.addEventListener("click", (e) => { if (e.target.id === "syncDashboardModal") e.target.style.display = "none"; });
+          async function sdashEnsureRange(r) {
+            const [from] = sdashRange(r); const have = r.dashboard?.dailyFrom || "";
+            if (have && from < have && from < (sdash.extraFrom || "9999")) {
+              try { const x = await api("/api/storage/sync-log?pageSize=50&dashFrom=" + encodeURIComponent(from)); sdash.extraDaily = x.dashboard?.daily || []; sdash.extraFrom = from; } catch { /* keep what we have */ }
+            }
+            sdashDayChart(r);
+          }
+          function openSyncDashboard() { const m = $("#syncDashboardModal"); if (!m) return; m.style.display = "flex"; document.body.style.overflow = "hidden"; }
+          function closeSyncDashboard() { const m = $("#syncDashboardModal"); if (!m) return; m.style.display = "none"; document.body.style.overflow = ""; }
+          $("#syncDashboardBtn")?.addEventListener("click", async () => { openSyncDashboard(); await loadSyncLog(); renderSyncDashboard(); });
+          $("#syncDashboardClose")?.addEventListener("click", closeSyncDashboard);
+          $("#syncDashboardModal")?.addEventListener("click", (e) => { if (e.target.id === "syncDashboardModal") closeSyncDashboard(); });
+          document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#syncDashboardModal")?.style.display === "flex") closeSyncDashboard(); });
 
           ["#syncLogDevice", "#syncLogFrom", "#syncLogTo", "#syncLogTable", "#syncLogAbnormal", "#syncLogThreshold", "#syncLogPageSize"].forEach((sel) => {
             $(sel)?.addEventListener("change", () => { syncLogState.page = 1; loadSyncLog(); });
