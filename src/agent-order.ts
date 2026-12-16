@@ -1,0 +1,331 @@
+/* Mẫu lệnh cố định cho agent (chủ chốt 2026-12-11): MỌI lệnh app giao cho
+ * agent (Muse hay bất kỳ agent nào) đều được SERVER đóng gói theo đúng một
+ * form — payload.order — gồm 5 mục cố định:
+ *   1. task         việc gì, dự án nào, CHỈ làm phần nào
+ *   2. rules        quy tắc bắt buộc, chép nguyên văn từ Cài đặt / chuẩn đã
+ *                   chốt TẠI LÚC GIAO (đổi Cài đặt sau thì lệnh mới mang bản mới)
+ *   3. inputs       dữ liệu đầu vào
+ *   4. deliverables nộp gì, định dạng nào, gọi endpoint nào, body ra sao
+ *   5. after        sau khi nộp: chờ duyệt hay xong, đóng lệnh thế nào, lệnh
+ *                   nào có thể tới tiếp
+ * + instruction: bản chữ gộp 5 mục để agent đọc là làm, không cần nhớ gì.
+ * Các field cũ của payload giữ nguyên (agent đang chạy không gãy); order
+ * chỉ được THÊM vào. Đóng gói ở server nên giao từ web, exe hay server tự
+ * giao đều ra cùng một form. */
+import {
+  DEFAULT_PRODUCT_RULES,
+  getProduct,
+  getProject,
+  getUserSettings,
+} from "./storage/db.js";
+
+export const ORDER_FORM = "AVS-LENH/v1";
+
+type Dict = Record<string, unknown>;
+
+export interface OrderDeliverable {
+  part: string;
+  what: string;
+  format: string;
+  method: "POST";
+  endpoint: string;
+  body: string;
+  required: boolean;
+}
+
+export interface AgentOrder {
+  form: string;
+  kind: string;
+  task: { title: string; projectId: string | null; projectTitle: string; doOnly: string[]; doNot: string[] };
+  rules: Array<{ source: string; text: string }>;
+  inputs: Dict;
+  deliverables: OrderDeliverable[];
+  after: { needsApproval: string[]; close: string; closesItself: boolean; nextOrders: string[]; notes: string[] };
+  instruction: string;
+}
+
+/** Luật chung cho mọi lệnh — không đổi theo loại việc. */
+const GENERAL_RULES = [
+  "Chỉ làm đúng các phần ghi trong task.doOnly. Không làm phần khác, không tự mở rộng phạm vi.",
+  "Làm đúng mọi quy tắc trong rules. Không tự đổi, không tự 'sáng tạo' ngoài quy tắc.",
+  "Nộp đúng định dạng và đúng endpoint ghi trong deliverables. Kết quả phải là nội dung/file thật trong app — không báo Xong suông, không chỉ trả lời trong chat.",
+  "Thiếu dữ liệu đầu vào hoặc không làm được: báo POST /api/bridge/projects/{projectId}/part-status { part, status:\"error\", note:\"<lý do cụ thể>\" } (hoặc đóng lệnh status:\"failed\" kèm resultNote) — KHÔNG đoán, không bịa dữ liệu.",
+  "Báo tiến độ khi làm lâu: part-status { part, status:\"doing\", progress (0-100), progressNote }.",
+];
+
+/** Chuẩn Story đã chốt (docs/story-production-design.md, 2026-12-07/09). */
+const STORY_RULES = [
+  "ĐỊNH DẠNG: truyện tranh kể chuyện, nét mực đen tối giản trên nền trắng, một tranh cho một tình huống/nhịp kể, KHÔNG chữ trong tranh (phụ đề là lớp riêng). Giọng kể: clone minan (exe tạo).",
+  "NHÂN VẬT: nhân vật/động vật/bối cảnh tạo riêng cho từng truyện, khóa nét bằng một mô tả gốc (prompt gốc) dùng NGUYÊN VĂN ở mọi cảnh + ảnh mẫu dàn nhân vật. Chỉ đổi hành động, tư thế, biểu cảm.",
+  "CHỮ KÝ KÊNH: một vật màu điểm nhấn duy nhất trong thế giới đen trắng + chữ \"K\" khoanh tròn nhỏ, mờ ở góc mọi khung; màu K khớp màu điểm nhấn của truyện. Lớp chi tiết môi trường mặc định mọi cảnh (khói, mây, cỏ, hơi thở, bụi).",
+  "NHỊP: một hoạt cảnh = một lần tình huống thay đổi (đổi người, nơi, hành động hoặc cảm xúc). Trung bình 5,5 giây/tranh, trần cứng 10 giây/tranh, mở đầu/cao trào 2–4 giây. Số tranh ≈ thời lượng(giây) ÷ 5,5 (5 phút ≈ 55, 10 phút ≈ 110).",
+  "CHUYỂN ĐỘNG: tranh tĩnh + zoom/pan chậm + hiệu ứng nhỏ mặc định; chuyển động AI thật chỉ cho mở đầu/cao trào (1–2 đoạn/video), hỏng thì quay về tranh tĩnh.",
+  "CHUYỂN CẢNH: Crossfade, Circle Open, Fade Through Black mix theo khối 10 cảnh luân phiên lặp lại (10 cảnh Crossfade → 10 cảnh Circle Open → 10 cảnh Fade Through Black → lặp). Tốc độ tùy nội dung. Không zoom ra/vào luân phiên gây rung mỏi mắt.",
+  "THỨ TỰ: bảng nhịp/kịch bản (lời kể | mô tả tranh | nhân vật) → dàn nhân vật → tranh theo từng phần. Tự kiểm tra, vẽ lại tranh hỏng trước khi nộp. Khoảng 60% tranh vẽ mới, còn lại cắt khung/lia máy từ tranh toàn cảnh + thư viện hình dùng lại.",
+];
+
+function scriptLengthRule(durationSec: number, voiceSpeed: number): string {
+  const words = Math.round(durationSec * 2.5 * voiceSpeed);
+  return `ĐỘ DÀI KỊCH BẢN: viết theo cặp (độ dài × tốc độ đọc): ${durationSec} giây × 2,5 từ/giây × tốc độ ${voiceSpeed} ≈ ${words} từ lời đọc (sai lệch tối đa ±5%), để voice ra đúng độ dài video.`;
+}
+
+function thumbnailSize(aspect: string): string {
+  return aspect === "16:9" ? "1280×720" : aspect === "1:1" ? "1080×1080" : "1080×1920";
+}
+
+function parseJson(text: string | null | undefined): Dict {
+  try { const v = JSON.parse(text || "{}"); return v && typeof v === "object" ? v as Dict : {}; } catch { return {}; }
+}
+
+const PART_LABEL: Record<string, string> = {
+  script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video",
+  thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", metadata: "Tiêu đề + Hashtag + Mô tả",
+};
+
+/** Phần nào của workConfig đang giao cho agent (khóa part thật). */
+function assignedParts(cfg: Dict): string[] {
+  const out: string[] = [];
+  if (cfg.script === "Muse") out.push("script");
+  if (cfg.illustrations === "Muse") out.push("illustrations");
+  if (cfg.thumbnail === "Muse") out.push("thumbnail");
+  if (cfg.metadata === "Muse") out.push("title", "tags");
+  if (cfg.video === "Muse") out.push("video");
+  return out;
+}
+
+function approvalParts(parts: Dict, assigned: string[]): string[] {
+  const ac = (parts.approvalConfig && typeof parts.approvalConfig === "object" ? parts.approvalConfig : null) as Dict | null;
+  if (!ac) return [];
+  const keyOf: Record<string, string> = { script: "script", illustrations: "illustrations", voice: "voice", video: "video", thumbnail: "thumbnail", title: "metadata", tags: "metadata" };
+  return assigned.filter((p) => ac[keyOf[p]] === true);
+}
+
+function partDeliverable(part: string, projectId: string, aspect: string, mode: string): OrderDeliverable {
+  const filesEp = `/api/bridge/projects/${projectId}/part-files`;
+  switch (part) {
+    case "script":
+      return {
+        part, required: true, method: "POST", endpoint: `/api/bridge/projects/${projectId}/script`,
+        what: mode === "affiliate" ? "Kịch bản video sản phẩm chia cảnh" : "Bảng nhịp kịch bản Story: mỗi scene = một nhịp/một tranh",
+        format: mode === "affiliate"
+          ? "JSON. Cảnh đầu type \"hook\", cảnh cuối \"outro\", còn lại \"body\". voiceText = lời đọc nguyên văn; visualQuery = mô tả hình của cảnh."
+          : "JSON. Mỗi scene: voiceText = lời kể của nhịp; visualQuery = mô tả tranh (hành động/tư thế/biểu cảm, dùng prompt gốc nhân vật); speaker = nhân vật nói (nếu có).",
+        body: `{ "requestId": "<id lệnh>", "title": "<tiêu đề>", "scenes": [ { "type": "hook|body|outro", "voiceText": "...", "visualQuery": "...", "speaker": "..." } ] }`,
+      };
+    case "illustrations":
+      return {
+        part, required: true, method: "POST", endpoint: `${filesEp}?part=illustrations&fileName=<nhip-001.png>&note=<ghi chú>`,
+        what: "Tranh minh họa theo từng nhịp của kịch bản đã Xong",
+        format: `Body là BYTES THÔ của file ảnh PNG/JPG, tỉ lệ ${aspect}, mỗi tranh một lần gọi, tên file đánh số theo nhịp (nhip-001.png, nhip-002.png...). Tối đa 64 MB/file.`,
+        body: "<bytes file ảnh>",
+      };
+    case "thumbnail":
+      return {
+        part, required: true, method: "POST", endpoint: `${filesEp}?part=thumbnail&fileName=<thumbnail.jpg>`,
+        what: "Ảnh thumbnail của video",
+        format: `Body là BYTES THÔ của ảnh JPG/PNG đúng ${thumbnailSize(aspect)} (tỉ lệ ${aspect}).`,
+        body: "<bytes file ảnh>",
+      };
+    case "title":
+      return {
+        part, required: true, method: "POST", endpoint: filesEp,
+        what: "Tiêu đề cuối của video",
+        format: "JSON, tiêu đề tiếng Việt, tối đa 100 ký tự, bám đúng nội dung thật.",
+        body: `{ "part": "title", "finalTitle": "<tiêu đề>" }`,
+      };
+    case "tags":
+      return {
+        part, required: true, method: "POST", endpoint: filesEp,
+        what: "Hashtag + mô tả video",
+        format: "JSON. hashtags: 3–8 hashtag cách nhau dấu cách; description: mô tả ngắn đúng nội dung.",
+        body: `{ "part": "tags", "hashtags": "#a #b #c", "description": "<mô tả>" }`,
+      };
+    case "video":
+      return {
+        part, required: true, method: "POST", endpoint: `${filesEp}?part=video&fileName=<video.mp4>`,
+        what: mode === "affiliate" ? "Video (kèm nhạc nền + âm thanh phụ khớp cảnh)" : "Video ghép tranh theo nhịp",
+        format: `Body là BYTES THÔ của file MP4 (H.264), tỉ lệ ${aspect}. Tối đa 64 MB/file — lớn hơn thì chia phần.`,
+        body: "<bytes file mp4>",
+      };
+    default:
+      return { part, required: true, method: "POST", endpoint: filesEp, what: PART_LABEL[part] || part, format: "JSON { part, text }", body: `{ "part": "${part}", "text": "..." }` };
+  }
+}
+
+function renderInstruction(o: Omit<AgentOrder, "instruction">): string {
+  const lines: string[] = [];
+  lines.push(`[${o.form}] LỆNH ${o.kind.toUpperCase()} — ${o.task.title}`);
+  if (o.task.projectId) lines.push(`Dự án: ${o.task.projectTitle || "(không tên)"} (id ${o.task.projectId})`);
+  lines.push("", "1) VIỆC — CHỈ làm:");
+  o.task.doOnly.forEach((x) => lines.push(`  - ${x}`));
+  if (o.task.doNot.length) { lines.push("  KHÔNG làm:"); o.task.doNot.forEach((x) => lines.push(`  - ${x}`)); }
+  lines.push("", "2) QUY TẮC BẮT BUỘC:");
+  o.rules.forEach((r) => lines.push(`  [${r.source}] ${r.text}`));
+  lines.push("", "3) ĐẦU VÀO:");
+  for (const [k, v] of Object.entries(o.inputs)) {
+    if (v === undefined || v === null || v === "") continue;
+    lines.push(`  - ${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  }
+  lines.push("", "4) CẦN NỘP:");
+  o.deliverables.forEach((d) => lines.push(`  - ${PART_LABEL[d.part] || d.part}: ${d.what}. ${d.format}\n    → ${d.method} ${d.endpoint}\n    body: ${d.body}`));
+  lines.push("", "5) SAU KHI NỘP:");
+  if (o.after.needsApproval.length) lines.push(`  - Phần cần chủ duyệt: ${o.after.needsApproval.map((p) => PART_LABEL[p] || p).join(", ")} → nộp xong app để "Chờ duyệt". KHÔNG làm tiếp phần phụ thuộc cho tới khi có lệnh part_approved.`);
+  o.after.notes.forEach((x) => lines.push(`  - ${x}`));
+  lines.push(`  - Đóng lệnh: ${o.after.close}`);
+  if (o.after.nextOrders.length) lines.push(`  - Lệnh có thể tới sau: ${o.after.nextOrders.join("; ")}`);
+  return lines.join("\n");
+}
+
+function finish(o: Omit<AgentOrder, "instruction">): AgentOrder {
+  return { ...o, instruction: renderInstruction(o) };
+}
+
+const CLOSE_GENERIC = "POST /api/bridge/requests/<id lệnh>/complete { \"status\": \"done\" | \"failed\", \"resultNote\": \"...\" } — app trả 409 nếu chưa nộp đủ, đọc lỗi rồi nộp bổ sung.";
+const NEXT_AFTER_REVIEW = ["part_approved (chủ duyệt → hoàn thiện phần đó rồi báo done)", "part_revise (chủ từ chối kèm lý do → chỉ sửa đúng lý do, nộp lại)", "part_cancelled (chủ hủy → dừng ngay)"];
+
+/** Đóng gói payload thành form cố định. Trả payload mới (field cũ giữ nguyên + order). */
+export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unknown): Dict {
+  const payload: Dict = { ...((payloadIn && typeof payloadIn === "object" ? payloadIn : {}) as Dict) };
+  delete payload.order;
+  const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
+  const project = projectId ? getProject(projectId) : undefined;
+  const parts = parseJson(project?.parts_json);
+  const mode = String(payload.mode || project?.mode || "content") === "affiliate" ? "affiliate" : "content";
+  const aspect = String(payload.aspectRatio || project?.aspect_ratio || (mode === "affiliate" ? "9:16" : "16:9"));
+  const durationSec = Number(payload.targetDurationSec || payload.durationSec || project?.target_duration_sec) || (mode === "affiliate" ? 30 : 300);
+  const voiceSpeed = Number(payload.voiceSpeed || project?.voice_speed) || 1;
+  const settings = (() => { try { return getUserSettings(ownerEmail); } catch { return null; } })();
+  const productRules = settings?.product_rules?.trim() || DEFAULT_PRODUCT_RULES;
+  const productId = (typeof payload.productId === "string" && payload.productId) || project?.product_id || "";
+  const product = productId ? getProduct(ownerEmail, productId) : undefined;
+  const projectTitle = String(payload.title || payload.projectTitle || project?.title || project?.topic || "");
+  const general = GENERAL_RULES.map((text) => ({ source: "Luật chung", text }));
+  const productRuleList = productRules.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ source: "Bộ quy tắc video sản phẩm (Cài đặt)", text }));
+  const storyRuleList = STORY_RULES.map((text) => ({ source: "Chuẩn Story đã chốt", text }));
+  const productInputs: Dict = product ? {
+    productName: product.product_name, keyPoints: product.key_points, originalUrl: product.original_url,
+    imageUrl: product.image_url, priceReference: product.price_reference,
+  } : { productName: payload.productName, keyPoints: payload.keyPoints, originalUrl: payload.originalUrl };
+
+  switch (kind) {
+    case "channel_reload":
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: { title: "Cập nhật số liệu kênh", projectId: null, projectTitle: "", doOnly: [`Lấy số liệu hiện tại của kênh ${payload.platform || "tiktok"} của chủ qua Chrome của chủ`], doNot: ["Không đăng/sửa/xóa gì trên kênh"] },
+        rules: [...general, { source: "Kênh", text: "Lấy số đúng như đang hiển thị trên trang kênh tại thời điểm lấy, không làm tròn, không ước lượng." }],
+        inputs: { platform: payload.platform || "tiktok", source: payload.source || "owner", slot: payload.slot, date: payload.date },
+        deliverables: [{ part: "channel", required: true, method: "POST", endpoint: "/api/bridge/channel-snapshots", what: "Ảnh chụp số liệu kênh", format: "JSON, số nguyên.", body: `{ "requestId": "<id lệnh>", "platform": "${payload.platform || "tiktok"}", "channelName": "...", "followers": 0, "videoCount": 0, "totalLikes": 0, "totalViews": 0, "source": "Chrome" }` }],
+        after: { needsApproval: [], close: "Tự đóng khi nộp snapshot kèm requestId (không cần gọi /complete).", closesItself: true, nextOrders: [], notes: [] },
+      }) };
+    case "product_search":
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: { title: "Tìm sản phẩm affiliate", projectId: null, projectTitle: "", doOnly: ["Tìm sản phẩm khớp tiêu chí đầu vào, nộp từng sản phẩm vào khu Chờ duyệt"], doNot: ["Không tự duyệt vào kho chính (chủ duyệt)", "Không nộp sản phẩm thiếu tên/giá/ảnh/link gốc"] },
+        rules: [...general,
+          { source: "Tìm sản phẩm", text: "Mỗi sản phẩm phải có: itemId, productName, priceReference, imageUrl, originalUrl (link gốc thật). Thiếu một trong các trường này thì không nộp sản phẩm đó." },
+          { source: "Tìm sản phẩm", text: "Số liệu bán (soldCount, creatorCount) chỉ ghi khi thấy thật, kèm soldSource/evidenceLabel nói rõ lấy ở đâu; không thấy thì để trống, không ước lượng." },
+          { source: "Tìm sản phẩm", text: "niche/category ghi đúng ngách đầu vào; claudePropose = true thì tự đề xuất ngách và ghi vào niche." }],
+        inputs: { mode: payload.mode, niche: payload.niche, claudePropose: payload.claudePropose, category: payload.category, gender: payload.gender, age: payload.age, context: payload.context, note: payload.note },
+        deliverables: [{ part: "product", required: true, method: "POST", endpoint: "/api/bridge/products", what: "Một sản phẩm (gọi một lần cho mỗi sản phẩm)", format: "JSON.", body: `{ "requestId": "<id lệnh>", "itemId": "...", "productName": "...", "shopName": "...", "originalUrl": "...", "affiliateUrl": "...", "priceReference": "...", "imageUrl": "...", "category": "...", "niche": "...", "keyPoints": "...", "commissionType": "...", "soldCount": "...", "soldSource": "...", "creatorCount": 0, "evidenceLabel": "..." }` }],
+        after: { needsApproval: [], close: CLOSE_GENERIC, closesItself: false, nextOrders: [], notes: ["Sản phẩm vào khu Chờ duyệt — chủ duyệt vào kho chính."] },
+      }) };
+    case "story_key":
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: { title: "Tìm đề tài + viết kịch bản Story", projectId: null, projectTitle: "", doOnly: ["Chọn một đề tài khớp đầu vào và viết kịch bản kể chuyện hoàn chỉnh"], doNot: ["Không tạo dự án, không vẽ tranh (việc đó có lệnh riêng)"] },
+        rules: [...general, ...storyRuleList.filter((r) => /ĐỊNH DẠNG|NHỊP/.test(r.text)),
+          { source: "Story", text: "Kịch bản viết để đọc bằng giọng minan: câu ngắn, tự nhiên, không chữ chú thích trong lời kể." }],
+        inputs: { genre: payload.genre, style: payload.style, length: payload.length, note: payload.note },
+        deliverables: [{ part: "script", required: true, method: "POST", endpoint: "/api/bridge/story-rows", what: "Một dòng đề tài + kịch bản vào tab KichBanYTB", format: "JSON.", body: `{ "requestId": "<id lệnh>", "topic": "<đề tài>", "script": "<toàn văn kịch bản>", "style": "${payload.style || ""}", "length": "${payload.length || ""}" }` }],
+        after: { needsApproval: [], close: "Tự đóng khi nộp kèm requestId.", closesItself: true, nextOrders: [], notes: ["App tự tạo dự án Story từ dòng Sheet đã có kịch bản."] },
+      }) };
+    case "aff_script": {
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: { title: "Viết kịch bản video sản phẩm AFF", projectId: projectId || null, projectTitle, doOnly: ["Kịch bản chia cảnh cho dự án này"], doNot: ["Không làm thumbnail/tiêu đề/video (có lệnh riêng)"] },
+        rules: [...general, ...productRuleList, { source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed) }],
+        inputs: { ...productInputs, platform: payload.platform, aspectRatio: aspect, durationSec, voiceSpeed, targetWords: Math.round(durationSec * 2.5 * voiceSpeed), prompt: payload.prompt },
+        deliverables: [partDeliverable("script", projectId, aspect, "affiliate")],
+        after: { needsApproval: approvalParts(parts, ["script"]), close: CLOSE_GENERIC, closesItself: false, nextOrders: approvalParts(parts, ["script"]).length ? NEXT_AFTER_REVIEW : [], notes: [] },
+      }) };
+    }
+    case "story_production": {
+      const cfg = (payload.parts && typeof payload.parts === "object" ? payload.parts : parts.workConfig || {}) as Dict;
+      const assigned = assignedParts(cfg);
+      const notAssigned = ["script", "illustrations", "thumbnail", "title", "tags", "video", "voice"].filter((p) => !assigned.includes(p));
+      const assembleOnly = payload.assembleOnly === true;
+      const rules = [...general];
+      if (mode === "affiliate") {
+        rules.push(...productRuleList);
+        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed) });
+        rules.push({ source: "Nhân vật AFF", text: `Nhân vật: ${payload.character || "Ômaichi"}. Trang phục: ${String(payload.outfit || "").trim() ? `đúng ghi chú "${payload.outfit}"` : "tự chọn hợp sản phẩm/bối cảnh"}.` });
+        if (assigned.includes("video")) rules.push({ source: "Video AFF", text: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh. Voice do exe tạo (giọng minan) rồi ghép — không tự tạo giọng khác." });
+      } else {
+        rules.push(...storyRuleList);
+        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed) });
+      }
+      rules.push({ source: "Thứ tự phần việc", text: "Kịch bản trước. Tranh/thumbnail/tiêu đề/video dựa trên kịch bản đã Xong (nếu kịch bản cần duyệt: chờ lệnh part_approved rồi mới làm các phần dựa trên nó)." });
+      if (assembleOnly) rules.push({ source: "Ghép", text: String(payload.videoNote || "Ghép voice exe đã tạo vào video, giao video final vào hàng Video.") });
+      const needs = approvalParts(parts, assigned);
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: {
+          title: assembleOnly ? "Ghép voice + video (tự động sau khi exe tạo voice)" : `Sản xuất dự án ${mode === "affiliate" ? "AFF" : "Story"}`,
+          projectId: projectId || null, projectTitle,
+          doOnly: assigned.map((p) => PART_LABEL[p] || p),
+          doNot: notAssigned.map((p) => `${PART_LABEL[p] || p}${p === "voice" ? " (exe làm bằng giọng minan)" : ""}`),
+        },
+        rules,
+        inputs: {
+          ...(mode === "affiliate" ? productInputs : {}),
+          aspectRatio: aspect, thumbnailSize: thumbnailSize(aspect), targetDurationSec: durationSec, voiceSpeed,
+          ...(assigned.includes("script") ? { targetWords: Math.round(durationSec * 2.5 * voiceSpeed) } : {}),
+          ...(mode === "content" ? { estimatedPanels: Math.round(durationSec / 5.5) } : {}),
+          style: payload.style || parts.style, prompt: payload.prompt || project?.topic,
+          ...(assembleOnly ? { voiceAssetId: payload.voiceAssetId, voiceJobId: payload.voiceJobId, waitForRequestId: payload.waitForRequestId } : {}),
+          projectFiles: projectId ? `GET /api/bridge/projects/${projectId}/assets → tải: GET /api/bridge/projects/${projectId}/assets/<assetId|latest-audio|latest-video>/download` : undefined,
+        },
+        deliverables: assigned.map((p) => partDeliverable(p, projectId, aspect, mode)),
+        after: {
+          needsApproval: needs,
+          close: CLOSE_GENERIC + " Chỉ đóng khi MỌI phần trong doOnly đã có nội dung/file.",
+          closesItself: false,
+          nextOrders: needs.length ? NEXT_AFTER_REVIEW : ["part_revise / part_cancelled nếu chủ từ chối hoặc hủy một phần"],
+          notes: ["Phần không cần duyệt: nộp xong là Xong."],
+        },
+      }) };
+    }
+    case "part_approved":
+    case "part_revise":
+    case "part_cancelled": {
+      const part = String(payload.part || "");
+      const label = PART_LABEL[part] || part;
+      const rules = [...general, ...(mode === "affiliate" ? productRuleList : storyRuleList)];
+      if (kind === "part_revise") rules.unshift({ source: "Lệnh sửa", text: `CHỈ sửa đúng lý do của chủ: "${payload.reason}". Giữ nguyên mọi phần khác của bản cũ (inputs.previousText / previousFiles).` });
+      const deliverables = kind === "part_cancelled" ? [] : [partDeliverable(part, projectId, aspect, mode)];
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: {
+          title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : `Chủ HỦY ${label} — dừng ngay`,
+          projectId: projectId || null, projectTitle,
+          doOnly: kind === "part_cancelled" ? [`Dừng mọi việc của phần ${label}`] : [label],
+          doNot: kind === "part_cancelled" ? ["Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
+        },
+        rules,
+        inputs: kind === "part_revise"
+          ? { reason: payload.reason, round: payload.round, previousText: payload.previousText, previousFiles: payload.previousFiles, aspectRatio: aspect }
+          : { aspectRatio: aspect },
+        deliverables,
+        after: {
+          needsApproval: kind === "part_revise" ? [part] : [],
+          close: kind === "part_revise" ? `${CLOSE_GENERIC} (409 nếu chưa nộp lại bản sửa)` : CLOSE_GENERIC,
+          closesItself: false,
+          nextOrders: kind === "part_revise" ? NEXT_AFTER_REVIEW : [],
+          notes: kind === "part_approved" ? [`Hoàn thiện xong báo POST /api/bridge/projects/${projectId}/part-status { "part": "${part}", "status": "done" } (lần này thành Xong).`] : [],
+        },
+      }) };
+    }
+    default:
+      return payload;
+  }
+}

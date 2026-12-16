@@ -157,7 +157,7 @@ import {
   getStatsCache,
   setStatsCache,
   invalidateStatsCache,
-  createClaudeRequest,
+  createClaudeRequest as rawCreateClaudeRequest,
   listClaudeRequests,
   listPendingClaudeRequests,
   getClaudeRequest,
@@ -178,6 +178,16 @@ import {
   saveNeonApiConfig,
   fetchNeonUsage,
 } from "./storage/db.js";
+import { buildAgentOrder } from "./agent-order.js";
+
+/** Mọi lệnh giao agent đi qua đây: server đóng gói payload theo mẫu lệnh
+ *  cố định (payload.order — xem src/agent-order.ts). Field cũ giữ nguyên. */
+function createClaudeRequest(data: Parameters<typeof rawCreateClaudeRequest>[0]): ReturnType<typeof rawCreateClaudeRequest> {
+  let payload: unknown = data.payload;
+  try { payload = buildAgentOrder(data.ownerEmail, data.kind, data.payload); }
+  catch (error) { console.error("Đóng gói lệnh agent lỗi (vẫn giao payload gốc):", error instanceof Error ? error.message : String(error)); }
+  return rawCreateClaudeRequest({ ...data, payload });
+}
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
 dotenv.config({ path: ".env.local" });
@@ -271,6 +281,7 @@ interface CreateVideoBody {
   platform?: string;
   /** Work-parts config (parts_json.workConfig) — Story and AFF. */
   workConfig?: unknown;
+  approvalConfig?: unknown;
 }
 
 interface AuthUser {
@@ -2987,6 +2998,34 @@ function stampProjectWorkConfig(projectId: string, config: Record<string, string
   updateProjectParts(projectId, JSON.stringify(parts));
 }
 
+/* Bước "Chờ duyệt" (chủ chốt 2026-12-11): mỗi phần việc có cờ "Cần
+ * duyệt" do CHỦ đặt (parts_json.approvalConfig, theo khóa workConfig).
+ * Agent nào nộp "done" cho phần cần duyệt mà chưa được duyệt thì phần
+ * đó dừng ở "review" (Chờ duyệt) — chủ bấm Duyệt thì quay lại "doing"
+ * (agent làm tiếp) rồi agent báo done lần nữa mới thành Xong. Phần không
+ * tick thì đi thẳng doing → done như cũ. Dự án cũ chưa có
+ * approvalConfig = không phần nào cần duyệt (giữ hành vi cũ). Agent
+ * không cần biết gì: cổng chặn nằm ở server. */
+const APPROVAL_DEFAULTS: Record<string, boolean> = { script: true, illustrations: false, voice: false, video: false, thumbnail: true, metadata: false };
+const APPROVAL_KEY_OF_PART: Record<string, string> = { script: "script", illustrations: "illustrations", voice: "voice", video: "video", thumbnail: "thumbnail", title: "metadata", tags: "metadata" };
+function sanitizeApprovalConfig(input: unknown): Record<string, boolean> {
+  const src = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const out: Record<string, boolean> = {};
+  for (const key of Object.keys(APPROVAL_DEFAULTS)) out[key] = typeof src[key] === "boolean" ? src[key] as boolean : APPROVAL_DEFAULTS[key];
+  return out;
+}
+function partNeedsApproval(parts: Record<string, unknown>, part: string): boolean {
+  if (!parts.approvalConfig || typeof parts.approvalConfig !== "object") return false;
+  const key = APPROVAL_KEY_OF_PART[part];
+  return Boolean(key && (parts.approvalConfig as Record<string, unknown>)[key] === true);
+}
+/** "done" của phần cần duyệt mà chưa duyệt → "review". */
+function gatePartDone(parts: Record<string, unknown>, part: string, status: string): string {
+  if (status !== "done" || !partNeedsApproval(parts, part)) return status;
+  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  return prev.approvedAt ? "done" : "review";
+}
+
 /** Auto part status (owner, 2026-12-09): the card must tell the truth
  *  without anyone flipping pills by hand — voice job running/done/failed
  *  and video render/assembly running/done/failed stamp parts_json
@@ -3006,10 +3045,11 @@ function setProjectPartAuto(
     let parts: Record<string, unknown> = {};
     try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
     const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+    const gated = gatePartDone(parts, part, status);
     parts[part] = {
       ...prev,
-      status,
-      note,
+      status: gated,
+      note: gated === "review" ? "Đã xong — chờ bạn duyệt" : note,
       ...(files ? { files } : {}),
       updatedAt: new Date().toISOString(),
     };
@@ -3191,6 +3231,13 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     stampProjectWorkConfig(project.id, sanitizeWorkConfig(body.workConfig, mode));
   } else if (mode === "affiliate") {
     stampProjectWorkConfig(project.id, sanitizeWorkConfig(null, mode));
+  }
+  if (body.approvalConfig && typeof body.approvalConfig === "object") {
+    const fresh = getProject(project.id);
+    let pj: Record<string, unknown> = {};
+    try { pj = fresh?.parts_json ? JSON.parse(fresh.parts_json) as Record<string, unknown> : {}; } catch { pj = {}; }
+    pj.approvalConfig = sanitizeApprovalConfig(body.approvalConfig);
+    updateProjectParts(project.id, JSON.stringify(pj));
   }
   // Phong cách chọn ở form Tạo dự án mới phải đi theo dự án sang thẻ
   // Quản lý (trước đây chỉ nối vào prompt rồi mất) — lưu vào parts_json.
@@ -3537,6 +3584,115 @@ async function handleCreateProjectFromContentQueue(req: IncomingMessage, res: Se
  *  the Voice page. Scoped to one project (not a bulk sweep) since approval
  *  now happens in-app right where the user is already reading the script
  *  and picking a voice, not by editing a Sheet cell out-of-band. */
+/** POST /api/projects/:id/parts/:part/approve — chủ bấm ✅ Duyệt trên
+ *  phần đang "Chờ duyệt". Phần của agent (provider Muse) quay lại
+ *  "Đang xử lý" + filed lệnh part_approved để agent làm tiếp rồi báo
+ *  done (lần này thành Xong vì đã có approvedAt). Phần do exe/tay làm
+ *  không có ai "làm tiếp" nên thành Xong luôn. */
+async function handleApproveProjectPart(req: IncomingMessage, res: ServerResponse, projectId: string, part: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  if (!APPROVAL_KEY_OF_PART[part]) { sendJson(res, 400, { error: "Phần việc không hợp lệ" }); return; }
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  if (prev.status !== "review") { sendJson(res, 409, { error: "Phần này không ở trạng thái Chờ duyệt" }); return; }
+  const now = new Date().toISOString();
+  const byAgent = prev.provider === "Muse";
+  let requestId: string | null = null;
+  if (byAgent) {
+    const request = createClaudeRequest({
+      ownerEmail: user.email,
+      kind: "part_approved",
+      payload: {
+        projectId,
+        part,
+        projectTitle: project.title || project.topic || "",
+        instruction: `Chủ đã DUYỆT phần "${part}" của dự án này. Làm tiếp/hoàn thiện phần đó theo bản đã duyệt, rồi báo POST /api/bridge/projects/${projectId}/part-status { part: "${part}", status: "done" } (lần này sẽ thành Xong), sau đó đóng lệnh này bằng /complete.`,
+      },
+    });
+    requestId = request.id;
+  }
+  parts[part] = {
+    ...prev,
+    status: byAgent ? "doing" : "done",
+    note: byAgent ? "Đã duyệt — đang xử lý tiếp" : "Đã duyệt",
+    approvedAt: now,
+    ...(requestId ? { approvedRequestId: requestId } : {}),
+    updatedAt: now,
+  };
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  invalidateStatsCache(user.email);
+  sendJson(res, 200, { ok: true, project: updated, part, status: (parts[part] as Record<string, unknown>).status, requestId });
+}
+
+/** POST /api/projects/:id/parts/:part/reject { reason } — chủ bấm ❌ Từ
+ *  chối trên phần "Chờ duyệt" (hoặc đã Xong) kèm lý do. Quy tắc cố định
+ *  (chốt 2026-12-11): phần của agent → filed lệnh part_revise ghi rõ LÝ DO
+ *  + bản cũ, agent CHỈ sửa đúng chỗ đó rồi nộp lại (cổng duyệt đưa về Chờ
+ *  duyệt lần nữa). Phần do exe/tay làm → về "Chưa triển khai" kèm lý do. */
+async function handleRejectProjectPart(req: IncomingMessage, res: ServerResponse, projectId: string, part: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  if (!APPROVAL_KEY_OF_PART[part]) { sendJson(res, 400, { error: "Phần việc không hợp lệ" }); return; }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 2000) : "";
+  if (!reason) { sendJson(res, 400, { error: "Cần ghi lý do từ chối — agent chỉ sửa theo đúng lý do này." }); return; }
+  let parts: Record<string, unknown> = {};
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  if (prev.status !== "review" && prev.status !== "done") { sendJson(res, 409, { error: "Chỉ từ chối được phần đang Chờ duyệt hoặc đã Xong" }); return; }
+  const now = new Date().toISOString();
+  const byAgent = prev.provider === "Muse";
+  let requestId: string | null = null;
+  if (byAgent) {
+    // Lệnh sửa cũ chưa làm của cùng phần → thay bằng lệnh mới (không chồng 2 lệnh).
+    for (const r of listPendingClaudeRequests()) {
+      if (r.kind !== "part_revise" && r.kind !== "part_approved") continue;
+      try {
+        const pl = JSON.parse(r.payload_json) as Record<string, unknown>;
+        if (pl.projectId === projectId && pl.part === part) updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh sửa mới." });
+      } catch { /* payload lỗi — bỏ qua */ }
+    }
+    const files = Array.isArray(prev.files) ? (prev.files as Array<Record<string, unknown>>).map((f) => ({ assetId: f.assetId, fileName: f.fileName })) : [];
+    const request = createClaudeRequest({
+      ownerEmail: user.email,
+      kind: "part_revise",
+      payload: {
+        projectId,
+        part,
+        projectTitle: project.title || project.topic || "",
+        reason,
+        previousText: typeof prev.text === "string" ? prev.text.slice(0, 20000) : "",
+        previousFiles: files,
+        round: (typeof prev.revisionCount === "number" ? prev.revisionCount : 0) + 1,
+        instruction: `Chủ TỪ CHỐI phần "${part}" của dự án này. Lý do: "${reason}". CHỈ sửa đúng theo lý do trên, giữ nguyên mọi phần khác của bản cũ (previousText / previousFiles) và giữ nguyên các quy tắc gốc của dự án. Nộp lại bản đã sửa qua POST /api/bridge/projects/${projectId}/part-files (part="${part}") — app sẽ tự đưa về Chờ duyệt. Sau đó đóng lệnh này bằng POST /api/bridge/requests/:id/complete. Không làm phần nào khác.`,
+      },
+    });
+    requestId = request.id;
+  }
+  parts[part] = {
+    ...prev,
+    status: byAgent ? "doing" : "todo",
+    note: byAgent ? `Bị từ chối — agent đang sửa: ${reason}` : `Bị từ chối: ${reason}`,
+    approvedAt: null,
+    lastRejectReason: reason,
+    lastRejectedAt: now,
+    revisionCount: (typeof prev.revisionCount === "number" ? prev.revisionCount : 0) + 1,
+    ...(requestId ? { revisionRequestId: requestId } : {}),
+    updatedAt: now,
+  };
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  invalidateStatsCache(user.email);
+  sendJson(res, 200, { ok: true, project: updated, part, status: (parts[part] as Record<string, unknown>).status, requestId });
+}
+
 async function handleApproveContentProject(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -5427,7 +5583,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     (r) =>
       r.status === "pending" &&
       nowMs - Date.parse(r.created_at) < 60_000 &&
-      canonicalJsonKey(safeParseJson(r.payload_json)) === payloadKey,
+      canonicalJsonKey((({ order: _o, ...rest }) => rest)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
   );
   if (dupe) {
     sendJson(res, 200, { ok: true, request: dupe, deduped: true });
@@ -5471,7 +5627,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
       const cfg = sanitizeWorkConfig(parts.workConfig, project.mode);
-      const waiting = { status: "doing", note: "Đã giao Muse, đang xử lý", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      const waiting = { status: "doing", note: "Đã giao Muse, đang xử lý", provider: "Muse", requestId: request.id, approvedAt: null, updatedAt: new Date().toISOString() };
       const keep = (k: string) => ({ ...((parts[k] as object) ?? {}), ...waiting });
       if (cfg.script === "Muse") parts.script = keep("script");
       if (cfg.illustrations === "Muse") parts.illustrations = keep("illustrations");
@@ -5574,7 +5730,7 @@ async function handleApproveProduct(req: IncomingMessage, res: ServerResponse, p
 }
 
 const PROJECT_PART_KEYS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"] as const;
-const PROJECT_PART_STATUSES = ["todo", "doing", "waiting", "done", "error", "cancelled"] as const;
+const PROJECT_PART_STATUSES = ["todo", "doing", "waiting", "review", "done", "error", "cancelled"] as const;
 
 async function handleUpdateProjectParts(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
@@ -5588,6 +5744,7 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
   let current: Record<string, unknown> = {};
   try { current = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { current = {}; }
   const partsIn = (body.parts ?? {}) as Record<string, unknown>;
+  const cancelledAgentParts: string[] = [];
   for (const key of PROJECT_PART_KEYS) {
     const part = partsIn[key] as { status?: unknown; note?: unknown } | undefined;
     if (!part) continue;
@@ -5598,10 +5755,13 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     // Preserve delivered results (files/text/provider) — a manual status
     // flip must never erase what Muse already delivered into the part.
     const prev = (current[key] && typeof current[key] === "object" ? current[key] : {}) as Record<string, unknown>;
+    if (part.status === "cancelled" && prev.provider === "Muse" && prev.status !== "done" && prev.status !== "cancelled") cancelledAgentParts.push(key);
     current[key] = {
       ...prev,
       status: part.status,
       note: typeof part.note === "string" ? part.note : (typeof prev.note === "string" ? prev.note : ""),
+      // Làm lại / hủy → lần nộp sau phải duyệt lại từ đầu.
+      ...(part.status === "done" || part.status === "review" ? {} : { approvedAt: null }),
       updatedAt: new Date().toISOString(),
     };
   }
@@ -5612,6 +5772,31 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
   }
   if (body.workConfig && typeof body.workConfig === "object") {
     current.workConfig = sanitizeWorkConfig(body.workConfig, project.mode);
+  }
+  if (body.approvalConfig && typeof body.approvalConfig === "object") {
+    current.approvalConfig = sanitizeApprovalConfig(body.approvalConfig);
+  }
+  // Hủy phần agent đang làm → lệnh DỪNG (part_cancelled) + bỏ các lệnh
+  // làm tiếp/sửa còn treo của đúng phần đó. App cũng chặn agent ghi vào
+  // phần đã hủy (bridge trả 409), nên agent có quên cũng không lật lại được.
+  for (const key of cancelledAgentParts) {
+    for (const r of listPendingClaudeRequests()) {
+      if (r.kind !== "part_revise" && r.kind !== "part_approved") continue;
+      try {
+        const pl = JSON.parse(r.payload_json) as Record<string, unknown>;
+        if (pl.projectId === projectId && pl.part === key) updateClaudeRequest(r.id, { status: "failed", result_note: "Chủ đã hủy phần này." });
+      } catch { /* payload lỗi — bỏ qua */ }
+    }
+    createClaudeRequest({
+      ownerEmail: user.email,
+      kind: "part_cancelled",
+      payload: {
+        projectId,
+        part: key,
+        projectTitle: project.title || project.topic || "",
+        instruction: `Chủ đã HỦY phần "${key}" của dự án này. DỪNG ngay mọi việc của phần đó, không nộp gì thêm (app sẽ từ chối). Đóng lệnh này bằng POST /api/bridge/requests/:id/complete.`,
+      },
+    });
   }
   // Nhân vật AFF (chốt 2026-12-10): mặc định Ômaichi, trang phục trống =
   // Muse tự chọn hợp sản phẩm. Lưu per-project trong parts_json.
@@ -5917,7 +6102,9 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
   // Requests filed from the desktop exe reach this backend only via the
   // Postgres mirror — merge first so they are visible without a restart.
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
-  sendJson(res, 200, { ok: true, requests: listPendingClaudeRequests() });
+  // Mẫu lệnh được đóng gói trước khi có id — điền id thật vào chỗ "<id lệnh>".
+  const requests = listPendingClaudeRequests().map((r) => ({ ...r, payload_json: r.payload_json.split("<id lệnh>").join(r.id) }));
+  sendJson(res, 200, { ok: true, requests });
 }
 
 
@@ -5937,6 +6124,10 @@ function partHasDelivery(projectId: string, parts: Record<string, unknown>, part
   }
   if (part === "thumbnail") return Boolean(getProject(projectId)?.thumbnail_path);
   return false;
+}
+function partIsCancelled(parts: Record<string, unknown>, part: string): boolean {
+  const rec = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  return rec.status === "cancelled";
 }
 function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaudeRequest>>): string | null {
   const since = Date.parse(request.created_at) - 60_000;
@@ -5976,6 +6167,17 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
         if (!fresh) missing.push("video (bản đã ghép voice mới — video giao trước lệnh này không tính)");
       }
       return missing.length ? `Chưa giao nội dung/file cho phần: ${missing.join(", ")} — giao qua POST /api/bridge/projects/:id/part-files (hoặc script endpoint) trước khi đóng yêu cầu.` : null;
+    }
+    case "part_revise": {
+      const project = projectId ? getProject(projectId) : undefined;
+      if (!project) return "Yêu cầu không gắn dự án hợp lệ.";
+      let parts: Record<string, unknown> = {};
+      try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+      const part = typeof payload.part === "string" ? payload.part : "";
+      const rec = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+      if (rec.status === "cancelled") return null;
+      return rec.status === "review" || rec.status === "done" ? null
+        : `Chưa nộp lại bản sửa cho phần ${part} — giao qua POST /api/bridge/projects/:id/part-files (part="${part}") trước khi đóng lệnh.`;
     }
     default: return null;
   }
@@ -6248,13 +6450,14 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
   const status = typeof body.status === "string" ? body.status : "";
   const note = typeof body.note === "string" ? body.note.slice(0, 500) : "";
   const PARTS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"];
-  const STATUSES = ["todo", "doing", "waiting", "done", "error"];
+  const STATUSES = ["todo", "doing", "waiting", "review", "done", "error"];
   if (!PARTS.includes(part) || !STATUSES.includes(status)) {
     sendJson(res, 400, { error: `part phải thuộc ${PARTS.join("|")}, status thuộc ${STATUSES.join("|")}` });
     return;
   }
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  if (partIsCancelled(parts, part)) { sendJson(res, 409, { error: `Chủ đã hủy phần ${part} — dừng, không nộp thêm.` }); return; }
   if (status === "done" && !partHasDelivery(projectId, parts, part)) {
     sendJson(res, 409, { error: `Phần ${part} chưa có file/nội dung trong dự án — giao qua POST /api/bridge/projects/:id/part-files trước, không báo Xong suông.` });
     return;
@@ -6264,7 +6467,8 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
   for (const key of ["progress", "doneCount", "totalCount", "etaSec", "progressNote"]) {
     if (body[key] !== undefined) progressFields[key] = typeof body[key] === "string" ? String(body[key]).slice(0, 200) : body[key];
   }
-  parts[part] = { ...prev, ...progressFields, status, note, provider: "Muse", updatedAt: new Date().toISOString() };
+  const gatedStatus = gatePartDone(parts, part, status);
+  parts[part] = { ...prev, ...progressFields, status: gatedStatus, note: gatedStatus === "review" ? (note || "Đã xong — chờ bạn duyệt") : note, provider: "Muse", updatedAt: new Date().toISOString() };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
   emitDesktopDataChanged();
   const PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
@@ -6367,7 +6571,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
       return;
     }
   }
-  const STATUSES = ["todo", "doing", "waiting", "done", "error"];
+  const STATUSES = ["todo", "doing", "waiting", "review", "done", "error"];
   if (!BRIDGE_PART_KEYS.includes(part) || !STATUSES.includes(status)) {
     sendJson(res, 400, { error: `part phải thuộc ${BRIDGE_PART_KEYS.join("|")}, status thuộc ${STATUSES.join("|")}` });
     return;
@@ -6375,6 +6579,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
 
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  if (partIsCancelled(parts, part)) { sendJson(res, 409, { error: `Chủ đã hủy phần ${part} — dừng, không nộp thêm.` }); return; }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   const files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
   let asset: ReturnType<typeof createAsset> | null = null;
@@ -6429,10 +6634,11 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
     }
   }
 
+  const gatedStatus = gatePartDone(parts, part, status);
   parts[part] = {
     ...prev,
-    status,
-    note: note || (typeof prev.note === "string" ? prev.note : ""),
+    status: gatedStatus,
+    note: note || (gatedStatus === "review" ? "Đã nộp — chờ bạn duyệt" : (typeof prev.note === "string" ? prev.note : "")),
     provider: "Muse",
     ...(files.length ? { files } : {}),
     ...(text ? { text } : {}),
@@ -6632,6 +6838,11 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
     sendJson(res, 404, { error: "Project not found" });
     return;
   }
+  {
+    let pj: Record<string, unknown> = {};
+    try { pj = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { pj = {}; }
+    if (partIsCancelled(pj, "script")) { sendJson(res, 409, { error: "Chủ đã hủy phần script — dừng, không nộp thêm." }); return; }
+  }
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const scriptObj = (body.script && typeof body.script === "object" ? body.script : {}) as Record<string, unknown>;
   const rawScenes = Array.isArray(body.scenes) ? body.scenes : Array.isArray(scriptObj.scenes) ? scriptObj.scenes : [];
@@ -6678,7 +6889,7 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
 
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-  parts.script = { ...((parts.script as object) ?? {}), status: "done", provider: "Muse", text: scenes.map((sc, i) => `Cảnh ${i + 1} (${sc.type}): ${sc.voiceText}`).join("\n\n"), updatedAt: new Date().toISOString() };
+  parts.script = { ...((parts.script as object) ?? {}), status: gatePartDone(parts, "script", "done"), provider: "Muse", text: scenes.map((sc, i) => `Cảnh ${i + 1} (${sc.type}): ${sc.voiceText}`).join("\n\n"), updatedAt: new Date().toISOString() };
   updateProjectParts(projectId, JSON.stringify(parts));
 
   const requestId = typeof body.requestId === "string" ? body.requestId : "";
@@ -9443,6 +9654,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "POST" && url.pathname === "/api/content-queue/create-project") {
       await handleCreateProjectFromContentQueue(req, res);
+      return;
+    }
+    const approvePartMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts\/([a-z]+)\/approve$/);
+    if (req.method === "POST" && approvePartMatch) {
+      await handleApproveProjectPart(req, res, approvePartMatch[1], approvePartMatch[2]);
+      return;
+    }
+    const rejectPartMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts\/([a-z]+)\/reject$/);
+    if (req.method === "POST" && rejectPartMatch) {
+      await handleRejectProjectPart(req, res, rejectPartMatch[1], rejectPartMatch[2]);
       return;
     }
     const approveContentMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/approve-content$/);

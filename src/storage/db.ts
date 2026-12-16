@@ -2758,6 +2758,16 @@ function scheduleTrailingMerge(options?: { force?: boolean; tables?: MergeTable[
   trailingMergeTimer.unref?.();
 }
 
+/** True when a merged table must be pulled in full after a restart: it is
+ *  empty locally (boot restore of it failed). user_settings is always
+ *  pulled (a few rows, once per boot): a request arriving before the
+ *  restore finishes creates a blank row that only looks like data. */
+function missingLocalRows(table: string): boolean {
+  if (!(table in MERGE_TABLE_STAMPS)) return false;
+  if (table === "user_settings") return true;
+  return !db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get();
+}
+
 async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
@@ -2779,7 +2789,9 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       const { deviceId } = syncDeviceIdentity();
       const res = await pool.query("SELECT table_name, watermark FROM sync_watermarks_remote WHERE device_id = $1", [deviceId]);
       for (const r of res.rows as Array<{ table_name: string; watermark: string }>) {
-        if (!getWatermark(r.table_name)) setWatermark(r.table_name, r.watermark);
+        // The bookmark only holds if the rows it covers are here. An empty
+        // table (boot restore of it failed) must be pulled again.
+        if (!getWatermark(r.table_name) && !missingLocalRows(r.table_name)) setWatermark(r.table_name, r.watermark);
       }
     } catch (e) { console.warn("remote watermark restore failed:", e instanceof Error ? e.message : String(e)); }
   }
@@ -4001,6 +4013,12 @@ function claudeRequestNotificationMeta(request: ClaudeRequestRecord): { title: s
       return { title: failed ? "Muse sản xuất Story thất bại" : "Muse đã làm xong phần Story được giao", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
     case "story_key":
       return { title: failed ? "Muse viết kịch bản Story thất bại" : "Muse đã viết xong kịch bản Story", linkPage: "products", linkId: null };
+    case "part_approved":
+      return { title: failed ? "Muse làm tiếp phần đã duyệt thất bại" : "Muse đã hoàn thiện phần bạn duyệt", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
+    case "part_revise":
+      return { title: failed ? "Muse sửa theo góp ý thất bại" : "Muse đã sửa xong theo góp ý — chờ bạn duyệt lại", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
+    case "part_cancelled":
+      return { title: failed ? "Muse chưa xác nhận dừng phần đã hủy" : "Muse đã dừng phần bạn hủy", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
     default:
       return { title: failed ? "Yêu cầu gửi Muse thất bại" : "Muse đã trả kết quả", linkPage: "dashboard", linkId: null };
   }
@@ -4075,7 +4093,7 @@ export function invalidateStatsCache(ownerEmail: string) {
   void pgExec("DELETE FROM stats_cache WHERE owner_email = $1", [ownerEmail]);
 }
 
-export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script" | "story_production";
+export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script" | "story_production" | "part_approved" | "part_revise" | "part_cancelled";
 export type ClaudeRequestStatus = "pending" | "done" | "failed";
 
 export interface ClaudeRequestRecord {
@@ -5581,9 +5599,8 @@ export function listUserStoragePaths(ownerEmail: string): string[] {
  *  - "fixed-account": config cố định theo tài khoản — only changes when
  *    the owner edits it; unrelated saves must never wipe it.
  *  - "transient": trạng thái tạm — may be overwritten freely by sync.
- *  A field NOT declared here defaults to "fixed-account" (giữ thừa hơn
- *  xóa nhầm). Fixed groups merge per-field by stamp; transient fields
- *  follow the newer row. */
+ *  Every group merges per-field by edit stamp (mergeUserSettingsFields);
+ *  the newer row never wins as a whole. */
 const SETTINGS_FIELD_GROUPS = {
   fixedSchedule: ["channel_auto_fetch", "channel_auto_time", "channel_auto_config"],
   fixedAccount: [
@@ -5593,12 +5610,6 @@ const SETTINGS_FIELD_GROUPS = {
   ],
   transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
 } as const;
-type SettingsFieldGroup = "fixed-schedule" | "fixed-account" | "transient";
-function settingsFieldGroup(field: string): SettingsFieldGroup {
-  if ((SETTINGS_FIELD_GROUPS.fixedSchedule as readonly string[]).includes(field)) return "fixed-schedule";
-  if ((SETTINGS_FIELD_GROUPS.transient as readonly string[]).includes(field)) return "transient";
-  return "fixed-account"; // declared fixed-account AND undeclared default
-}
 const USER_SETTINGS_FIELDS = [
   ...SETTINGS_FIELD_GROUPS.fixedSchedule,
   ...SETTINGS_FIELD_GROUPS.fixedAccount,
@@ -5611,35 +5622,36 @@ function parseFieldStamps(row: Record<string, unknown>): Record<string, string> 
   } catch { /* corrupted stamps -> legacy fallback */ }
   return {};
 }
-function mergeUserSettingsFields(local: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+/** Per-field rule, same for every group: a field only changes through a
+ *  direct edit, and every direct edit stamps that field
+ *  (updateUserSettings). So: newer stamp wins; a stamped value always
+ *  beats an unstamped one; with no stamp on either side Neon (the shared
+ *  copy) wins. The row's updated_at never decides a field: a blank row
+ *  created after a server restart is "newer" than everything and used to
+ *  wipe the saved 07:00/22:00 schedule that way (2026-12-15). */
+function mergeUserSettingsFields(local: Record<string, unknown>, neon: Record<string, unknown>): Record<string, unknown> {
   const localStamps = parseFieldStamps(local);
-  const incomingStamps = parseFieldStamps(incoming);
-  const localRowStamp = normalizeStamp(local.updated_at);
-  const incomingRowStamp = normalizeStamp(incoming.updated_at);
+  const neonStamps = parseFieldStamps(neon);
   const merged: Record<string, unknown> = { ...local };
   const stamps: Record<string, string> = { ...localStamps };
   for (const field of USER_SETTINGS_FIELDS) {
-    if (!(field in incoming)) continue;
-    if (settingsFieldGroup(field) === "transient") {
-      // Transient state: newer row wins freely.
-      if (incomingRowStamp >= localRowStamp) merged[field] = incoming[field];
-      continue;
-    }
-    // Fixed groups (schedule + account + undeclared default): per-field
-    // stamp only — an unrelated save can never wipe a fixed config.
-    const ls = localStamps[field] ?? localRowStamp;
-    const is = incomingStamps[field] ?? incomingRowStamp;
-    if (is > ls) { merged[field] = incoming[field]; if (incomingStamps[field]) stamps[field] = incomingStamps[field]; }
+    if (!(field in neon)) continue;
+    const ls = localStamps[field] ?? "";
+    const ns = neonStamps[field] ?? "";
+    if (ls > ns) continue;
+    merged[field] = neon[field];
+    if (ns) stamps[field] = ns;
   }
   merged.field_stamps_json = JSON.stringify(stamps);
-  merged.updated_at = incomingRowStamp > localRowStamp ? incoming.updated_at : local.updated_at;
-  merged.created_at = local.created_at ?? incoming.created_at;
-  merged.email = local.email ?? incoming.email;
+  merged.updated_at = normalizeStamp(neon.updated_at) > normalizeStamp(local.updated_at) ? neon.updated_at : local.updated_at;
+  merged.created_at = neon.created_at ?? local.created_at;
+  merged.email = local.email ?? neon.email;
   return merged;
 }
 /** Mirror user_settings up per-field: read the current Neon row and
  *  merge, so a stale local row can never clobber fields another machine
  *  edited directly (the lost TikTok 07:00/22:00 schedule). */
+const settingsMirrorRetry = new Map<string, NodeJS.Timeout>();
 function mirrorUserSettings(updated: UserSettingsRecord) {
   const row = updated as unknown as DbRow;
   if (!pgPool) return;
@@ -5647,11 +5659,20 @@ function mirrorUserSettings(updated: UserSettingsRecord) {
     try {
       const res = await pgPool.query("SELECT * FROM user_settings WHERE email = $1", [updated.email]);
       const remote = res.rows[0] as Record<string, unknown> | undefined;
-      const merged = remote ? mergeUserSettingsFields(remote, row as Record<string, unknown>) : row;
+      const merged = remote ? mergeUserSettingsFields(row as Record<string, unknown>, remote) : row;
       mirrorUpsert("user_settings", merged as DbRow, "email");
     } catch (e) {
-      console.warn("user_settings per-field mirror failed, falling back to whole-row:", e instanceof Error ? e.message : String(e));
-      mirrorUpsert("user_settings", row, "email");
+      // Never push the whole row blind: that would overwrite fields other
+      // machines edited. Keep the local edit and retry with the then-current row.
+      console.warn("user_settings mirror failed, retrying in 60s:", e instanceof Error ? e.message : String(e));
+      if (!settingsMirrorRetry.has(updated.email)) {
+        const timer = setTimeout(() => {
+          settingsMirrorRetry.delete(updated.email);
+          mirrorUserSettings(getUserSettings(updated.email));
+        }, 60_000);
+        timer.unref?.();
+        settingsMirrorRetry.set(updated.email, timer);
+      }
     }
   })();
 }

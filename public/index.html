@@ -1600,7 +1600,7 @@
 
       .prod-table td:first-child {
         border-left: 5px solid transparent;
-        width: 36%;
+        width: 26%;
       }
 
       /* Cột riêng cho pill tỉ lệ + độ dài, ngay cạnh tên dự án để
@@ -1614,6 +1614,45 @@
         white-space: nowrap;
       }
 
+      .prod-table .prod-product {
+        width: 22%;
+        min-width: 200px;
+      }
+
+      .prod-table .prod-status {
+        width: 28%;
+        min-width: 180px;
+      }
+
+      .prod-table .prod-status .pill {
+        white-space: normal;
+        display: -webkit-inline-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        line-height: 1.35;
+        border-radius: 10px;
+        text-align: left;
+      }
+
+      .prod-table .prod-progress,
+      .prod-table .prod-action {
+        width: 1%;
+        white-space: nowrap;
+      }
+
+      .prod-table .prod-action .btn {
+        white-space: nowrap;
+      }
+
+      .prod-table .prod-product .prod-product-name {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        line-height: 1.35;
+      }
+
       .prod-table tbody tr.selected td {
         background: linear-gradient(135deg, color-mix(in srgb, var(--accent-deep) 30%, transparent), color-mix(in srgb, var(--accent) 10%, transparent));
       }
@@ -1623,11 +1662,11 @@
       }
 
       .prod-table .prod-title {
-        display: block;
-        max-width: 520px;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
         overflow: hidden;
-        text-overflow: ellipsis;
+        line-height: 1.35;
       }
 
       /* Hàng gọn cho bảng AFF / Story: trước đây mỗi dòng cao ~63px vì
@@ -7854,7 +7893,7 @@
         // riêng. Đổ sẵn các ô chọn theo mặc định ở lần đầu hiện.
         if ($("#storyWorkPartsField")) $("#storyWorkPartsField").style.display = mode === "affiliate" ? "none" : "";
         if ($("#createWorkConfigFields") && !$("#createWorkConfigFields").innerHTML) {
-          $("#createWorkConfigFields").innerHTML = workConfigSelectsHtml(DEFAULT_WORK_CONFIG, "data-wc-create");
+          $("#createWorkConfigFields").innerHTML = workConfigSelectsHtml(DEFAULT_WORK_CONFIG, "data-wc-create") + `<div style="grid-column:1/-1;">${approvalChecksHtml(DEFAULT_APPROVAL_CONFIG, "data-ap-create")}</div>`;
         }
         if ($("#contentDurationField")) $("#contentDurationField").style.display = mode === "affiliate" ? "none" : "block";
         // Mode affiliate bỏ hẳn 2 ô Tên dự án / Đề tài (tên lấy theo sản
@@ -12551,6 +12590,7 @@
             durationMode: activeDurationMode(),
             mode,
             workConfig: mode === "content" ? readWorkConfigFrom($("#createWorkConfigFields"), "data-wc-create") : undefined,
+            approvalConfig: mode === "content" ? readApprovalFrom($("#createWorkConfigFields"), "data-ap-create") : undefined,
             productId: mode === "affiliate" ? ($("#createProductSelect")?.value || undefined) : undefined,
             platform: mode === "affiliate" ? activePlatform() : undefined,
             contentQueueRow,
@@ -13625,6 +13665,25 @@
         if (kind === "affiliate") cfg.illustrations = "off";
         return cfg;
       }
+      // Bước "Chờ duyệt" (chốt 2026-12-11): tick phần nào cần chủ duyệt.
+      // Agent nộp xong phần đó → "Chờ duyệt" + nút ✅ Duyệt; duyệt xong →
+      // "Đang xử lý" tiếp → Xong. Khóa giống workConfig (metadata = Tiêu
+      // đề + Hashtag/Mô tả). Dự án cũ chưa lưu = không phần nào cần duyệt.
+      const DEFAULT_APPROVAL_CONFIG = { script: true, illustrations: false, voice: false, video: false, thumbnail: true, metadata: false };
+      const APPROVAL_KEY_OF_PART = { script: "script", illustrations: "illustrations", voice: "voice", video: "video", thumbnail: "thumbnail", title: "metadata", tags: "metadata" };
+      function approvalConfigFromParts(parts) {
+        return { ...DEFAULT_APPROVAL_CONFIG, ...((parts && parts.approvalConfig) || {}) };
+      }
+      function approvalChecksHtml(cfg, attr, kind = "content") {
+        const defs = workPartDefsForKind(kind).filter((d) => d.key in DEFAULT_APPROVAL_CONFIG);
+        return `<div class="field-stack" style="gap:6px;"><span class="tiny" style="font-weight:700;">✅ Phần cần bạn duyệt trước khi xong</span><div style="display:flex;flex-wrap:wrap;gap:6px 14px;">${defs.map((d) => `<label class="tiny" style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" ${attr}="${d.key}" ${cfg[d.key] ? "checked" : ""} /> ${d.label}</label>`).join("")}</div><span class="tiny" style="color:var(--muted,#94a3b8);">Phần có tick: agent nộp xong sẽ dừng ở "Chờ duyệt" — bạn bấm ✅ Duyệt thì mới làm tiếp. Không tick thì xong luôn.</span></div>`;
+      }
+      function readApprovalFrom(root, attr) {
+        const cfg = { ...DEFAULT_APPROVAL_CONFIG };
+        if (!root) return cfg;
+        root.querySelectorAll(`[${attr}]`).forEach((el) => { cfg[el.getAttribute(attr)] = !!el.checked; });
+        return cfg;
+      }
       // Nhân vật AFF (chốt 2026-12-10): mặc định Ômaichi cố định mặt/tóc/dáng,
       // trang phục để trống = Muse tự chọn hợp sản phẩm/bối cảnh.
       function characterConfigFromParts(parts) {
@@ -13650,10 +13709,13 @@
         return el ? !!el.checked : true;
       }
       const PART_STATUS = {
-        todo: { label: "Đang xử lý", bg: "#6b7280", fg: "#fff" },
+        todo: { label: "Chưa triển khai", bg: "#6b7280", fg: "#fff" },
         doing: { label: "Đang xử lý", bg: "#2563eb", fg: "#fff" },
         cancelled: { label: "Đã hủy", bg: "#374151", fg: "#fff" },
-        waiting: { label: "Chờ duyệt", bg: "#f59e0b", fg: "#1f2937" },
+        // "waiting" = đã giao, đang chờ agent làm (dữ liệu cũ) — hiển thị
+        // như Đang xử lý. "review" = agent đã nộp, chờ CHỦ duyệt.
+        waiting: { label: "Đang xử lý", bg: "#2563eb", fg: "#fff" },
+        review: { label: "Chờ duyệt", bg: "#f59e0b", fg: "#1f2937" },
         done: { label: "Xong", bg: "#16a34a", fg: "#fff" },
         error: { label: "Lỗi", bg: "#dc2626", fg: "#fff" },
       };
@@ -14085,8 +14147,8 @@
         const partStatuses = PART_DEFS.map((def) => (parts[def.key] || {}).status || "todo");
         const aggStatus = partStatuses.includes("error") ? "error"
           : partStatuses.every((s) => s === "done") ? "done"
-          : partStatuses.includes("waiting") ? "waiting"
-          : partStatuses.includes("doing") ? "doing" : "todo";
+          : partStatuses.includes("review") ? "review"
+          : partStatuses.includes("waiting") || partStatuses.includes("doing") ? "doing" : "todo";
         const errorPartLabels = PART_DEFS.filter((def, i) => partStatuses[i] === "error").map((def) => def.label);
         const undonePartLabels = PART_DEFS.filter((def, i) => partStatuses[i] !== "done").map((def) => def.label);
         const bucket = productionBucket(partStatuses);
@@ -14177,7 +14239,11 @@
             const href = fileUrl(f.filePath || "");
             return `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 10px 6px 0;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a href="${href}" target="_blank" rel="noopener" style="text-decoration:none;background:none;border:none;box-shadow:none;color:inherit;cursor:pointer;">👁 Xem</a><a href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" title="Tải xuống" aria-label="Tải xuống" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:32px;padding:4px;background:none;border:none;box-shadow:none;color:inherit;cursor:pointer;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></a>${f.assetId ? `<button class="btn" type="button" data-part-file-delete="${def.key}" data-project="${project.id}" data-asset="${f.assetId}" data-name="${escapeHtml(f.fileName || "file")}" title="Xóa bản này" style="color:#dc2626;">🗑 Xóa</button>` : ""}</span>`;
           }).join("");
-          const detailHtml = `${part.note ? `<div class="tiny" style="margin-bottom:6px;color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}</div>` : ""}${detailFiles}${part.text ? `<textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea>` : ""}`;
+          // Từ chối (chốt 2026-12-11): lý do gõ ngay dưới nội dung đang
+          // duyệt; agent nhận lệnh SỬA chỉ sửa đúng lý do này.
+          const rejectHtml = part.status === "review" ? `<div data-reject-box="${def.key}" style="display:none;margin-top:8px;" class="field-stack"><label class="tiny" style="font-weight:700;">❌ Lý do từ chối — agent sẽ CHỈ sửa đúng chỗ này, giữ nguyên phần còn lại</label><textarea data-reject-reason="${def.key}" rows="3" style="width:100%;" placeholder="Ví dụ: Mở đầu dài quá, cắt còn 3 câu; thêm cao trào ở đoạn giữa."></textarea><div style="display:flex;gap:8px;"><button class="btn primary" type="button" data-reject-send="${def.key}" data-project="${project.id}">Gửi yêu cầu sửa</button><button class="btn" type="button" data-reject-close="${def.key}">Thôi</button></div></div>` : "";
+          const lastRejectHtml = part.lastRejectReason ? `<div class="tiny" style="margin-bottom:6px;color:#dc2626;">Lần từ chối gần nhất${part.revisionCount ? ` (lần ${part.revisionCount})` : ""}: ${escapeHtml(part.lastRejectReason)}</div>` : "";
+          const detailHtml = `${part.note ? `<div class="tiny" style="margin-bottom:6px;color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${part.provider === "Muse" ? "🤖 " : ""}${escapeHtml(part.note)}</div>` : ""}${detailFiles}${part.text ? `<textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea>` : ""}${lastRejectHtml}${rejectHtml}`;
           // Mẫu A chốt 2026-12-09: tiến trình nằm ngay dưới tag Đang xử lý,
           // hàng tự giãn theo nội dung, không cắt chữ.
           const job = project.latestJob && ["queued", "running"].includes(project.latestJob.status) ? project.latestJob : null;
@@ -14206,7 +14272,7 @@
               <td style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${previewHtml}</td>
-              <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${partStatusPill(part.status)}${progressHtml}</td>
+              <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${partStatusPill(part.status)}${part.status === "review" ? `<div style="margin-top:6px;"><button class="btn primary" type="button" data-part-approve="${def.key}" data-project="${project.id}" title="Đã đọc, duyệt phần này" style="padding:4px 12px;">✅ Duyệt</button> <button class="btn" type="button" data-part-reject="${def.key}" data-project="${project.id}" title="Không đạt — ghi lý do để agent sửa đúng chỗ" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button></div>` : ""}${progressHtml}</td>
               <td style="padding:7px 6px;text-align:center;white-space:nowrap;"><button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
             </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="7" style="padding:8px 6px;">${detailHtml}</td></tr>`;
@@ -14215,6 +14281,7 @@
         const wcBlock = `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
               <strong>⚙️ Phần việc — ai làm phần nào</strong>
               <div data-wc-box="${project.id}" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">${workConfigSelectsHtml(workConfigFromParts(parts, kind), "data-wc-key", kind)}</div>
+              <div data-ap-box="${project.id}">${approvalChecksHtml(approvalConfigFromParts(parts), "data-ap-key", kind)}</div>
               ${kind === "affiliate" ? (() => { const cc = characterConfigFromParts(parts); return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                 <div><label>👤 Nhân vật</label><input data-char-name="${project.id}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" /></div>
                 <div><label>👗 Trang phục (trống = tự chọn hợp sản phẩm)</label><input data-char-outfit="${project.id}" value="${escapeHtml(cc.outfit)}" placeholder="VD: áo thun trắng, quần jean" /></div>
@@ -14318,10 +14385,10 @@
             return `<tr data-prod-select="${p.id}" class="${isSel ? "selected" : ""}" style="--row-accent:${info.aggColor};" title="Bấm để mở khu xử lý của dự án này">
               <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong></td>
               <td class="prod-meta"><span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(p)} · ⏱ ${durationLabel(projectDurationSec(p))}</span></td>
-              ${kind === "affiliate" ? `<td>${info.product ? escapeHtml(info.product.product_name) : '<span class="tiny">—</span>'}</td>` : ""}
-              <td>${info.aggTag}</td>
-              <td><span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span></td>
-              <td style="text-align:right;"><button class="btn primary" type="button" data-prod-open="${p.id}">Xử lý →</button></td>
+              ${kind === "affiliate" ? `<td class="prod-product">${info.product ? `<span class="prod-product-name" title="${escapeHtml(info.product.product_name)}">${escapeHtml(info.product.product_name)}</span>` : '<span class="tiny">—</span>'}</td>` : ""}
+              <td class="prod-status">${info.aggTag}</td>
+              <td class="prod-progress"><span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span></td>
+              <td class="prod-action" style="text-align:right;"><button class="btn primary" type="button" data-prod-open="${p.id}">Xử lý →</button></td>
             </tr>`;
           }).join("")}</tbody></table></div>`
           : `<div class="empty">${query || ui.filter !== "all" ? "Không có dự án nào khớp bộ lọc / từ khóa tìm kiếm." : "Không có dự án nào trong nhóm này."}</div>`;
@@ -14396,6 +14463,40 @@
           const detail = box.querySelector(`[data-part-detail="${row.dataset.partRow}"]`);
           if (detail) detail.style.display = detail.style.display === "none" ? "" : "none";
         }));
+        box.querySelectorAll("[data-part-reject]").forEach((btn) => btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const key = btn.dataset.partReject;
+          const detail = box.querySelector(`[data-part-detail="${key}"]`);
+          const form = box.querySelector(`[data-reject-box="${key}"]`);
+          if (detail) detail.style.display = "";
+          if (form) { form.style.display = ""; form.querySelector("textarea")?.focus(); }
+        }));
+        box.querySelectorAll("[data-reject-close]").forEach((btn) => btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const form = box.querySelector(`[data-reject-box="${btn.dataset.rejectClose}"]`);
+          if (form) form.style.display = "none";
+        }));
+        box.querySelectorAll("[data-reject-send]").forEach((btn) => btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const key = btn.dataset.rejectSend;
+          const reason = (box.querySelector(`[data-reject-reason="${key}"]`)?.value || "").trim();
+          if (!reason) { toast("Ghi lý do từ chối trước — agent chỉ sửa theo đúng lý do này."); return; }
+          btn.disabled = true;
+          try {
+            const r = await api(`/api/projects/${btn.dataset.project}/parts/${key}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+            toast(r.requestId ? "Đã từ chối — agent đã nhận lệnh sửa theo lý do của bạn." : "Đã từ chối — phần này về Chưa triển khai, làm lại ở màn tương ứng.");
+            await loadProductionProjects();
+          } catch (err) { btn.disabled = false; showError(err); }
+        }));
+        box.querySelectorAll("[data-part-approve]").forEach((btn) => btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          btn.disabled = true;
+          try {
+            const r = await api(`/api/projects/${btn.dataset.project}/parts/${btn.dataset.partApprove}/approve`, { method: "POST" });
+            toast(r.status === "done" ? "Đã duyệt — phần này đã Xong." : "Đã duyệt — agent đang làm tiếp phần này.");
+            await loadProductionProjects();
+          } catch (err) { btn.disabled = false; showError(err); }
+        }));
         box.querySelectorAll("[data-part-preview]").forEach((btn) => btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           const proj = (ui.projects || []).find((x) => x.id === btn.dataset.project);
@@ -14436,7 +14537,7 @@
           const pid = btn.dataset.wcSave;
           try {
             const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key", kind);
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...(kind === "affiliate" ? { characterConfig: readCharacterConfigFrom(box, pid), autoAssemble: readAutoAssembleFrom(box, pid) } : {}), ...readChotFrom(box, pid) }) });
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, approvalConfig: readApprovalFrom(box.querySelector(`[data-ap-box="${pid}"]`), "data-ap-key"), ...(kind === "affiliate" ? { characterConfig: readCharacterConfigFrom(box, pid), autoAssemble: readAutoAssembleFrom(box, pid) } : {}), ...readChotFrom(box, pid) }) });
             toast("Đã lưu phần việc của dự án.");
             await loadProductionProjects();
           } catch (err) { showError(err); }
@@ -14448,7 +14549,7 @@
             const chot = readChotFrom(box, pid);
             const characterConfig = kind === "affiliate" ? readCharacterConfigFrom(box, pid) : null;
             const autoAssemble = kind === "affiliate" ? readAutoAssembleFrom(box, pid) : null;
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, ...(characterConfig ? { characterConfig, autoAssemble } : {}), ...chot }) });
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, approvalConfig: readApprovalFrom(box.querySelector(`[data-ap-box="${pid}"]`), "data-ap-key"), ...(characterConfig ? { characterConfig, autoAssemble } : {}), ...chot }) });
             const claudeParts = workPartDefsForKind(kind).filter((d) => cfg[d.key] === "Muse").map((d) => d.label);
             if (!claudeParts.length) {
               toast("Chưa có phần nào đang giao cho Muse — hãy chọn ít nhất một phần là 'Muse làm' trước.");
