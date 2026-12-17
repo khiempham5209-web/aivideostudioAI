@@ -3188,21 +3188,22 @@ function sendDuplicateProject(res: ServerResponse, name: string, same: ProjectRe
   });
 }
 
-/** Number shown next to projects sharing a name ("Dự án 1", "Dự án 2"),
- *  oldest first. Only a label: the title stays clean for posts and files. */
-function projectCopyNumbers(projects: ProjectRecord[]): Map<string, number> {
-  const groups = new Map<string, ProjectRecord[]>();
-  for (const p of projects) {
-    const name = (p.title === "Untitled video" ? p.topic : p.title) || "";
-    const key = `${p.mode}|${name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase()}`;
-    groups.set(key, [...(groups.get(key) ?? []), p]);
+/** Number of each project among those made from the same content (same Sheet
+ *  row or same name), oldest first: 1 of 2, 2 of 2. Only a label: the title
+ *  stays clean for posts and files. */
+function projectCopyNumbers(projects: ProjectRecord[]): Map<string, { no: number; total: number }> {
+  const byKey = new Map<string, ProjectRecord[]>();
+  const groups: ProjectRecord[][] = [];
+  for (const p of [...projects].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    const name = ((p.title === "Untitled video" ? p.topic : p.title) || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+    const keys = [`${p.mode}|name|${name}`];
+    if (p.content_queue_row) keys.push(`${p.mode}|row|${p.content_queue_row}`);
+    let group = keys.map((k) => byKey.get(k)).find(Boolean);
+    if (!group) groups.push(group = []);
+    group.push(p);
+    for (const k of keys) if (!byKey.has(k)) byKey.set(k, group);
   }
-  const numbers = new Map<string, number>();
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    group.sort((a, b) => a.created_at.localeCompare(b.created_at)).forEach((p, i) => numbers.set(p.id, i + 1));
-  }
-  return numbers;
+  return new Map(groups.flatMap((g) => g.map((p, i) => [p.id, { no: i + 1, total: g.length }] as const)));
 }
 
 async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
@@ -9678,7 +9679,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
             .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
           return {
             ...project,
-            copyNo: copyNumbers.get(project.id) ?? null,
+            copyNo: (copyNumbers.get(project.id)?.total ?? 1) > 1 ? copyNumbers.get(project.id)!.no : null,
+            copyTotal: copyNumbers.get(project.id)?.total ?? 1,
             // Newest voice MP3 so the project card's Voice row can
             // play/download in place even for projects voiced before
             // parts.voice.files existed (owner 2026-12-09).

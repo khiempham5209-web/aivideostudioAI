@@ -1587,7 +1587,7 @@
       }
 
       .prod-table {
-        min-width: 780px;
+        min-width: 900px;
       }
 
       .prod-table tbody tr {
@@ -1619,23 +1619,49 @@
         min-width: 200px;
       }
 
-      .prod-table .prod-status {
-        width: 28%;
-        min-width: 180px;
+      .prod-table .prod-status,
+      .prod-table .prod-created {
+        width: 1%;
+        white-space: nowrap;
       }
 
-      .prod-table .prod-status .pill {
-        white-space: normal;
-        display: -webkit-inline-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-        line-height: 1.35;
-        border-radius: 10px;
-        text-align: left;
+      .prod-table .prod-num {
+        width: 1%;
+        white-space: nowrap;
+        text-align: center;
       }
 
-      .prod-table .prod-progress,
+      .part-chips {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .part-chips > strong {
+        min-width: 28px;
+      }
+
+      .part-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 1px 6px;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.5;
+      }
+
+      .part-chip.idle {
+        background: rgba(127, 127, 127, .18);
+        filter: grayscale(1);
+        opacity: .6;
+      }
+
+      .part-legend {
+        margin: 8px 2px 0;
+      }
+
       .prod-table .prod-action {
         width: 1%;
         white-space: nowrap;
@@ -7612,7 +7638,33 @@
       }
       function projectCopyTag(project) {
         const text = projectCopyText(project);
-        return text ? ` <span class="pill" style="background:#2563eb;color:#fff;" title="Có nhiều dự án cùng tên — đánh số theo thứ tự tạo">${text} · ${Number(project.sceneCount || 0)} scene</span>` : "";
+        return text ? ` <span class="tiny" style="font-weight:700;opacity:.75;white-space:nowrap;" title="Có nhiều dự án cùng nội dung — đánh số theo thứ tự tạo">(${text})</span>` : "";
+      }
+
+      // Cột "Số dự án": 1/2 = bản thứ 1 trong 2 dự án của cùng nội dung.
+      function projectNoCell(project) {
+        const total = Number(project.copyTotal || 1);
+        return total > 1
+          ? `<strong title="Dự án ${project.copyNo} trong ${total} dự án của cùng nội dung">${project.copyNo}/${total}</strong>`
+          : `<span style="opacity:.55;" title="Nội dung này chỉ có 1 dự án">1</span>`;
+      }
+      function projectCreatedCell(project) {
+        const d = new Date(project.created_at || "");
+        if (Number.isNaN(d.getTime())) return "—";
+        const two = (n) => String(n).padStart(2, "0");
+        return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} <span style="opacity:.65;">${two(d.getHours())}:${two(d.getMinutes())}</span>`;
+      }
+      // Trạng thái gọn: số phần xong + 1 ô cho từng phần, màu theo trạng thái.
+      function projectPartChips(info) {
+        const mark = { done: "✓", error: "!", review: "?", doing: "…", waiting: "…", cancelled: "✕" };
+        const chips = PART_DEFS.map((def, i) => {
+          const key = info.partStatuses[i];
+          const st = PART_STATUS[key] || PART_STATUS.todo;
+          const [icon, ...name] = def.label.split(" ");
+          const idle = !mark[key];
+          return `<span class="part-chip${idle ? " idle" : ""}" style="${idle ? "" : `background:${st.bg};color:${st.fg};`}" title="${escapeHtml(name.join(" "))}: ${st.label}">${icon}${mark[key] || ""}</span>`;
+        }).join("");
+        return `<span class="part-chips"><strong>${info.doneCount}/${PART_DEFS.length}</strong>${chips}</span>`;
       }
 
       // Mọi nút tạo dự án đi qua đây: server báo trùng (409) thì hỏi lại.
@@ -13606,7 +13658,7 @@
         { key: "video", label: "🎬 Video" },
         { key: "thumbnail", label: "🖼️ Thumbnail" },
         { key: "title", label: "🏷️ Tiêu đề" },
-        { key: "tags", label: "️⃣ Hashtag + Mô tả" },
+        { key: "tags", label: "#️⃣ Hashtag + Mô tả" },
       ];
       // Config phần việc cho dự án Story (chốt 2026-12-07): mỗi dự án
       // chọn ai làm từng phần; Muse chỉ làm đúng phần được giao cho
@@ -14413,18 +14465,21 @@
         const filterBar = `<div class="segmented" style="display:flex;flex-wrap:wrap;">${PRODUCTION_FILTERS.map((f) => `<button type="button" data-prod-filter="${f.key}" class="${ui.filter === f.key ? "active" : ""}" style="flex:1 1 auto;">${f.label} (${counts[f.key]})</button>`).join("")}</div>`;
         const searchHtml = `<input type="search" data-prod-search placeholder="🔍 Tìm theo tên dự án${kind === "affiliate" ? " hoặc sản phẩm" : ""}…" value="${escapeHtml(ui.search || "")}" />`;
         const tableHtml = pageItems.length
-          ? `<div class="prod-table-wrap"><table class="table prod-table"><thead><tr><th>Dự án</th><th>Tỉ lệ · Độ dài</th>${kind === "affiliate" ? "<th>Sản phẩm</th>" : ""}<th>Trạng thái</th><th>Tiến độ</th><th></th></tr></thead><tbody>${pageItems.map((info) => {
+          ? `<div class="prod-table-wrap"><table class="table prod-table"><thead><tr><th>Dự án</th><th class="prod-num" title="1/2 = dự án thứ 1 trong 2 dự án của cùng nội dung">Số dự án</th><th class="prod-num">Scene</th><th>Tỉ lệ · Độ dài</th>${kind === "affiliate" ? "<th>Sản phẩm</th>" : ""}<th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead><tbody>${pageItems.map((info) => {
             const p = info.project;
             const isSel = !!selected && p.id === selected.project.id;
             return `<tr data-prod-select="${p.id}" class="${isSel ? "selected" : ""}" style="--row-accent:${info.aggColor};" title="Bấm để mở khu xử lý của dự án này">
-              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong>${projectCopyTag(p)}</td>
+              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong></td>
+              <td class="prod-num">${projectNoCell(p)}</td>
+              <td class="prod-num">${Number(p.sceneCount || 0)}</td>
               <td class="prod-meta"><span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(p)} · ⏱ ${durationLabel(projectDurationSec(p))}</span></td>
               ${kind === "affiliate" ? `<td class="prod-product">${info.product ? `<span class="prod-product-name" title="${escapeHtml(info.product.product_name)}">${escapeHtml(info.product.product_name)}</span>` : '<span class="tiny">—</span>'}</td>` : ""}
-              <td class="prod-status">${info.aggTag}</td>
-              <td class="prod-progress"><span class="tiny" style="font-weight:700;white-space:nowrap;">${info.doneCount}/${PART_DEFS.length} phần xong</span></td>
+              <td class="prod-status">${projectPartChips(info)}</td>
+              <td class="prod-created">${projectCreatedCell(p)}</td>
               <td class="prod-action" style="text-align:right;"><button class="btn primary" type="button" data-prod-open="${p.id}">Xử lý →</button></td>
             </tr>`;
-          }).join("")}</tbody></table></div>`
+          }).join("")}</tbody></table></div>
+            <p class="tiny part-legend">${PART_DEFS.map((def) => escapeHtml(def.label)).join(" · ")} — <span class="part-chip idle">○</span> chưa làm <span class="part-chip" style="background:#2563eb;color:#fff;">…</span> đang xử lý <span class="part-chip" style="background:#f59e0b;color:#1f2937;">?</span> chờ duyệt <span class="part-chip" style="background:#16a34a;color:#fff;">✓</span> xong <span class="part-chip" style="background:#dc2626;color:#fff;">!</span> lỗi</p>`
           : `<div class="empty">${query || ui.filter !== "all" ? "Không có dự án nào khớp bộ lọc / từ khóa tìm kiếm." : "Không có dự án nào trong nhóm này."}</div>`;
         const pagerHtml = `<div class="pager-bar pager-bar-end">
               <button class="btn" type="button" data-prod-page="prev" ${ui.page <= 1 ? "disabled" : ""}>← Trước</button>
