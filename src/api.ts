@@ -2884,7 +2884,7 @@ function startAudioJob(projectId: string, jobId: string) {
         projectId,
         "voice",
         "done",
-        voiceDuration ? `Voice xong · ${Math.floor(voiceDuration / 60)}:${String(Math.round(voiceDuration % 60)).padStart(2, "0")}` : "Voice xong",
+        voiceDoneNote(voiceDuration),
         voiceAsset ? [{
           assetId: voiceAsset.id,
           fileName: voiceAsset.file_name,
@@ -3062,6 +3062,45 @@ function setProjectPartAuto(
     emitDesktopDataChanged();
   } catch (error) {
     console.error("Auto part status failed:", error instanceof Error ? error.message : String(error));
+  }
+}
+
+function voiceDoneNote(durationSec?: number | null): string {
+  if (!durationSec) return "Voice xong";
+  const total = Math.round(durationSec);
+  return `Voice xong · ${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Newest voiceover MP3 of a project whose Voice part was never stamped
+ *  (voiced before parts_json existed). Any existing status — including
+ *  one the owner set, rejected or cancelled — means "leave it alone".
+ *  Only `voiceover-*` files count: music, SFX and uploads are audio too. */
+function unstampedVoiceover(project: ProjectRecord) {
+  let parts: Record<string, unknown>;
+  try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { return undefined; }
+  if ((parts.voice as { status?: unknown } | undefined)?.status) return undefined;
+  return listAssets(project.id)
+    .filter((a) => a.type === "audio" && a.file_name.startsWith("voiceover-") && !a.trashed_at)
+    .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
+}
+
+/** Voice đã có file thì tự đánh dấu Xong (chủ chốt 2026-12-17). Pulls the
+ *  newest project rows first so the stamp never overwrites a change made
+ *  on the other machine; each project is stamped once. */
+async function stampExistingVoices(ownerEmail: string): Promise<void> {
+  if (!listProjects(ownerEmail).some((project) => unstampedVoiceover(project))) return;
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects"] });
+  for (const project of listProjects(ownerEmail)) {
+    const voice = unstampedVoiceover(project);
+    if (!voice) continue;
+    setProjectPartAuto(project.id, "voice", "done", voiceDoneNote(voice.duration), [{
+      assetId: voice.id,
+      fileName: voice.file_name,
+      mimeType: voice.mime_type,
+      filePath: voice.file_path,
+      fileSize: voice.file_size,
+      deliveredAt: voice.created_at,
+    }]);
   }
 }
 
@@ -9668,6 +9707,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && url.pathname === "/api/projects") {
       const user = requireUser(req, res);
       if (!user) return;
+      await stampExistingVoices(user.email).catch((error) =>
+        console.error("Voice auto-stamp failed:", error instanceof Error ? error.message : String(error)));
       const ownProjects = listProjects(user.email);
       const copyNumbers = projectCopyNumbers(ownProjects);
       sendJson(res, 200, {
