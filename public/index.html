@@ -756,6 +756,10 @@
         grid-template-columns: repeat(6, minmax(0, 1fr));
       }
 
+      .metrics.home-metrics {
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      }
+
       .card,
       .panel {
         border: 1px solid var(--line);
@@ -1637,6 +1641,10 @@
         gap: 4px;
       }
 
+      .part-chips .part-chip {
+        min-width: 40px;
+      }
+
       .part-chips > strong {
         min-width: 28px;
       }
@@ -1647,6 +1655,7 @@
         gap: 2px;
         padding: 1px 6px;
         border-radius: 7px;
+        justify-content: center;
         font-size: 12px;
         font-weight: 700;
         line-height: 1.5;
@@ -1707,6 +1716,16 @@
       .table.prod-table th,
       .table.prod-table td {
         padding: 5px 10px;
+      }
+
+      /* Tiêu đề cột căn giữa; cột ngắn căn giữa cả nội dung cho thẳng
+         hàng. Tên dự án và sản phẩm là chữ dài nên vẫn căn trái. */
+      .table.prod-table th,
+      .table.prod-table .prod-num,
+      .table.prod-table .prod-meta,
+      .table.prod-table .prod-status,
+      .table.prod-table .prod-created {
+        text-align: center;
       }
 
       .prod-table .btn {
@@ -3264,7 +3283,7 @@
           <div class="page-head">
             <div>
               <h2>Trang chủ Dashboard</h2>
-              <p class="muted">Tổng quan dự án, credits AI, video đang render, video đã hoàn thành và dung lượng.</p>
+              <p class="muted">Tổng quan dự án AFF, Story, video đã hoàn thành và giọng đọc.</p>
             </div>
             <button class="btn primary" data-page="create">+ Tạo dự án mới</button>
           </div>
@@ -3284,10 +3303,12 @@
             </div>
           </div>
 
-          <div class="grid metrics">
-            <div class="card"><span class="muted">Tổng video đã tạo</span><strong id="totalVideos">0</strong><span class="trend" id="totalVideosTrend">Tuần này: -</span></div>
-            <div class="card"><span class="muted">Credits AI</span><strong id="creditsAi">-</strong><span class="trend">Chưa nối hệ thống billing</span></div>
-            <div class="card"><span class="muted">Video đang render</span><strong id="renderingVideos">0</strong><span class="trend">Realtime job queue</span></div>
+          <div class="grid metrics home-metrics">
+            <div class="card"><span class="muted">Tổng dự án</span><strong id="totalVideos">0</strong><span class="trend" id="totalVideosTrend">-</span></div>
+            <div class="card"><span class="muted">Tổng AFF</span><strong id="homeAffTotal">0</strong><span class="trend" id="homeAffTotalNote">-</span></div>
+            <div class="card"><span class="muted">AFF đã làm</span><strong id="homeAffDone">0</strong><span class="trend">Xong đủ 5 phần</span></div>
+            <div class="card"><span class="muted">Tổng Story</span><strong id="homeStoryTotal">0</strong><span class="trend" id="homeStoryTotalNote">-</span></div>
+            <div class="card"><span class="muted">Story chưa làm</span><strong id="homeStoryTodo">0</strong><span class="trend">Chưa xong phần nào</span></div>
             <div class="card"><span class="muted">Video hoàn thành</span><strong id="doneVideos">0</strong><span class="trend">Sẵn sàng tải xuống</span></div>
             <div class="card"><span class="muted">Voice sẵn sàng</span><strong id="readyVoices">0</strong><span class="trend">Nam/Nữ, vùng miền</span></div>
           </div>
@@ -8166,17 +8187,31 @@
         syncProjectControls();
         const total = state.stats?.totalVideos ?? state.projects.length;
         const completed = state.stats?.completedVideos ?? state.projects.filter((p) => p.status === "completed").length;
-        const rendering = state.stats?.renderingVideos ?? state.projects.filter((p) => p.status === "rendering" || p.status === "generating_script").length;
         $("#totalVideos").textContent = total;
         $("#doneVideos").textContent = completed;
-        $("#renderingVideos").textContent = rendering;
+        // Cùng cách chia nhóm với bảng AFF / Story để hai nơi luôn khớp số.
+        const buckets = (list) => list.reduce((acc, p) => {
+          const parts = parseProjectParts(p);
+          acc[productionBucket(PART_DEFS.map((def) => (parts[def.key] || {}).status || "todo"))] += 1;
+          return acc;
+        }, { done: 0, doing: 0, todo: 0, error: 0 });
+        const affProjects = state.projects.filter((p) => p.mode === "affiliate");
+        const storyProjects = state.projects.filter((p) => p.mode !== "affiliate");
+        const aff = buckets(affProjects), story = buckets(storyProjects);
+        const errorNote = (b) => (b.error ? ` · ${b.error} lỗi` : "");
+        $("#homeAffTotal").textContent = affProjects.length;
+        $("#homeAffTotalNote").textContent = `${aff.doing} đang làm · ${aff.todo} chưa làm${errorNote(aff)}`;
+        $("#homeAffDone").textContent = aff.done;
+        $("#homeStoryTotal").textContent = storyProjects.length;
+        $("#homeStoryTotalNote").textContent = `${story.done} đã xong · ${story.doing} đang làm${errorNote(story)}`;
+        $("#homeStoryTodo").textContent = story.todo;
         $("#statVideo").textContent = total;
         $("#statExport").textContent = state.stats?.exports ?? completed;
         if ($("#totalVideosTrend")) {
           const trend = state.stats?.weeklyTrend;
           $("#totalVideosTrend").textContent = trend
-            ? `Tuần này: ${trend.thisWeek} dự án mới (${trend.percent >= 0 ? "+" : ""}${trend.percent}% so tuần trước)`
-            : "Tuần này: -";
+            ? `Mới: tuần này ${trend.thisWeek} · tuần trước ${trend.lastWeek}`
+            : "-";
         }
         $("#readyVoices").textContent = state.voices.filter((v) => v.status === "ready").length;
         if (state.stats?.storage) {
@@ -8203,11 +8238,6 @@
           if ($("#statCompletionTrend")) $("#statCompletionTrend").textContent = rate === null || rate === undefined ? "Chưa có job nào" : "Trên tổng job đã hoàn tất/thất bại/hủy";
         }
         renderDailyProjectsChart();
-        if (state.stats && typeof state.stats.credits === "number") {
-          $("#creditsAi").textContent = String(state.stats.credits);
-        } else {
-          $("#creditsAi").textContent = "-";
-        }
         renderRecentProjects();
         const list = state.projects;
         $("#statsRows").innerHTML = list.length

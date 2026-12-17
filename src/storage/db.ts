@@ -5540,15 +5540,19 @@ export function getStats(ownerEmail: string) {
 
   const now = Date.now();
   const oneDayMs = 24 * 60 * 60 * 1000;
-  const last7 = new Date(now - 7 * oneDayMs).toISOString();
-  const prev7 = new Date(now - 14 * oneDayMs).toISOString();
+  // Calendar weeks, Monday 00:00 Vietnam time (UTC+7, no daylight saving).
+  const vnOffsetMs = 7 * 60 * 60 * 1000;
+  const vnDay = Math.floor((now + vnOffsetMs) / oneDayMs);
+  const mondayMs = (vnDay - ((vnDay + 3) % 7)) * oneDayMs - vnOffsetMs;
+  const thisMonday = new Date(mondayMs).toISOString();
+  const lastMonday = new Date(mondayMs - 7 * oneDayMs).toISOString();
   const trendRows = db.prepare(`
     SELECT
       SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS this_week,
       SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS last_week
     FROM projects
     WHERE owner_email = ?
-  `).get(last7, prev7, last7, ownerEmail) as { this_week: number | null; last_week: number | null };
+  `).get(thisMonday, lastMonday, thisMonday, ownerEmail) as { this_week: number | null; last_week: number | null };
   const thisWeek = trendRows.this_week ?? 0;
   const lastWeek = trendRows.last_week ?? 0;
   const weeklyTrendPercent = lastWeek > 0
