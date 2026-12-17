@@ -2147,12 +2147,11 @@ function watermarkWhere(stampExpr: string, watermark: string): { sql: string; pa
  *  used to imply deletes by absence; an incremental pull cannot).
  *  key is a predicate object, e.g. { id } or { project_id }. Rows
  *  recreated after the delete stamp survive tombstone application. */
-function mirrorDelete(table: string, key: Record<string, string>) {
+function mirrorDelete(table: string, key: Record<string, string>, deletedAt = new Date().toISOString()) {
   const cols = Object.keys(key);
   const where = cols.map((c, i) => `"${c}" = $${i + 1}`).join(" AND ");
   void pgExec(`DELETE FROM ${table} WHERE ${where}`, cols.map((c) => key[c]));
   if (!(table in MERGE_TABLE_STAMPS)) return;
-  const deletedAt = new Date().toISOString();
   void pgExec(
     "INSERT INTO sync_tombstones (id, table_name, key_json, deleted_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
     [`tomb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`, table, JSON.stringify(key), deletedAt],
@@ -2768,6 +2767,8 @@ function missingLocalRows(table: string): boolean {
   return !db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get();
 }
 
+const SCENES_REPAIR_KEY = "__scenes_repair_20261216__";
+
 async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
@@ -2784,11 +2785,17 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   // (ephemeral disk) — restore this device's durable watermarks from
   // Neon instead of full-pulling every table. A genuinely new machine
   // has no remote rows and still full-pulls once, then seeds.
+  // One-time repair per machine: scenes wrongly deleted by late delete
+  // markers (fixed in replaceProjectScenes) are still on Neon, so pull that
+  // table once in full. The marker is set only after a clean merge.
+  const repairScenes = tables.includes("scenes") && !getWatermark(SCENES_REPAIR_KEY);
+  if (repairScenes) db.prepare("DELETE FROM sync_watermarks WHERE table_name = 'scenes'").run();
   if (tables.some((t) => !getWatermark(t))) {
     try {
       const { deviceId } = syncDeviceIdentity();
       const res = await pool.query("SELECT table_name, watermark FROM sync_watermarks_remote WHERE device_id = $1", [deviceId]);
       for (const r of res.rows as Array<{ table_name: string; watermark: string }>) {
+        if (repairScenes && r.table_name === "scenes") continue;
         // The bookmark only holds if the rows it covers are here. An empty
         // table (boot restore of it failed) must be pulled again.
         if (!getWatermark(r.table_name) && !missingLocalRows(r.table_name)) setWatermark(r.table_name, r.watermark);
@@ -2961,10 +2968,14 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
     lastMergeErrorAt = new Date().toISOString();
     throw error;
   }
-  // Apply tombstones AFTER row upserts, in their own transaction, and
-  // only to rows not recreated after the delete stamp.
+  // Apply tombstones AFTER row upserts, and only to rows not recreated
+  // after the delete stamp. A real delete removes the Neon row before
+  // leaving its marker, so Neon is asked which doomed rows still exist
+  // there and those are kept: a marker stamped slightly late used to wipe
+  // freshly written scenes on every machine (2026-12-10). Neon is queried
+  // only when a marker would actually delete something.
+  let tombstonesApplied = true;
   if (tombstones.length) {
-    db.exec("BEGIN");
     try {
       for (const t of tombstones) {
         if (!(t.table_name in MERGE_TABLE_STAMPS)) continue;
@@ -2980,13 +2991,32 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
             ? ` AND COALESCE(${stampCol}, created_at, '') <= ?`
             : ` AND COALESCE(${stampCol}, '') <= ?`
           : "";
-        db.prepare(
-          `DELETE FROM ${t.table_name} WHERE ${cols.map((c) => `${c} = ?`).join(" AND ")}${guard}`,
-        ).run(...cols.map((c) => key[c]), ...(guard ? [String(t.deleted_at)] : []));
+        const where = `${cols.map((c) => `${c} = ?`).join(" AND ")}${guard}`;
+        const params = [...cols.map((c) => key[c]), ...(guard ? [String(t.deleted_at)] : [])] as DbRow[string][];
+        if (!localCols.has("id")) {
+          db.prepare(`DELETE FROM ${t.table_name} WHERE ${where}`).run(...params);
+          continue;
+        }
+        const doomed = db.prepare(`SELECT id FROM ${t.table_name} WHERE ${where}`).all(...params) as Array<{ id: string }>;
+        if (!doomed.length) continue;
+        const res = await pool.query(
+          `SELECT id FROM ${t.table_name} WHERE ${cols.map((c, i) => `"${c}" = $${i + 1}`).join(" AND ")}`,
+          cols.map((c) => key[c]),
+        );
+        const alive = new Set((res.rows as Array<{ id: string }>).map((r) => r.id));
+        // Same condition again: a row edited while Neon answered must stay.
+        const del = db.prepare(`DELETE FROM ${t.table_name} WHERE id = ? AND ${where}`);
+        db.exec("BEGIN");
+        try {
+          for (const row of doomed) if (!alive.has(row.id)) del.run(row.id, ...params);
+          db.exec("COMMIT");
+        } catch (error) {
+          try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
+          throw error;
+        }
       }
-      db.exec("COMMIT");
     } catch (error) {
-      try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
+      tombstonesApplied = false; // watermark stays put, next merge retries
       console.error(`Bridge merge: tombstone apply FAILED. Cause: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -2996,9 +3026,10 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   for (const { table, maxStamp } of fetched) {
     if (maxStamp && !mergeFailures.includes(table)) setWatermark(table, maxStamp);
   }
-  if (tombstoneMax) setWatermark("__tombstones__", tombstoneMax);
+  if (tombstoneMax && tombstonesApplied) setWatermark("__tombstones__", tombstoneMax);
   setWatermark("__last_sync__", new Date().toISOString());
   const failed = [...fetchFailures, ...mergeFailures];
+  if (repairScenes && !failed.includes("scenes")) setWatermark(SCENES_REPAIR_KEY, new Date().toISOString());
   emptyMergeStreak = fetched.some((f) => f.rows.length > 0) || tombstones.length ? 0 : emptyMergeStreak + 1;
   recordSyncTransfer(fetched, tombstones.length, failed.length === 0, guardWarnings.length ? guardWarnings.join(" ") : null);
   if (failed.length) {
@@ -3613,6 +3644,33 @@ export function deleteTikTokConnection(ownerEmail: string): boolean {
     mirrorDelete("tiktok_connections", { owner_email: ownerEmail });
   }
   return Boolean(result.changes);
+}
+
+/** Same text ignoring case and spacing: how two project names are compared. */
+export function sameProjectName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const norm = (v: string | null | undefined) => (v ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  return norm(a) !== "" && norm(a) === norm(b);
+}
+
+const SHEET_IMPORT_CLAIM_MS = 2 * 60_000;
+const sheetImportKey = (ownerEmail: string, row: number) => `sheet-import:${ownerEmail}:${row}`;
+
+/** Asks the shared database before a Sheet row becomes a project. The PC and
+ *  the web server can import the same row in the same second, and a server
+ *  that just booted does not have the existing projects yet, so the local
+ *  list alone cannot answer. Throws when the shared database is unreachable. */
+export async function claimSheetImport(ownerEmail: string, row: number, topic: string): Promise<{ status: "ok" | "busy" } | { status: "exists"; projectId: string }> {
+  const pool = pgPool;
+  if (!pool) return { status: "ok" };
+  const now = nowIso();
+  const claim = await pool.query(
+    "INSERT INTO site_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at WHERE site_settings.updated_at < $4 RETURNING key",
+    [sheetImportKey(ownerEmail, row), "claimed", now, new Date(Date.now() - SHEET_IMPORT_CLAIM_MS).toISOString()],
+  );
+  const found = (await pool.query("SELECT id, title, topic, content_queue_row FROM projects WHERE owner_email = $1 AND content_queue_row IS NOT NULL ORDER BY created_at", [ownerEmail])).rows as Array<{ id: string; title: string; topic: string; content_queue_row: number }>;
+  const match = found.find((p) => Number(p.content_queue_row) === row || sameProjectName(p.topic, topic) || sameProjectName(p.title, topic));
+  if (match) return { status: "exists", projectId: match.id };
+  return { status: claim.rows.length ? "ok" : "busy" };
 }
 
 export async function deleteSiteSetting(key: string): Promise<void> {
@@ -4421,7 +4479,9 @@ export function replaceProjectScenes(
 ): SceneRecord[] {
   const created = nowIso();
   db.prepare("DELETE FROM scenes WHERE project_id = ?").run(projectId);
-  mirrorDelete("scenes", { project_id: projectId });
+  // The delete marker must be older than the new rows: stamped later (or
+  // equal), every machine deletes the new scenes too on its next sync.
+  mirrorDelete("scenes", { project_id: projectId }, new Date(Date.parse(created) - 1).toISOString());
   const insert = db.prepare(`
     INSERT INTO scenes
     (id, project_id, scene_key, scene_order, scene_type, voice_text, template_id, source_asset_id, source_start, source_end, visual_query, speaker, created_at, updated_at)

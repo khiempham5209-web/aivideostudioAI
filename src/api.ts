@@ -103,6 +103,9 @@ import {
   listUserStoragePaths,
   listClips,
   listProjects,
+  claimSheetImport,
+  sameProjectName,
+  type ProjectRecord,
   listAssets,
   listRenderJobsForOwner,
   listScenes,
@@ -282,6 +285,8 @@ interface CreateVideoBody {
   /** Work-parts config (parts_json.workConfig) — Story and AFF. */
   workConfig?: unknown;
   approvalConfig?: unknown;
+  /** true = the owner confirmed making another project with the same name. */
+  duplicateOk?: boolean;
 }
 
 interface AuthUser {
@@ -3162,6 +3167,44 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
   }
 }
 
+/** Projects that count as "the same one": same mode and either the same name
+ *  or the same Sheet row. */
+function findSameProjects(ownerEmail: string, wanted: { name: string; mode: string; row?: number }): ProjectRecord[] {
+  return listProjects(ownerEmail).filter((p) =>
+    p.mode === wanted.mode
+    && ((wanted.row && p.content_queue_row === wanted.row)
+      || sameProjectName(p.title === "Untitled video" ? p.topic : p.title, wanted.name)));
+}
+
+/** 409 the app turns into a question: open the existing one, or make project N+1. */
+function sendDuplicateProject(res: ServerResponse, name: string, same: ProjectRecord[]) {
+  const newest = [...same].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  sendJson(res, 409, {
+    code: "duplicate_project",
+    error: `Đã có ${same.length} dự án "${name}". Hãy mở dự án đã có, hoặc xác nhận để tạo thêm.`,
+    project: newest,
+    count: same.length,
+    scenes: listScenes(newest.id).length,
+  });
+}
+
+/** Number shown next to projects sharing a name ("Dự án 1", "Dự án 2"),
+ *  oldest first. Only a label: the title stays clean for posts and files. */
+function projectCopyNumbers(projects: ProjectRecord[]): Map<string, number> {
+  const groups = new Map<string, ProjectRecord[]>();
+  for (const p of projects) {
+    const name = (p.title === "Untitled video" ? p.topic : p.title) || "";
+    const key = `${p.mode}|${name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase()}`;
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  const numbers = new Map<string, number>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => a.created_at.localeCompare(b.created_at)).forEach((p, i) => numbers.set(p.id, i + 1));
+  }
+  return numbers;
+}
+
 async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -3207,6 +3250,18 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
   const platform = body.platform === "tiktok_shop" || body.platform === "shopee_aff" || body.platform === "generic" ? body.platform : undefined;
   const durationMode = body.durationMode === "auto" ? "auto" : undefined;
   const contentQueueRowNum = Number(body.contentQueueRow);
+  if (body.duplicateOk !== true) {
+    const name = body.projectName?.trim() || prompt;
+    const same = findSameProjects(user.email, {
+      name,
+      mode: mode ?? (productId ? "affiliate" : "content"),
+      row: Number.isFinite(contentQueueRowNum) && contentQueueRowNum > 0 ? contentQueueRowNum : undefined,
+    });
+    if (same.length) {
+      sendDuplicateProject(res, name, same);
+      return;
+    }
+  }
   const project = createProject({
     ownerEmail: user.email,
     topic: prompt,
@@ -3419,16 +3474,17 @@ async function handleListContentQueueAll(req: IncomingMessage, res: ServerRespon
     // by content_queue_row is reused even if Sheet column H is blank,
     // so this never duplicates.
     let autoImported = 0;
-    const byRow = new Map(listProjects(user.email).filter((pr) => pr.content_queue_row).map((pr) => [pr.content_queue_row as number, pr]));
+    const linked = listProjects(user.email).filter((pr) => pr.content_queue_row);
     for (const item of items) {
       if (item.projectId || !item.hasScript) continue;
-      const existing = byRow.get(item.row);
+      const existing = linked.find((pr) => pr.content_queue_row === item.row)
+        ?? linked.find((pr) => sameProjectName(pr.topic, item.deTai) || sameProjectName(pr.title, item.deTai));
       if (existing) { item.projectId = existing.id; continue; }
       if (autoImported >= 30) break;
       try {
         const created = await createProjectFromQueueItem(user.email, item);
         item.projectId = created.project.id;
-        autoImported += 1;
+        if (!created.existed) autoImported += 1;
       } catch (error) {
         console.warn(`[content-queue] auto-import row ${item.row} failed:`, error instanceof Error ? error.message : error);
       }
@@ -3462,7 +3518,7 @@ function parseSuggestedDurationSec(text: string | undefined, scriptText: string)
 /** Imports one KichBanYTB row's script VERBATIM as a new project's
  *  scenes (never regenerated), stamps the project id back into Sheet
  *  column H. Throws {statusCode, message} on a missing script. */
-async function createProjectFromQueueItem(ownerEmail: string, item: { row: number; deTai: string; doDai?: string; phongCach?: string }) {
+async function createProjectFromQueueItem(ownerEmail: string, item: { row: number; deTai: string; doDai?: string; phongCach?: string }, duplicateOk = false) {
   const row = item.row;
   let scriptText = "";
   try {
@@ -3488,6 +3544,24 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
       speaker: "A",
     };
   });
+  // The PC and the web server can both import this row at the same moment.
+  // The shared database decides who creates it; the local check after the
+  // last await covers two syncs inside this process.
+  if (!duplicateOk) {
+    const claim = await claimSheetImport(ownerEmail, row, item.deTai);
+    let already: ProjectRecord | undefined;
+    if (claim.status === "exists") {
+      already = getUserProject(ownerEmail, claim.projectId);
+      if (!already) {
+        await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects", "scenes"] });
+        already = getUserProject(ownerEmail, claim.projectId);
+      }
+      if (!already) throw Object.assign(new Error("Dự án này đã có trên máy chủ, đang tải về — thử lại sau vài giây."), { statusCode: 409 });
+    }
+    already ??= listProjects(ownerEmail).find((pr) => pr.content_queue_row === row);
+    if (already) return { project: already, scenes: listScenes(already.id).length, sheetWarning: undefined, existed: true };
+    if (claim.status === "busy") throw Object.assign(new Error("Nội dung này đang được tạo dự án ở máy khác — thử lại sau 2 phút."), { statusCode: 409 });
+  }
   const selectedVoice = findVoiceOption(undefined);
   // Dự án từ Nội dung mang theo kịch bản + độ dài gợi ý (cột C) +
   // phong cách (cột D); tỉ lệ lấy mặc định trong Cài đặt — chủ chốt
@@ -3528,7 +3602,7 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     sheetWarning = error instanceof Error ? error.message : String(error);
   }
   invalidateStatsCache(ownerEmail);
-  return { project: getProject(project.id) ?? project, scenes: scenes.length, sheetWarning };
+  return { project: getProject(project.id) ?? project, scenes: scenes.length, sheetWarning, existed: false };
 }
 
 /** One-click "🎬 Tạo dự án từ kịch bản này" — manual path, same importer
@@ -3557,16 +3631,24 @@ async function handleCreateProjectFromContentQueue(req: IncomingMessage, res: Se
     sendJson(res, 404, { error: "Không tìm thấy dòng nội dung này trên Sheet" });
     return;
   }
-  // Already imported (auto-sync or earlier click): return the existing
-  // project instead of creating a duplicate.
-  const existing = listProjects(user.email).find((pr) => pr.content_queue_row === row)
-    || (item.projectId ? getUserProject(user.email, item.projectId) : undefined);
-  if (existing) {
-    sendJson(res, 200, { ok: true, project: existing, scenes: listScenes(existing.id).length, alreadyExisted: true });
-    return;
+  // Already imported (auto-sync or earlier click): the app asks whether to
+  // open it or make another one.
+  const duplicateOk = body.duplicateOk === true;
+  if (!duplicateOk) {
+    const same = findSameProjects(user.email, { name: item.deTai, mode: "content", row });
+    const linked = item.projectId ? getUserProject(user.email, item.projectId) : undefined;
+    if (linked && !same.some((p) => p.id === linked.id)) same.push(linked);
+    if (same.length) {
+      sendDuplicateProject(res, item.deTai, same);
+      return;
+    }
   }
   try {
-    const created = await createProjectFromQueueItem(user.email, item);
+    const created = await createProjectFromQueueItem(user.email, item, duplicateOk);
+    if (created.existed) {
+      sendDuplicateProject(res, item.deTai, [created.project]);
+      return;
+    }
     sendJson(res, 201, {
       ok: true,
       project: created.project,
@@ -9585,8 +9667,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && url.pathname === "/api/projects") {
       const user = requireUser(req, res);
       if (!user) return;
+      const ownProjects = listProjects(user.email);
+      const copyNumbers = projectCopyNumbers(ownProjects);
       sendJson(res, 200, {
-        projects: listProjects(user.email).map((project) => {
+        projects: ownProjects.map((project) => {
           const scenes = listScenes(project.id);
           const wordCount = scenes.reduce((sum, s) => sum + s.voice_text.trim().split(/\s+/).filter(Boolean).length, 0);
           const voiceAsset = listAssets(project.id)
@@ -9594,6 +9678,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
             .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
           return {
             ...project,
+            copyNo: copyNumbers.get(project.id) ?? null,
             // Newest voice MP3 so the project card's Voice row can
             // play/download in place even for projects voiced before
             // parts.voice.files existed (owner 2026-12-09).

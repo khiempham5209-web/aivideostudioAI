@@ -6851,7 +6851,7 @@
             btn.disabled = true;
             try {
               toast("Đang tạo video từ sản phẩm...");
-              await createProjectAndGenerateScript({
+              const made = await createProjectAndGenerateScript({
                 projectName: product.product_name,
                 prompt: buildAffiliatePromptForProduct(product, $("#style")?.value),
                 productId: product.id,
@@ -6863,7 +6863,7 @@
                 style: $("#style")?.value || undefined,
                 durationSec: affiliateDurationSecValue(),
               });
-              toast("Đã tạo kịch bản từ sản phẩm — xem lại rồi bấm Xuất video khi ưng ý.");
+              if (made) toast("Đã tạo kịch bản từ sản phẩm — xem lại rồi bấm Xuất video khi ưng ý.");
             } catch (error) {
               showError(error);
             } finally {
@@ -7597,10 +7597,46 @@
       // content, same heuristic already used for the thumbnail feature's
       // default headline.
       function projectDisplayLabel(project) {
+        const copy = projectCopyText(project);
         const title = (project.title || "").trim();
         const hasRealTitle = title.length >= 4 && title !== "Untitled video";
         const primary = hasRealTitle ? title : ((project.topic || "").trim() || title || "Untitled video");
-        return primary.length > 60 ? `${primary.slice(0, 57)}...` : primary;
+        return (primary.length > 60 ? `${primary.slice(0, 57)}...` : primary) + (copy ? ` (${copy})` : "");
+      }
+
+      // Dự án trùng tên được đánh số (server tính copyNo, cũ nhất là 1).
+      // Chỉ là nhãn hiển thị: tên gốc giữ nguyên cho tiêu đề đăng / tên file.
+      function projectCopyText(project) {
+        const no = project?.copyNo ?? (state.projects || []).find((p) => p.id === project?.id)?.copyNo;
+        return no ? `Dự án ${no}` : "";
+      }
+      function projectCopyTag(project) {
+        const text = projectCopyText(project);
+        return text ? ` <span class="pill" style="background:#2563eb;color:#fff;" title="Có nhiều dự án cùng tên — đánh số theo thứ tự tạo">${text} · ${Number(project.sceneCount || 0)} scene</span>` : "";
+      }
+
+      // Mọi nút tạo dự án đi qua đây: server báo trùng (409) thì hỏi lại.
+      // Đồng ý = tạo thêm dự án mới, được đánh số tiếp. Không = mở dự án đã có.
+      async function requestNewProject(url, payload) {
+        const send = (body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        try {
+          return await send(payload);
+        } catch (error) {
+          if (error?.code !== "duplicate_project") throw error;
+          const name = error.project?.title || "";
+          const again = confirm(`Đã có ${error.count} dự án "${name}" (bản mới nhất: ${error.scenes} scene).\n\nOK: tạo thêm, đánh dấu là Dự án ${error.count + 1}.\nHủy: không tạo, mở dự án đã có.`);
+          if (again) return send({ ...payload, duplicateOk: true });
+          await loadProjects().catch(() => {});
+          const found = (state.projects || []).find((p) => p.id === error.project?.id) || error.project;
+          selectProject(found, { skipPageSwitch: true });
+          const page = found.mode === "affiliate" ? "aff-projects" : "story-projects";
+          const ui = productionUi[found.mode === "affiliate" ? "affiliate" : "content"];
+          ui.filter = "all"; ui.search = ""; ui.selectedId = found.id;
+          switchPage(page);
+          loadProductionProjects().catch(() => {});
+          toast(`Không tạo thêm — đã mở dự án "${name}" có sẵn.`);
+          return null;
+        }
       }
 
       function syncProjectControls() {
@@ -7630,7 +7666,7 @@
         const project = activeProject();
         if ($("#activeProjectBanner")) {
           $("#activeProjectBanner").innerHTML = project
-            ? `<strong>Đang thao tác:</strong> ${project.title || "Untitled video"} <span class="tiny">· ${project.topic || ""}</span>`
+            ? `<strong>Đang thao tác:</strong> ${project.title || "Untitled video"}${projectCopyTag(project)} <span class="tiny">· ${project.topic || ""}</span>`
             : "Chưa chọn dự án. Hãy tạo dự án mới hoặc chọn dự án ở thanh trên.";
         }
         if ($("#exportFolderName") && project && !$("#exportFolderName").value) {
@@ -8171,7 +8207,7 @@
           item.className = "project-thumb";
           item.style.setProperty("--art", art[index % art.length]);
           const date = fmtDay(project.updated_at || project.created_at);
-          item.innerHTML = `<span class="delete-project-btn" title="Xóa dự án" style="position:absolute;top:6px;right:6px;z-index:2;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.55);color:#fca5a5;font-weight:700;cursor:pointer;">✕</span><footer><strong>${escapeHtml(project.title || "Untitled video")}</strong>${project.topic ? `<p class="recent-topic">${escapeHtml(project.topic)}</p>` : ""}<div class="recent-meta"><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span><span>${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span>${date ? `<span>· ${date}</span>` : ""}</div></footer>`;
+          item.innerHTML = `<span class="delete-project-btn" title="Xóa dự án" style="position:absolute;top:6px;right:6px;z-index:2;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.55);color:#fca5a5;font-weight:700;cursor:pointer;">✕</span><footer><strong>${escapeHtml(project.title || "Untitled video")}${projectCopyTag(project)}</strong>${project.topic ? `<p class="recent-topic">${escapeHtml(project.topic)}</p>` : ""}<div class="recent-meta"><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span><span>${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span>${date ? `<span>· ${date}</span>` : ""}</div></footer>`;
           if (project.id) item.addEventListener("click", () => selectProject(project));
           item.querySelector(".delete-project-btn")?.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -8238,7 +8274,7 @@
         list.innerHTML = pageItems.length
           ? `<table class="project-table"><tbody>${pageItems.map((project) => `
               <tr class="project-row" data-project-id="${escapeHtml(project.id || "")}">
-                <td><span class="project-row-name">${escapeHtml(project.title || "Untitled video")}</span>${project.topic ? `<div class="tiny">${escapeHtml(project.topic)}</div>` : ""}</td>
+                <td><span class="project-row-name">${escapeHtml(project.title || "Untitled video")}</span>${projectCopyTag(project)}${project.topic ? `<div class="tiny">${escapeHtml(project.topic)}</div>` : ""}</td>
                 <td><span class="pill">${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span></td>
                 <td><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span></td>
                 <td class="project-row-date">${fmtDay(project.updated_at || project.created_at)}</td>
@@ -8475,7 +8511,7 @@
             try {
               const stamp = new Date().toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
               const name = `Dự án nhanh ${stamp}`;
-              const data = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectName: name, prompt: name, voiceId: state.selectedVoiceId || "", voiceSpeed: 1, ratio: "9:16", durationSec: 60, durationMode: "auto", mode: "content" }) });
+              const data = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ duplicateOk: true, projectName: name, prompt: name, voiceId: state.selectedVoiceId || "", voiceSpeed: 1, ratio: "9:16", durationSec: 60, durationMode: "auto", mode: "content" }) });
               await loadProjects();
               selectProject(data.project);
               await loadTimeline(state.activeProjectId);
@@ -11786,7 +11822,7 @@
           (p.title || "").toLowerCase().includes(q) || (p.topic || "").toLowerCase().includes(q)
         ).slice(0, 8);
         box.innerHTML = matches.length
-          ? matches.map((p) => `<button type="button" class="btn" data-project-id="${p.id}" style="width:100%;text-align:left;margin-bottom:4px;display:block;"><strong>${p.title || "Untitled video"}</strong><div class="tiny" style="margin-top:2px;">${(p.topic || "").slice(0, 80)}</div></button>`).join("")
+          ? matches.map((p) => `<button type="button" class="btn" data-project-id="${p.id}" style="width:100%;text-align:left;margin-bottom:4px;display:block;"><strong>${p.title || "Untitled video"}${projectCopyTag(p)}</strong><div class="tiny" style="margin-top:2px;">${(p.topic || "").slice(0, 80)}</div></button>`).join("")
           : '<div class="empty" style="padding:10px;">Không tìm thấy dự án phù hợp.</div>';
         box.querySelectorAll("[data-project-id]").forEach((btn) => {
           btn.addEventListener("click", () => {
@@ -12459,11 +12495,8 @@
       // Shared by #projectForm submit and the "🎬 Tạo video" product-row
       // button: create the project, then immediately generate its AI script.
       async function createProjectAndGenerateScript(payload, options = {}) {
-        const data = await api("/api/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+        const data = await requestNewProject("/api/projects", payload);
+        if (!data) return null;
         await loadProjects();
         await loadStats();
         // options.affLanding (tạo từ #projectForm ở mode affiliate): tạo +
@@ -13414,7 +13447,8 @@
             const oldText = btn.textContent;
             btn.textContent = "Đang tạo dự án…";
             try {
-              const data = await api("/api/content-queue/create-project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ row }) });
+              const data = await requestNewProject("/api/content-queue/create-project", { row });
+              if (!data) { loadContentQueue().catch(() => {}); return; }
               toast(data.sheetWarning
                 ? `Đã tạo dự án "${item?.deTai || ""}" (${data.scenes} cảnh) — nhưng ghi ID dự án lên Sheet lỗi: ${data.sheetWarning}`
                 : `Đã tạo dự án "${item?.deTai || ""}" từ kịch bản có sẵn (${data.scenes} cảnh) — sản xuất tiếp ở đây.`);
@@ -14293,7 +14327,7 @@
               <p class="tiny">Muse chỉ làm các phần đang giao cho Muse${kind === "affiliate" ? " (kịch bản AFF viết theo sản phẩm, độ dài và tốc độ đọc đã chốt)" : ""}. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn; các phần đã giao chuyển Đang xử lý ngay.</p>
             </div>`;
         return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · ⏱ ${durationLabel(projectDurationSec(project))} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}${projectCopyTag(project)}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · ⏱ ${durationLabel(projectDurationSec(project))} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ' · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ Muse viết kịch bản</span>' : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
@@ -14383,7 +14417,7 @@
             const p = info.project;
             const isSel = !!selected && p.id === selected.project.id;
             return `<tr data-prod-select="${p.id}" class="${isSel ? "selected" : ""}" style="--row-accent:${info.aggColor};" title="Bấm để mở khu xử lý của dự án này">
-              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong></td>
+              <td><strong class="prod-title">${escapeHtml(p.title || p.topic || "Dự án")}</strong>${projectCopyTag(p)}</td>
               <td class="prod-meta"><span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(p)} · ⏱ ${durationLabel(projectDurationSec(p))}</span></td>
               ${kind === "affiliate" ? `<td class="prod-product">${info.product ? `<span class="prod-product-name" title="${escapeHtml(info.product.product_name)}">${escapeHtml(info.product.product_name)}</span>` : '<span class="tiny">—</span>'}</td>` : ""}
               <td class="prod-status">${info.aggTag}</td>
@@ -16975,7 +17009,7 @@ A believable, high-retention product advertisement shot that can be edited direc
         const tpl = PROJECT_TEMPLATES[index];
         try {
           const name = `${tpl.name} ${new Date().toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`;
-          const data = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectName: name, prompt: tpl.name, voiceId: state.selectedVoiceId || "", voiceSpeed: 1, ratio: "9:16", durationSec: tpl.duration, durationMode: "fixed", mode: "content" }) });
+          const data = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ duplicateOk: true, projectName: name, prompt: tpl.name, voiceId: state.selectedVoiceId || "", voiceSpeed: 1, ratio: "9:16", durationSec: tpl.duration, durationMode: "fixed", mode: "content" }) });
           await loadProjects();
           selectProject(data.project);
           await loadTimeline(state.activeProjectId);
