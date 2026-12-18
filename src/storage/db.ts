@@ -2771,6 +2771,15 @@ function mergeMinIntervalMs(): number {
   return MERGE_MIN_INTERVAL_MS;
 }
 
+/** While the other side reports its writes, a page polling this server does
+ *  not need to look in Postgres: nothing there has changed. The hourly pass
+ *  covers a report that got lost. */
+const QUIET_MERGE_MAX_AGE_MS = 60 * 60_000;
+let remoteChanged = true;
+let remoteReportsLive: () => boolean = () => false;
+export function setRemoteReportsLive(check: () => boolean) { remoteReportsLive = check; }
+export function noteRemoteChange() { remoteChanged = true; }
+
 export function mergeBridgeTablesFromPostgres(options?: { force?: boolean; tables?: MergeTable[] }): Promise<void> {
   if (!pgPool) return Promise.resolve();
   // Coalesce: overlapping triggers share ONE running merge; a trigger
@@ -2781,13 +2790,16 @@ export function mergeBridgeTablesFromPostgres(options?: { force?: boolean; table
     return mergeInFlight;
   }
   const sinceLast = Date.now() - lastMergeStartedAt;
+  if (!options?.force && !remoteChanged && sinceLast < QUIET_MERGE_MAX_AGE_MS && remoteReportsLive()) return Promise.resolve();
   if (!options?.force && sinceLast < mergeMinIntervalMs()) {
     scheduleTrailingMerge(options);
     return Promise.resolve();
   }
   lastMergeStartedAt = Date.now();
+  if (!options?.tables?.length) remoteChanged = false;
   mergeInFlight = doMergeBridgeTablesFromPostgres(options?.tables).finally(() => {
     mergeInFlight = null;
+    if (lastMergeError) remoteChanged = true;
   });
   return mergeInFlight;
 }

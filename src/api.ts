@@ -165,6 +165,8 @@ import {
   invalidateStatsCache,
   agentHasProject,
   onSharedWrite,
+  noteRemoteChange,
+  setRemoteReportsLive,
   getActiveAgentByTokenHash,
   getAgent,
   listAgents,
@@ -1790,13 +1792,34 @@ function tellWebDataChanged(delayMs = 1_000, attempt = 0) {
   }, delayMs);
   tellWebTimer.unref?.();
 }
-if (!IS_PRODUCTION && process.env.DEVICE_SYNC_TOKEN) onSharedWrite(() => tellWebDataChanged());
+/** The web server passes every write on to the connected desktops, so they
+ *  do not have to look in Postgres either. Quiet: no toast, no page reload. */
+let tellDesktopsTimer: ReturnType<typeof setTimeout> | null = null;
+function tellDesktopsMirrorChanged() {
+  if (tellDesktopsTimer) return;
+  tellDesktopsTimer = setTimeout(() => {
+    tellDesktopsTimer = null;
+    for (const clients of desktopEventClients.values()) for (const res of clients) {
+      try { res.write("event: mirror-changed\ndata: {}\n\n"); } catch { /* dead socket: its close handler cleans up */ }
+    }
+  }, 1_000);
+  tellDesktopsTimer.unref?.();
+}
+/** Desktop side: when the web server was last heard (it beats every 25 s). */
+let webReportsHeardAt = 0;
+if (IS_PRODUCTION) {
+  onSharedWrite(tellDesktopsMirrorChanged);
+  setRemoteReportsLive(() => silentDesktops.size === 0);
+} else if (process.env.DEVICE_SYNC_TOKEN) {
+  onSharedWrite(() => tellWebDataChanged());
+  setRemoteReportsLive(() => Date.now() - webReportsHeardAt < 70_000);
+}
 
 /** POST /api/desktop/changed and GET /api/desktop/agents-seen (device token). */
 async function handleDesktopSignal(req: IncomingMessage, res: ServerResponse) {
   const email = await resolveDeviceTokenEmail((req.headers.authorization ?? "").replace(/^bearer\s+/i, ""));
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
-  if (req.method === "POST") { sharedDataChanged = true; sendJson(res, 200, { ok: true }); return; }
+  if (req.method === "POST") { sharedDataChanged = true; noteRemoteChange(); tellDesktopsMirrorChanged(); sendJson(res, 200, { ok: true }); return; }
   sendJson(res, 200, { muse: museLastSeenAt, agents: Object.fromEntries(listAgents(email).map((a) => [a.id, a.last_seen_at])) });
 }
 
@@ -9143,12 +9166,14 @@ async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, to
   }
   clients.add(res);
   sharedDataChanged = true; // it may have written while the line was down
+  noteRemoteChange();
   if (!reportsWrites) silentDesktops.add(res);
   openSseStream(req, res, () => {
     silentDesktops.delete(res);
     clients.delete(res);
     if (!clients.size) desktopEventClients.delete(email);
   });
+  if (reportsWrites) res.write("event: mirror-changed\ndata: {}\n\n");
   // Announce the current release on every (re)connect. A Render deploy
   // drops every line, so desktops reconnect and learn a new version
   // within seconds. Only version numbers — free text could contain an
@@ -9202,15 +9227,21 @@ function startDesktopEventsConsumer() {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let webReports = false;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (webReports) webReportsHeardAt = Date.now();
           buffer += decoder.decode(value, { stream: true });
           let idx = buffer.indexOf("\n\n");
           while (idx >= 0) {
             const chunk = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 2);
-            if (chunk.startsWith("event: version") || chunk.includes("\nevent: version")) {
+            if (chunk.includes("event: mirror-changed")) {
+              webReports = true; // sent on connect too: this web server reports writes
+              webReportsHeardAt = Date.now();
+              noteRemoteChange();
+            } else if (chunk.startsWith("event: version") || chunk.includes("\nevent: version")) {
               try {
                 const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
                 const announced = JSON.parse(dataLine ? dataLine.slice(6) : "{}") as { version?: string; minVersion?: string | null };
@@ -9254,6 +9285,7 @@ function startDesktopEventsConsumer() {
             `reconnecting in ${Math.round(backoffMs / 1000)}s.`,
         );
       }
+      webReportsHeardAt = 0;
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
       backoffMs = Math.min(backoffMs * 2, 120_000);
     }
