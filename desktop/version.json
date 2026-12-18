@@ -1,5 +1,5 @@
 {
-  "version": "1.4.14",
+  "version": "1.4.15",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Sua duoc bo quy tac Story trong Cai dat. Story: moi canh mot tranh hoac clip, co so clip chuyen dong toi thieu theo do dai, app tu kiem tra va gan dung canh. Lich su kenh dang bang, o chon agent gon hon, menu ca nhan cuon duoc, them dau chinh chu."
+  "notes": "AFF: them anh san pham va link goc, gui kem cho agent de lam dung san pham. Nut lam lai giao viec ngay, hien tien do da nhan, dang tao, xong. Man AFF va Story tu cap nhat. Bao chuong khi lenh qua 5 phut chua ai nhan. Thong ke kho ro tung buoc."
 }
