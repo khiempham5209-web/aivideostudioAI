@@ -5444,7 +5444,7 @@
         async function chatAiRenameThread() {
           if (!chatAiState.live || !chatAiState.threadId) return;
           const current = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
-          const name = window.prompt("Đổi tên đoạn chat:", current ? (current.title || "") : "");
+          const name = await askText("Đổi tên đoạn chat:", current ? (current.title || "") : "");
           if (name === null) return;
           const title = name.trim();
           if (!title) return;
@@ -9548,10 +9548,30 @@
         renderTimelineV3($("#timelineV3Root"));
       }
 
+      /** Ask for one line of text; null = cancelled. The desktop app has no
+       *  window.prompt, so this works the same in both. */
+      function askText(label, value = "") {
+        return new Promise((resolve) => {
+          const box = document.createElement("div");
+          box.className = "modal-backdrop show";
+          box.style.zIndex = "100000";
+          box.innerHTML = `<form class="modal" style="max-width:460px;padding:18px;"><label style="display:block;font-weight:700;margin-bottom:8px;"></label><input type="text" style="width:100%;" /><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;"><button class="btn" type="button">Hủy</button><button class="btn primary" type="submit">OK</button></div></form>`;
+          const input = box.querySelector("input");
+          box.querySelector("label").textContent = label;
+          input.value = value;
+          const close = (answer) => { box.remove(); resolve(answer); };
+          box.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); close(input.value); });
+          box.querySelector("button[type=button]").addEventListener("click", () => close(null));
+          box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") close(null); });
+          document.body.appendChild(box);
+          input.focus(); input.select();
+        });
+      }
+
       async function addManualTextClip(kind) {
         if (!state.activeProjectId && !(await ensureActiveProject())) return;
         const isSub = kind === "subtitle";
-        const text = window.prompt(isSub ? "Nội dung phụ đề:" : "Nội dung văn bản:", isSub ? "Phụ đề mới" : "Văn bản mới");
+        const text = await askText(isSub ? "Nội dung phụ đề:" : "Nội dung văn bản:", isSub ? "Phụ đề mới" : "Văn bản mới");
         if (text == null || !text.trim()) return;
         const track = await findOrCreateTrack(kind, isSub ? "Subtitle" : "Text");
         if (!track) return;
@@ -9839,7 +9859,7 @@
 
       async function addTextClipPrompt() {
         if (!state.activeProjectId && !(await ensureActiveProject())) return;
-        const text = window.prompt("Nội dung text overlay:", "Tiêu đề mới");
+        const text = await askText("Nội dung text overlay:", "Tiêu đề mới");
         if (!text) return;
         const track = (state.timelineTracks || []).find((t) => t.track_type === "text");
         if (!track) return;
@@ -17346,7 +17366,7 @@ A believable, high-retention product advertisement shot that can be edited direc
       async function applyTextTemplate(index) {
         if (!(await ensureActiveProject())) return;
         const tpl = TEXT_TEMPLATES[index];
-        const text = window.prompt("Nội dung chữ:", tpl.sample);
+        const text = await askText("Nội dung chữ:", tpl.sample);
         if (text == null) return;
         pushUndoSnapshot();
         try {
@@ -17364,7 +17384,7 @@ A believable, high-retention product advertisement shot that can be edited direc
             pushUndoSnapshot();
             for (let i = 0; i < 3; i++) await insertStyledTextClip({ text: String(3 - i), size: 64, color: "#ffffff", font: "Verdana, sans-serif", animation: "fade-in", posY: 0, startTime: i * 0.8, duration: 0.8 });
           } else {
-            const text = window.prompt("Nội dung chữ:", tpl.text);
+            const text = await askText("Nội dung chữ:", tpl.text);
             if (text == null) return;
             pushUndoSnapshot();
             await insertStyledTextClip({ text: text.trim() || tpl.text, size: tpl.size, color: tpl.color, font: tpl.font, animation: tpl.animation, posY: tpl.posY, startTime: tpl.kind === "outro" ? timelineDuration() : 0, duration: tpl.duration });
@@ -17408,10 +17428,10 @@ A believable, high-retention product advertisement shot that can be edited direc
       function clipStyleFields(clip) {
         return { animation: clip.animation || "none", brightness: clip.brightness ?? 100, contrast: clip.contrast ?? 100, saturation: clip.saturation ?? 100, temperature: clip.temperature ?? 0, fadeIn: clip.fade_in ?? 0, fadeOut: clip.fade_out ?? 0, flip: clip.flip || "none", reverse: clip.reverse ?? 0, bgBlur: clip.bg_blur ?? 0, normalize: clip.normalize ?? 0, denoise: clip.denoise ?? 0, speed: clip.speed ?? 1, scale: clip.scale ?? 100, subFontSize: clip.sub_font_size ?? 18, subColor: clip.sub_color || "#ffffff", subFontFamily: clip.sub_font_family || "Segoe UI, Arial, sans-serif" };
       }
-      function saveMyTemplate() {
+      async function saveMyTemplate() {
         const clip = (state.timelineClips || []).find((c) => c.id === state.selectedClipId);
         if (!clip) return toast("Hãy chọn 1 clip trên timeline trước.");
-        const name = window.prompt("Tên mẫu của bạn:", clip.label || "Mẫu của tôi");
+        const name = await askText("Tên mẫu của bạn:", clip.label || "Mẫu của tôi");
         if (name == null) return;
         const list = myClipTemplates();
         list.push({ id: String(Date.now()), name: name.trim() || "Mẫu của tôi", fields: clipStyleFields(clip) });
