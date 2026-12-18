@@ -1,5 +1,5 @@
 {
-  "version": "1.4.10",
+  "version": "1.4.13",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Bang du an Story / AFF moi: cot So du an, Scene, Trang thai gon tung phan, Ngay tao. Cac du an tao tu cung mot noi dung duoc danh so 1/2, 2/2."
+  "notes": "Them nhieu agent trong Cai dat, moi agent mot token; chon agent cho tung phan viec va de chat. AFF: chia video thanh clip nho, duyet khung hinh va tung clip, may tinh tu ghep. So tu kich ban tinh theo toc do doc that. Bang du an can giua, the trang chu moi, tu danh dau Voice da xong."
 }
