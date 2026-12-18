@@ -1,5 +1,5 @@
 {
-  "version": "1.4.13",
+  "version": "1.4.14",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Them nhieu agent trong Cai dat, moi agent mot token; chon agent cho tung phan viec va de chat. AFF: chia video thanh clip nho, duyet khung hinh va tung clip, may tinh tu ghep. So tu kich ban tinh theo toc do doc that. Bang du an can giua, the trang chu moi, tu danh dau Voice da xong."
+  "notes": "Sua duoc bo quy tac Story trong Cai dat. Story: moi canh mot tranh hoac clip, co so clip chuyen dong toi thieu theo do dai, app tu kiem tra va gan dung canh. Lich su kenh dang bang, o chon agent gon hon, menu ca nhan cuon duoc, them dau chinh chu."
 }
