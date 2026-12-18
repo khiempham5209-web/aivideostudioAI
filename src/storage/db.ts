@@ -3502,6 +3502,19 @@ export function transferProductProgress(ownerEmail: string, fromId: string, toId
     merged.updated_at, toId,
   );
   mirrorUpsert("products", merged as unknown as DbRow, "id");
+  // Dự án của bản cũ theo sang bản mới, nếu không video đã làm xong sẽ
+  // trỏ vào một sản phẩm không còn tồn tại.
+  for (const row of db.prepare("SELECT id FROM projects WHERE owner_email = ? AND product_id = ?").all(ownerEmail, fromId) as Array<{ id: string }>) {
+    linkProjectToProduct(row.id, toId);
+  }
+}
+
+/** Gắn dự án vào một sản phẩm khác trong kho. */
+export function linkProjectToProduct(projectId: string, productId: string): ProjectRecord | undefined {
+  db.prepare("UPDATE projects SET product_id = ?, updated_at = ? WHERE id = ?").run(productId, nowIso(), projectId);
+  const updated = getProject(projectId);
+  if (updated) mirrorUpsert("projects", updated as unknown as DbRow, "id");
+  return updated;
 }
 
 /** Bulk local-only delete by id — caller is responsible for the Postgres
@@ -4375,7 +4388,49 @@ export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRe
   return updated;
 }
 
+/** New content for a waiting order (picked up, or given to another agent). */
+export function updateClaudeRequestPayload(requestId: string, payload: unknown): ClaudeRequestRecord | undefined {
+  db.prepare("UPDATE claude_requests SET payload_json = ?, updated_at = ? WHERE id = ? AND status = 'pending'").run(JSON.stringify(payload), nowIso(), requestId);
+  const updated = getClaudeRequest(requestId);
+  if (updated?.status === "pending") mirrorUpsert("claude_requests", updated as unknown as DbRow, "id");
+  return updated;
+}
+
+/** Bell: nobody has taken this order. One per order and agent. */
+export function notifyOrderUnpicked(request: ClaudeRequestRecord, worker: string, title: string, body: string) {
+  const meta = claudeRequestNotificationMeta(request);
+  return createNotification({ ownerEmail: request.owner_email, kind: "order_unpicked", title, body, linkPage: meta.linkPage, linkId: meta.linkId, dedupeKey: `order-unpicked:${request.id}:${worker}` });
+}
+const unpickedNoticeId = (ownerEmail: string, requestId: string, worker: string) =>
+  `notif_${createHash("sha256").update(`${ownerEmail}\n${`order-unpicked:${requestId}:${worker}`.slice(0, 200)}`).digest("hex").slice(0, 32)}`;
+export function orderUnpickedNotified(ownerEmail: string, requestId: string, worker: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM notifications WHERE id = ?").get(unpickedNoticeId(ownerEmail, requestId, worker)));
+}
+/** The order was taken or moved: its bell entry no longer needs attention. */
+export function clearOrderUnpicked(ownerEmail: string, requestId: string, worker: string) {
+  if (orderUnpickedNotified(ownerEmail, requestId, worker)) markNotificationRead(ownerEmail, unpickedNoticeId(ownerEmail, requestId, worker));
+}
+
+/** Ai viết các cảnh hiện có (parts_json.scriptBy): giao lại phần kịch bản
+ *  sẽ đổi script.provider sang người mới trước khi cảnh mới về, nên giữ
+ *  riêng tên người đã nộp để nhãn trên cảnh không đổi sớm. */
+function keepScriptAuthor(projectId: string, partsJson: string): string {
+  type Script = { status?: string; provider?: string; updatedAt?: string };
+  type Parts = { script?: Script; scriptBy?: { who: string; at?: string } };
+  const landed = (s?: Script) => s?.status === "done" || s?.status === "review";
+  try {
+    const before = JSON.parse(getProject(projectId)?.parts_json || "{}") as Parts;
+    const after = JSON.parse(partsJson) as Parts;
+    if (landed(before.script) && before.script?.provider && !landed(after.script) && (before.script.updatedAt ?? "") >= (after.scriptBy?.at ?? "")) {
+      after.scriptBy = { who: before.script.provider, at: before.script.updatedAt };
+      return JSON.stringify(after);
+    }
+  } catch { /* dữ liệu cũ hỏng: ghi nguyên như cũ */ }
+  return partsJson;
+}
+
 export function updateProjectParts(projectId: string, partsJson: string): ProjectRecord | undefined {
+  partsJson = keepScriptAuthor(projectId, partsJson);
   db.prepare("UPDATE projects SET parts_json = ?, updated_at = ? WHERE id = ?").run(partsJson, nowIso(), projectId);
   const updated = getProject(projectId);
   if (updated) mirrorUpsert("projects", updated as unknown as DbRow, "id");
@@ -4434,6 +4489,17 @@ export function createRenderJob(projectId: string): RenderJobRecord {
 
 export function listProjects(ownerEmail: string): ProjectRecord[] {
   return db.prepare("SELECT * FROM projects WHERE owner_email = ? ORDER BY created_at DESC LIMIT 500").all(ownerEmail) as ProjectRecord[];
+}
+
+/** Dự án AFF có hàng Video mà sản phẩm trong kho vẫn ghi "Chưa tạo". */
+export function listProjectsOfUnmadeProducts(): ProjectRecord[] {
+  return db.prepare(`SELECT projects.* FROM projects JOIN products ON products.id = projects.product_id
+    WHERE COALESCE(TRIM(products.status), '') IN ('', 'Chưa tạo') AND projects.parts_json LIKE '%"video":{%'`).all() as ProjectRecord[];
+}
+
+/** Dự án còn phần nào đó mang trạng thái "Đang xử lý" — để dò phần bị treo. */
+export function listProjectsWithPartsDoing(): ProjectRecord[] {
+  return db.prepare(`SELECT * FROM projects WHERE parts_json LIKE '%"status":"doing"%'`).all() as ProjectRecord[];
 }
 
 export function getProject(projectId: string): ProjectRecord | undefined {

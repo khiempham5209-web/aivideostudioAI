@@ -629,6 +629,14 @@
         font-weight: 750;
       }
 
+      /* Links and labels that look like buttons do not center their text on their own. */
+      a.btn,
+      label.btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
       .btn:hover {
         border-color: color-mix(in srgb, var(--accent-light) 58%, transparent);
         background: rgba(30, 41, 59, 0.95);
@@ -747,6 +755,44 @@
         margin-bottom: 16px;
       }
 
+      .page-head-info { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; opacity: .8; }
+      #minanVoicePanel {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        max-width: 560px;
+        padding: 6px 8px 6px 12px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--panel);
+      }
+      #minanVoicePanel .btn { width: auto; min-height: 30px; padding: 2px 10px; font-size: 12.5px; }
+      #minanVoiceActionStatus:not(:empty) { flex: 1 1 100%; text-align: right; }
+      #shopViewBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+      #shopViewPicker { grid-template-columns: auto auto; }
+      #shopViewPicker button { padding: 0 12px; }
+      #shopViewStatus:not(:empty) { flex: 1 1 100%; text-align: right; }
+      .job-set { border-top: 1px solid rgba(127,127,127,.3); padding-top: 10px; display: grid; gap: 10px; }
+      .job-set-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+      .job-set-head > .tiny { flex: 1 1 260px; font-size: 12.5px; line-height: 1.5; }
+      .job-set-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+      .job-set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(172px, 1fr)); gap: 10px; }
+      .job-set-grid .lb { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+      .job-set-grid select, .job-set-grid input:not([type="checkbox"]) { min-height: 34px; height: 34px; padding: 4px 10px; font-size: 13px; }
+      .job-set .ck { display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; width: auto; margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; cursor: pointer; }
+      .job-set .ck input { width: auto; flex: 0 0 auto; margin: 0; }
+      @media (max-width: 640px) {
+        .job-set-grid { grid-template-columns: 1fr 1fr; }
+        .job-set-grid .lb { white-space: normal; align-items: flex-end; }
+        .job-set-grid select, .job-set-grid input:not([type="checkbox"]) { height: 40px; font-size: 16px; }
+        .job-set .ck { white-space: normal; min-height: 0 !important; padding: 2px 0; }
+        .job-set .ck input { min-height: 0 !important; height: 16px !important; }
+      }
+      #warehouseTabPicker { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      #contentQueueStatus { margin-left: auto; }
+
       .grid {
         display: grid;
         gap: 14px;
@@ -849,12 +895,18 @@
         left: 0;
         right: 0;
         bottom: 0;
-        padding: 26px 12px 12px;
+        padding: 34px 12px 12px;
         background: linear-gradient(transparent, rgba(0, 0, 0, 0.82) 38%);
         color: #ffffff;
       }
+      /* Khối chữ cao cố định: tên, mô tả, nhãn của mọi thẻ nằm cùng hàng
+         dù tên 1 hay 2 dòng (chủ chốt 2026-12-18). */
+      .project-thumb .recent-text { height: 59px; overflow: hidden; }
       .project-thumb footer strong {
-        display: block;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
         color: #ffffff;
         font-size: 14px;
         line-height: 1.35;
@@ -867,17 +919,16 @@
         font-size: 12px;
         line-height: 1.4;
         text-shadow: 0 1px 3px rgba(0,0,0,.65);
-        overflow-wrap: anywhere;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
+        white-space: nowrap;
+        text-overflow: ellipsis;
         overflow: hidden;
       }
       .project-thumb .recent-meta {
         display: flex;
         gap: 6px;
         align-items: center;
-        flex-wrap: wrap;
+        white-space: nowrap;
+        overflow: hidden;
         margin-top: 8px;
         color: rgba(255,255,255,.92);
         font-size: 11.5px;
@@ -1301,6 +1352,23 @@
       .scene.selected {
         outline: 2px solid rgba(34, 211, 238, 0.75);
         border-color: rgba(34, 211, 238, 0.55);
+      }
+
+      #sceneList .scene { display: block; }
+      #sceneList .voice-top strong { display: inline-flex; align-items: center; }
+      .maker-tag {
+        display: inline-flex;
+        align-items: center;
+        margin-left: 8px;
+        padding: 1px 9px;
+        border: 1px solid var(--mk);
+        border-radius: 99px;
+        background: color-mix(in srgb, var(--mk) 20%, transparent);
+        color: color-mix(in srgb, var(--mk) 70%, var(--text));
+        font-size: 11.5px;
+        font-weight: 700;
+        line-height: 1.5;
+        vertical-align: middle;
       }
 
       .scene .mini {
@@ -2098,7 +2166,7 @@
         width: min(560px, 100%);
         max-height: calc(100vh - 44px);
         overflow-y: auto;
-        align-self: start;
+        align-self: center;
         min-height: 0;
         border: 1px solid var(--line);
         border-radius: 12px;
@@ -2525,6 +2593,10 @@
         #warehouseTabPicker {
           grid-template-columns: 1fr 1fr;
         }
+        .page-head-info { justify-content: flex-start; }
+        #minanVoicePanel { justify-content: flex-start; max-width: none; }
+        #minanVoicePanel .btn { width: auto; }
+        #shopViewBar { flex: 1 1 100%; justify-content: flex-start; margin-left: 0; }
         #shopViewPicker {
           grid-template-columns: 1fr 1fr;
           flex: 1 1 45%;
@@ -3463,23 +3535,18 @@
         <section class="page" id="voice">
           <div class="page-head">
             <div><h2>Giọng đọc AI</h2><p class="muted">Chọn giọng Nam/Nữ, preview, tốc độ, pitch và âm lượng.</p></div>
+            <div id="minanVoicePanel">
+              <span class="tiny" id="minanVoiceStatus">🎙️ Giọng minan: đang kiểm tra…</span>
+              <button class="btn" id="minanVoicePushButton" type="button" style="display:none;" title="Đẩy giọng từ máy này lên server">⬆️ Đẩy lên server</button>
+              <button class="btn primary" id="minanVoicePullButton" type="button" style="display:none;" title="Tải giọng từ server về máy này">⬇️ Tải về máy này</button>
+              <button class="btn" id="minanVoiceRefreshButton" type="button" title="Làm mới trạng thái" aria-label="Làm mới trạng thái giọng minan">↻</button>
+              <span class="tiny" id="minanVoiceActionStatus"></span>
+            </div>
           </div>
           <div class="panel" style="margin-bottom:16px;">
             <div class="panel-body field-stack">
               <label for="voicePageProjectSelect">Dự án đang tạo voice</label>
               <select id="voicePageProjectSelect"><option value="">Chưa chọn dự án</option></select>
-            </div>
-          </div>
-          <div class="panel" id="minanVoicePanel" style="margin-bottom:16px;">
-            <div class="panel-head"><h3>🎙️ Giọng clone minan_admin</h3></div>
-            <div class="panel-body field-stack">
-              <p class="tiny" id="minanVoiceStatus">Đang kiểm tra giọng minan_admin trên máy này và trên server…</p>
-              <div class="top-actions">
-                <button class="btn" id="minanVoicePushButton" type="button" style="display:none;">⬆️ Đẩy giọng từ máy này lên server</button>
-                <button class="btn primary" id="minanVoicePullButton" type="button" style="display:none;">⬇️ Tải giọng về máy này</button>
-                <button class="btn" id="minanVoiceRefreshButton" type="button">Làm mới trạng thái</button>
-              </div>
-              <p class="tiny" id="minanVoiceActionStatus"></p>
             </div>
           </div>
           <div class="panel" id="approveContentPanel" style="display:none;margin-bottom:16px;">
@@ -3659,6 +3726,7 @@
         <section class="page" id="products">
           <div class="page-head">
             <div><h2>Kho sản phẩm & Nội dung</h2><p class="muted">Sản phẩm affiliate và đề tài AI Content — cả 2 đều đồng bộ 2 chiều với Google Sheet.</p></div>
+            <div class="page-head-info"><span class="tiny" id="siteVisitCount"></span><span class="tiny" id="shopSnapshotStatus"></span></div>
           </div>
           <div class="segmented" id="warehouseTabPicker" style="margin-bottom:16px;">
             <button class="active" type="button" data-tab="products">📦 Sản phẩm</button>
@@ -3668,8 +3736,8 @@
           </div>
 
           <div id="productsTabPanel">
-            <div class="top-actions" style="margin-bottom:12px;align-items:center;"><button class="btn" id="syncProductsButton" type="button">🔄 Đồng bộ Google Sheet</button><button class="btn" id="autoFetchImagesButton" type="button">🖼️ Tự động lấy thông tin</button><button class="btn primary" id="addProductButton" type="button">+ Thêm sản phẩm</button><span class="tiny" id="siteVisitCount" style="margin-left:auto;opacity:0.8;"></span><span class="tiny" id="shopSnapshotStatus" style="opacity:0.8;"></span></div>
-            <div class="top-actions" style="margin-bottom:12px;align-items:center;gap:10px;">
+            <div class="top-actions" style="margin-bottom:12px;align-items:center;"><button class="btn" id="syncProductsButton" type="button">🔄 Đồng bộ Google Sheet</button><button class="btn" id="autoFetchImagesButton" type="button">🖼️ Tự động lấy thông tin</button><button class="btn primary" id="addProductButton" type="button">+ Thêm sản phẩm</button>
+            <div id="shopViewBar">
               <span class="tiny" style="font-weight:600;">🌐 Giao diện web hukiai258.com:</span>
               <div class="segmented" id="shopViewPicker" style="margin:0;">
                 <button type="button" data-view="catalog">🗂️ Danh mục</button>
@@ -3677,7 +3745,7 @@
               </div>
               <button class="btn" id="openBioEditorButton" type="button">⚙️ Tùy chỉnh trang Rút gọn</button>
               <span class="tiny" id="shopViewStatus" style="opacity:0.8;"></span>
-            </div>
+            </div></div>
             <div class="empty" id="productSyncStatus" style="text-align:left;margin-bottom:12px;display:none;"></div>
             <div id="productFilterBar">
               <input id="productSearchInput" type="search" placeholder="🔍 Tìm theo tên hoặc mã SP…" />
@@ -3738,8 +3806,7 @@
 
             <h3 style="margin:0 0 10px;">📚 Quản lý nội dung</h3>
             <p class="tiny" style="margin-bottom:8px;">Toàn bộ nội dung trong tab <b>KichBanYTB</b> trên Sheet, đủ mọi trạng thái: <b>Chờ viết · Đã viết · Đã tạo dự án · Đã xong</b>. Dòng <b>Đã viết</b>: bấm "🎬 Tạo dự án từ kịch bản này" để nạp <b>nguyên văn</b> kịch bản trong Sheet thành dự án ở tab Dự án Story (không cho AI viết lại). Dòng <b>Chờ viết</b>: bấm "Tạo" để qua màn Tạo dự án, tự chọn độ dài/phong cách rồi mới cho AI viết kịch bản.</p>
-            <div class="top-actions" style="margin-bottom:12px;"><button class="btn" id="syncContentQueueButton" type="button">🔄 Đồng bộ Google Sheet</button></div>
-            <div class="empty" id="contentQueueStatus" style="text-align:left;margin-bottom:12px;display:none;"></div>
+            <div class="top-actions" style="margin-bottom:12px;"><button class="btn" id="syncContentQueueButton" type="button">🔄 Đồng bộ Google Sheet</button><span class="tiny" id="contentQueueStatus" style="display:none;"></span></div>
             <div class="grid" id="contentQueueList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
               <div class="empty">Chưa đồng bộ — bấm "Đồng bộ Google Sheet" để lấy toàn bộ nội dung từ tab KichBanYTB.</div>
             </div>
@@ -6604,7 +6671,7 @@
         state.editingSceneId = sceneId;
         $("#sceneEditorTitle").textContent = mode === "add" ? "Thêm cảnh mới" : "Sửa cảnh";
         $("#sceneEditorText").value = text;
-        $("#deleteSceneEditorButton").style.display = mode === "edit" ? "inline-flex" : "none";
+        $("#deleteSceneEditorButton").style.display = mode === "edit" ? "" : "none";
         $("#sceneEditorModal").classList.add("show");
         $("#sceneEditorText").focus();
       }
@@ -7041,7 +7108,7 @@
         $("#productStatus").value = product?.status || "Chưa tạo";
         $("#productTiktokPostUrl").value = product?.tiktok_post_url || "";
         $("#productTiktokProductId").value = product?.tiktok_product_id || "";
-        $("#deleteProductEditorButton").style.display = product ? "inline-flex" : "none";
+        $("#deleteProductEditorButton").style.display = product ? "" : "none";
         $("#factSheetApprovedCheckbox").checked = Boolean(product?.fact_sheet_approved);
         $("#productPinnedCheckbox").checked = Boolean(product?.pinned);
         renderFactSheetDisplay(state.editingProductFactSheet);
@@ -7730,7 +7797,7 @@
       function projectNoCell(project) {
         const total = Number(project.copyTotal || 1);
         return total > 1
-          ? `<strong title="Dự án ${project.copyNo} trong ${total} dự án của cùng nội dung">${project.copyNo}/${total}</strong>`
+          ? `<strong title="Dự án ${project.copyNo} trong ${total} dự án của cùng ${project.mode === "affiliate" ? "sản phẩm" : "nội dung"}">${project.copyNo}/${total}</strong>`
           : `<span style="opacity:.55;" title="Nội dung này chỉ có 1 dự án">1</span>`;
       }
       function projectCreatedCell(project) {
@@ -7761,7 +7828,7 @@
         } catch (error) {
           if (error?.code !== "duplicate_project") throw error;
           const name = error.project?.title || "";
-          const again = confirm(`Đã có ${error.count} dự án "${name}" (bản mới nhất: ${error.scenes} scene).\n\nOK: tạo thêm, đánh dấu là Dự án ${error.count + 1}.\nHủy: không tạo, mở dự án đã có.`);
+          const again = confirm(`${payload.mode === "affiliate" ? "Sản phẩm" : "Nội dung"} này đã có ${error.count} dự án. Mới nhất: "${name}" (${error.scenes} scene).\n\nOK: tạo thêm, đánh dấu là Dự án ${error.count + 1}.\nHủy: không tạo, mở dự án đã có.`);
           if (again) return send({ ...payload, duplicateOk: true });
           await loadProjects().catch(() => {});
           const found = (state.projects || []).find((p) => p.id === error.project?.id) || error.project;
@@ -8352,8 +8419,9 @@
           item.type = "button";
           item.className = "project-thumb";
           item.style.setProperty("--art", art[index % art.length]);
+          item.title = project.title || "";
           const date = fmtDay(project.updated_at || project.created_at);
-          item.innerHTML = `<span class="delete-project-btn" title="Xóa dự án" style="position:absolute;top:6px;right:6px;z-index:2;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.55);color:#fca5a5;font-weight:700;cursor:pointer;">✕</span><footer><strong>${escapeHtml(project.title || "Untitled video")}${projectCopyTag(project)}</strong>${project.topic ? `<p class="recent-topic">${escapeHtml(project.topic)}</p>` : ""}<div class="recent-meta"><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span><span>${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span>${date ? `<span>· ${date}</span>` : ""}</div></footer>`;
+          item.innerHTML = `<span class="delete-project-btn" title="Xóa dự án" style="position:absolute;top:6px;right:6px;z-index:2;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.55);color:#fca5a5;font-weight:700;cursor:pointer;">✕</span><footer><div class="recent-text"><strong>${escapeHtml(project.title || "Untitled video")}${projectCopyTag(project)}</strong>${project.topic ? `<p class="recent-topic">${escapeHtml(project.topic)}</p>` : ""}</div><div class="recent-meta"><span class="pill ${project.status === "completed" ? "ok" : "warn"}">${escapeHtml(label(project.status))}</span><span>${project.mode === "affiliate" ? "🛍️ Affiliate" : "🎬 AI Content"}</span>${date ? `<span>· ${date}</span>` : ""}</div></footer>`;
           if (project.id) item.addEventListener("click", () => selectProject(project));
           item.querySelector(".delete-project-btn")?.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -10940,6 +11008,27 @@
         }
         el.textContent = `⏱️ Ước tính thời lượng voice: ~${fmtDuration(seconds)} (${words} từ, tốc độ đọc ${String(speed).replace(".", ",")})${tail}`;
       }
+      // Nguồn của cảnh (chủ chốt 2026-12-18): Muse xanh, Claude vàng, agent
+      // khác mỗi agent một màu cố định. Không có dữ liệu thì không gắn nhãn.
+      const MAKER_COLORS = ["#a855f7", "#ec4899", "#f97316", "#3b82f6", "#ef4444"];
+      function sceneMaker(scene, parts) {
+        if (/^manual/.test(scene.scene_key || "")) return "self";
+        const by = parts.scriptBy || {};
+        const script = parts.script || {};
+        if (["done", "review"].includes(script.status) && isAgentValue(script.provider) && String(script.updatedAt || "") >= String(by.at || "")) return script.provider;
+        return by.who || "";
+      }
+      function makerTagHtml(who) {
+        if (!who) return "";
+        const fixed = { Muse: ["Muse", "#14b8a6"], self: ["Tự nhập", "#94a3b8"], sheet: ["Google Sheet", "#94a3b8"], app: ["AI của app", "#94a3b8"] }[who];
+        let name, color;
+        if (fixed) [name, color] = fixed;
+        else if (isOtherAgent(who)) {
+          name = agentName(who);
+          color = /^claude/i.test(name) ? "#eab308" : MAKER_COLORS[[...who].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0) % MAKER_COLORS.length];
+        } else return "";
+        return `<span class="maker-tag" style="--mk:${color};" title="Cảnh này do ${escapeHtml(name)} tạo">${escapeHtml(name)}</span>`;
+      }
       function renderScenes(scenes) {
         state.scenes = scenes || [];
         const rows = scenes.map((s, i) => ({ ...s, label: `Scene ${i + 1}` }));
@@ -10956,10 +11045,12 @@
           $("#sceneList").innerHTML = '<div class="empty">Chưa có scene thật. Bấm AI Tạo Kịch Bản hoặc Render để sinh scene.</div>';
           return;
         }
-        rows.forEach((row, index) => {
+        let makerParts = {};
+        try { makerParts = JSON.parse((state.projects.find((p) => p.id === state.activeProjectId) || state.activeProject)?.parts_json || "{}") || {}; } catch { /* không có dữ liệu thì bỏ nhãn */ }
+        rows.forEach((row) => {
           const item = document.createElement("div");
           item.className = "scene";
-          item.innerHTML = `<div class="mini" style="--art:${art[index % art.length]}"></div><div><div class="voice-top"><strong>${row.label}</strong><span><button class="btn scene-ai-prompt" data-id="${row.id}" title="Soạn prompt AI (Flow/Veo) cho riêng cảnh này">🎬 Prompt AI</button> <button class="btn edit-scene" data-id="${row.id}">Sửa tay</button> <button class="btn delete-scene" data-id="${row.id}">Xóa</button></span></div><p class="muted" style="margin-top:8px;">${row.voice_text || ""}</p></div>`;
+          item.innerHTML = `<div><div class="voice-top"><strong>${row.label}${makerTagHtml(sceneMaker(row, makerParts))}</strong><span><button class="btn scene-ai-prompt" data-id="${row.id}" title="Soạn prompt AI (Flow/Veo) cho riêng cảnh này">🎬 Prompt AI</button> <button class="btn edit-scene" data-id="${row.id}">Sửa tay</button> <button class="btn delete-scene" data-id="${row.id}">Xóa</button></span></div><p class="muted" style="margin-top:8px;">${row.voice_text || ""}</p></div>`;
           $("#sceneList").appendChild(item);
         });
       }
@@ -11386,7 +11477,8 @@
           const serverText = s.server?.exists
             ? `✅ Server đã có bản đẩy lên (${formatMinanBytes(s.server.size)}${s.server.deviceName ? `, từ máy ${s.server.deviceName}` : ""}${s.server.uploadedAt ? `, ${new Date(s.server.uploadedAt).toLocaleString("vi-VN")}` : ""})`
             : "❌ Server chưa có bản đẩy lên — hãy mở app trên PC nhà (máy có file giọng) và bấm nút đẩy lên";
-          statusEl.textContent = `Giọng minan_admin — Máy này: ${localText} · Server: ${serverText}`;
+          statusEl.textContent = `🎙️ Giọng minan: ${s.local?.exists ? "✅" : "❌"} máy này · ${s.server?.exists ? "✅" : "❌"} server`;
+          statusEl.title = `Máy này: ${localText}\nServer: ${serverText}`;
           const pushBtn = $("#minanVoicePushButton");
           const pullBtn = $("#minanVoicePullButton");
           if (pushBtn) pushBtn.style.display = s.isLocalBackend && s.local?.exists ? "" : "none";
@@ -11798,6 +11890,7 @@
         if (kind === "render_cancelled") return "⏹";
         if (kind === "update_available") return "⬆️";
         if (kind === "sync_error") return "⚠️";
+        if (kind === "order_unpicked") return "⏰";
         if (String(kind).startsWith("claude_")) return "🤖";
         return "🔔";
       }
@@ -11820,6 +11913,7 @@
             return `<div class="notif-row" data-notif-id="${escapeHtml(n.id)}" style="padding:8px;border-top:1px solid rgba(148,163,184,.15);cursor:pointer;${unread ? "background:rgba(251,113,133,.08);" : "opacity:.72;"}">
               <strong>${notifKindIcon(n.kind)} ${escapeHtml(n.title)}${unread ? ' <span class="pill warn" style="font-size:10px;">chưa đọc</span>' : ""}</strong>
               ${body}
+              ${n.kind === "order_unpicked" && unread && n.link_page !== "channels" ? `<button class="btn" type="button" data-notif-reassign="${escapeHtml(n.id)}" style="margin-top:6px;min-height:32px;padding:3px 12px;font-size:12.5px;">Giao cho agent khác</button>` : ""}
               <p class="tiny" style="margin-top:2px;">${formatDateTime(n.created_at)}</p>
             </div>`;
           }).join("");
@@ -11831,12 +11925,50 @@
             await loadNotifications();
           } catch (error) { showError(error); }
         });
+        dropdown.querySelectorAll("[data-notif-reassign]").forEach((btn) => btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const item = notifState.items.find((n) => n.id === btn.dataset.notifReassign);
+          toggleNotifDropdown(false);
+          if (item) reassignOrder(item).catch(showError);
+        }));
         dropdown.querySelectorAll(".notif-row[data-notif-id]").forEach((row) => {
           row.addEventListener("click", () => {
             const item = notifState.items.find((n) => n.id === row.dataset.notifId);
             if (item) openNotification(item).catch(showError);
           });
         });
+      }
+
+      /** Lệnh chưa ai nhận: chọn agent khác, kèm trạng thái kết nối của từng agent. */
+      async function reassignOrder(item) {
+        // dedupe_key = order-unpicked:<id lệnh>:<người đang được giao>
+        const [, requestId, ...who] = String(item.dedupe_key || "").split(":");
+        const from = who.join(":");
+        const seenInfo = await loadAgents();
+        const others = enabledAgents().filter((a) => a.value !== from)
+          .map((a) => ({ ...a, seen: agentSeenText(a.value === "Muse" ? seenInfo.museLastSeenAt : a.lastSeenAt)[0] }))
+          .sort((a, b) => (b.seen === "Đang kết nối") - (a.seen === "Đang kết nối"));
+        const box = document.createElement("div");
+        box.className = "modal-backdrop show";
+        box.style.zIndex = "100000";
+        const list = others.map((a, i) => `<label style="display:flex;align-items:center;justify-content:flex-start;gap:10px;width:auto;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;"><input type="radio" name="reassignTo" value="${escapeHtml(a.value)}" ${i === 0 ? "checked" : ""} style="width:auto;flex:0 0 auto;margin:0;" /><span>${escapeHtml(a.name)}</span><span class="pill" style="margin-left:auto;background:${a.seen === "Đang kết nối" ? "#16a34a" : a.seen === "Chưa kết nối" ? "#f59e0b" : "#dc2626"};color:#fff;">${a.seen}</span></label>`).join("");
+        box.innerHTML = `<form class="modal" style="align-self:center;max-width:460px;padding:18px;display:grid;gap:12px;"><strong>Giao cho agent khác</strong><p class="tiny" style="margin:0;">${escapeHtml(item.title)}</p>${list || '<div class="empty">Chưa có agent nào khác đang bật. Thêm hoặc bật ở Cài đặt, mục Agent kết nối.</div>'}<div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" type="button">Thôi</button>${list ? '<button class="btn primary" type="submit">Giao việc</button>' : ""}</div></form>`;
+        const close = () => box.remove();
+        box.querySelector("button[type=button]").addEventListener("click", close);
+        box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") close(); });
+        box.querySelector("form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const submit = box.querySelector("button[type=submit]");
+          submit.disabled = true;
+          try {
+            const done = await api(`/api/claude-requests/${encodeURIComponent(requestId)}/reassign`, { method: "POST", body: JSON.stringify({ worker: box.querySelector("input[name=reassignTo]:checked").value }) });
+            toast(`Đã chuyển việc từ ${done.from} sang ${done.to}.`);
+          } catch (error) { showError(error); }
+          close();
+          await loadNotifications().catch(() => {});
+        });
+        document.body.appendChild(box);
+        box.querySelector("input,button").focus();
       }
 
       async function loadNotifications() {
@@ -13189,7 +13321,7 @@
           player.volume = Math.min(1, Number($("#volume").value || 100) / 100);
           player.style.display = "block";
           downloadLink.href = state.adhocVoiceUrl;
-          downloadLink.style.display = "inline-block";
+          downloadLink.style.display = "inline-flex";
           state.adhocVoiceRequest = { voiceId, text, speed };
           const driveButton = $("#adhocVoiceDriveButton");
           if (driveButton) driveButton.style.display = "inline-block";
@@ -13828,26 +13960,96 @@
         const beats = Math.max(1, Math.round(sec / 5.5));
         return `Ước lượng: ~${beats} ${kind === "affiliate" ? "cảnh" : "tranh"} · thumbnail ${thumbnailSizeFor(aspect)} theo tỉ lệ ${aspect} · độ dài ${durationLabel(sec)}`;
       }
-      function chotBlockHtml(kind, project, parts) {
+      // Cài đặt giao việc (mẫu B chủ chốt 2026-12-18): bình thường là 1 dòng
+      // tóm tắt, bấm Sửa mới mở bảng. Bảng đang sửa dở thì giữ qua các lần
+      // danh sách tự vẽ lại; Đóng = bỏ phần chưa lưu, nên lúc thu gọn dòng
+      // tóm tắt luôn đúng với những gì sẽ giao.
+      const jobSettingsUi = { open: new Set(), draft: {} };
+      const SHORT_PART_LABEL = { illustrations: "🎨 Tranh cảnh", metadata: "🏷️ Tiêu đề + mô tả" };
+      const PART_HINT = { voice: "Exe đọc bằng giọng minan, tạo ở màn Giọng đọc AI", illustrations: "Dàn nhân vật + tranh từng cảnh", metadata: "Tiêu đề + mô tả + hashtag" };
+      function jobSettingsHtml(kind, project, parts) {
+        const pid = project.id;
+        const aff = kind === "affiliate";
         const aspect = projectAspect(project);
         const sec = projectDurationSec(project);
-        const presets = kind === "affiliate" ? [15, 24, 30, 45, 60, 90, 120] : [30, 60, 120, 180, 300, 600, 900, 1200, 1800];
+        const cfg = workConfigFromParts(parts, kind);
+        const approval = approvalConfigFromParts(parts);
+        const cc = characterConfigFromParts(parts);
+        const clipOn = aff && clipModeFromParts(parts).enabled;
+        const open = jobSettingsUi.open.has(pid);
+        const defs = workPartDefsForKind(kind);
+        const plain = (def) => (SHORT_PART_LABEL[def.key] || def.label).replace(/^\S+\s/, "");
+        const delegate = `<button class="btn primary" type="button" data-wc-delegate="${pid}">🤖 Giao việc cho agent</button>`;
+        const who = {};
+        defs.forEach((def) => {
+          const v = cfg[def.key];
+          const name = isAgentValue(v) ? agentName(v) : v === "exe" ? "Exe" : "Không giao";
+          (who[name] ||= []).push(plain(def));
+        });
+        const approve = defs.filter((def) => approval[def.key]).map(plain);
+        const summary = [
+          aspect, durationLabel(sec),
+          ...(aff ? [escapeHtml(cc.character) + (cc.outfit ? ` (${escapeHtml(cc.outfit)})` : "")] : []),
+          ...Object.entries(who).map(([name, list]) => `${list.join(", ")}: <b>${escapeHtml(name)}</b>`),
+          `Duyệt: ${approve.length ? approve.join(", ") : "không phần nào"}`,
+          ...(clipOn ? ["Chia clip nhỏ"] : []),
+          ...(aff && !autoAssembleFromParts(parts) ? ["Không tự giao ghép"] : []),
+        ].join(" · ");
+        const presets = aff ? [15, 24, 30, 45, 60, 90, 120] : [30, 60, 120, 180, 300, 600, 900, 1200, 1800];
         const options = [...new Set([...presets, sec])].sort((a, b) => a - b);
-        const metaBits = [
+        const meta = [
           parts.style ? `Phong cách: ${escapeHtml(parts.style)}` : "",
-          parts.suggestedDuration ? `Độ dài gợi ý từ Nội dung: ${escapeHtml(parts.suggestedDuration)}` : "",
-          parts.source === "content-queue" ? "Nguồn: kịch bản có sẵn từ Nội dung" : parts.source === "create-form" ? "Nguồn: tạo mới từ đầu" : "",
-        ].filter(Boolean).join(" · ");
-        return `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
-              <strong>📐 Chốt tỉ lệ + độ dài trước khi giao việc</strong>
-              <div class="compact-picks">
-                <div><label>Tỉ lệ video</label><select data-chot-aspect="${project.id}">${["9:16", "16:9", "1:1"].map((a) => `<option value="${a}" ${a === aspect ? "selected" : ""}>${a}${a === "9:16" ? " dọc" : a === "16:9" ? " ngang" : " vuông"}</option>`).join("")}</select></div>
-                <div><label>Độ dài mục tiêu</label><select data-chot-duration="${project.id}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select></div>
+          parts.suggestedDuration ? `Độ dài gợi ý: ${escapeHtml(parts.suggestedDuration)}` : "",
+          parts.source === "content-queue" ? "Kịch bản có sẵn từ Nội dung" : "",
+        ].filter(Boolean).map((x) => ` · ${x}`).join("");
+        const cell = (label, control, right = "", hint = "") => `<div title="${escapeHtml(hint)}"><div class="lb"><span>${label}</span>${right}</div>${control}</div>`;
+        const base = cell("📐 Tỉ lệ", `<select data-chot-aspect="${pid}">${["9:16", "16:9", "1:1"].map((a) => `<option value="${a}" ${a === aspect ? "selected" : ""}>${a}${a === "9:16" ? " dọc" : a === "16:9" ? " ngang" : " vuông"}</option>`).join("")}</select>`)
+          + cell("⏱ Độ dài", `<select data-chot-duration="${pid}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select>`);
+        const work = defs.map((def) => cell(SHORT_PART_LABEL[def.key] || def.label,
+          `<select data-wc-key="${def.key}">${def.options.map(([v, l]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`,
+          `<label class="ck" title="Agent nộp xong phần này thì chờ bạn duyệt rồi mới làm tiếp"><input type="checkbox" data-ap-key="${def.key}" ${approval[def.key] ? "checked" : ""} />Duyệt</label>`, PART_HINT[def.key] || "")).join("");
+        const character = aff ? cell("👤 Nhân vật", `<input data-char-name="${pid}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" />`, "", "Mặt, tóc, dáng cố định theo ảnh tham chiếu; chỉ trang phục thay đổi")
+          + cell("👗 Trang phục", `<input data-char-outfit="${pid}" value="${escapeHtml(cc.outfit)}" placeholder="Trống = tự chọn hợp sản phẩm" />`) : "";
+        const grids = aff ? `<div class="job-set-grid">${base}${character}</div><div class="job-set-grid">${work}</div>` : `<div class="job-set-grid">${base}${work}</div>`;
+        const checks = aff ? `<label class="ck" title="Duyệt khung hình trước, rồi duyệt từng clip 7–8 giây, app tự ghép theo voice"><input type="checkbox" data-clip-toggle="${pid}" ${clipOn ? "checked" : ""} />🎞️ Chia clip nhỏ, duyệt từng clip</label>
+              <label class="ck" title="Exe tạo voice xong thì server giao Muse ghép voice + video ngay"><input type="checkbox" data-auto-assemble="${pid}" ${autoAssembleFromParts(parts) ? "checked" : ""} />🎬 Voice xong thì tự giao Muse ghép</label>` : "";
+        return `<div class="job-set" data-job-set="${pid}">
+              <div class="job-set-head" data-job-summary style="${open ? "display:none;" : ""}"><strong>⚙️ Cài đặt giao việc</strong><span class="tiny">${summary}</span><span class="job-set-btns"><button class="btn" type="button" data-job-edit="${pid}">✏️ Sửa cài đặt</button>${open ? "" : delegate}</span></div>
+              <div data-job-form="${pid}" data-wc-box="${pid}" data-ap-box="${pid}" style="display:${open ? "grid" : "none"};gap:10px;">
+                <div class="job-set-head"><strong>⚙️ Cài đặt giao việc</strong><span class="tiny"><span data-chot-estimate="${pid}">${chotEstimateText(kind, aspect, sec)}</span>${meta} · Tick Duyệt = phần đó chờ bạn duyệt rồi mới làm tiếp</span></div>
+                ${grids}
+                <div class="job-set-head">${checks}<span class="job-set-btns"><button class="btn" type="button" data-job-close="${pid}">Đóng</button><button class="btn" type="button" data-wc-save="${pid}">Lưu cài đặt</button>${open ? delegate : ""}</span></div>
               </div>
-              <p class="tiny" data-chot-estimate="${project.id}">${chotEstimateText(kind, aspect, sec)}${metaBits ? ` · ${metaBits}` : ""}</p>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" type="button" data-chot-save="${project.id}">Lưu tỉ lệ + độ dài</button></div>
             </div>`;
       }
+      /** Mọi ô trong bảng cài đặt của 1 dự án → nội dung lưu vào dự án. */
+      function readJobSettings(box, pid, kind) {
+        const form = box.querySelector(`[data-job-form="${pid}"]`);
+        const saved = clipModeFromParts(parseProjectParts((productionUi[kind].projects || []).find((p) => p.id === pid) || {}));
+        return {
+          workConfig: readWorkConfigFrom(form, "data-wc-key", kind),
+          approvalConfig: readApprovalFrom(form, "data-ap-key"),
+          ...readChotFrom(box, pid),
+          ...(kind === "affiliate" ? {
+            characterConfig: readCharacterConfigFrom(box, pid),
+            autoAssemble: readAutoAssembleFrom(box, pid),
+            clipMode: { ...saved, enabled: !!box.querySelector(`[data-clip-toggle="${pid}"]`)?.checked },
+          } : {}),
+        };
+      }
+      function bindJobSettings(box, kind) {
+        const keyOf = (el) => Object.entries(el.dataset).map((x) => x.join("=")).join("|");
+        box.querySelectorAll("[data-job-form]").forEach((form) => {
+          const pid = form.dataset.jobForm;
+          const fields = [...form.querySelectorAll("select, input")];
+          const draft = jobSettingsUi.draft[pid];
+          if (draft) fields.forEach((el) => { const v = draft[keyOf(el)]; if (v !== undefined) { if (el.type === "checkbox") el.checked = v; else el.value = v; } });
+          fields.forEach((el) => el.addEventListener("input", () => { (jobSettingsUi.draft[pid] ||= {})[keyOf(el)] = el.type === "checkbox" ? el.checked : el.value; }));
+        });
+        box.querySelectorAll("[data-job-edit]").forEach((btn) => btn.addEventListener("click", () => { jobSettingsUi.open.add(btn.dataset.jobEdit); paintProductionList(kind); }));
+        box.querySelectorAll("[data-job-close]").forEach((btn) => btn.addEventListener("click", () => { closeJobSettings(btn.dataset.jobClose); paintProductionList(kind); }));
+      }
+      function closeJobSettings(pid) { jobSettingsUi.open.delete(pid); delete jobSettingsUi.draft[pid]; }
       function readChotFrom(box, pid) {
         return {
           aspectRatio: box.querySelector(`[data-chot-aspect="${pid}"]`)?.value || undefined,
@@ -14053,8 +14255,26 @@
         const s = PART_STATUS[status] || PART_STATUS.todo;
         return `<span class="pill" style="background:${s.bg};color:${s.fg};">${s.label}</span>`;
       }
+      // Phần agent đang làm: Đã giao → Đã nhận → Đang tạo N%. "Nhận" tính
+      // theo dấu lấy lệnh, hoặc khi agent đã gửi tiến độ về.
+      function partStageHtml(part, order, pct) {
+        if (part.status !== "doing" || !order) return partStatusPill(part.status);
+        const moved = pct != null || !!part.progressNote || new Date(part.updatedAt || 0) - new Date(order.at) > 2000;
+        const got = !!order.pickedAt || moved;
+        const who = escapeHtml(agentName(part.provider));
+        const label = pct != null ? `Đang tạo ${pct}%` : got ? "Đã nhận, đang làm" : `Đã giao, chờ ${who} nhận`;
+        const dot = (on, now) => `<span style="flex:1;height:5px;border-radius:3px;background:${on ? "#16a34a" : now ? "#2563eb" : "rgba(127,127,127,.35)"};"></span>`;
+        const work = pct != null ? `<span style="flex:3;height:5px;border-radius:3px;background:rgba(127,127,127,.35);overflow:hidden;"><span style="display:block;height:100%;width:${pct}%;background:#2563eb;"></span></span>` : `<span style="flex:3;height:5px;border-radius:3px;background:rgba(127,127,127,.35);"></span>`;
+        return `<span class="pill" style="background:${got ? "#2563eb" : "#475569"};color:#fff;">${label}</span><div data-part-stage style="display:flex;gap:3px;max-width:170px;margin:6px auto 0;" title="Đã giao → Đã nhận → Đang tạo → Xong">${dot(true)}${dot(got, true)}${work}</div><div class="tiny" style="margin-top:4px;">Giao ${formatDateTime(order.at)}${order.pickedAt ? ` · nhận ${formatDateTime(order.pickedAt)}` : ""}</div>`;
+      }
       function parseProjectParts(project) {
         try { return JSON.parse(project.parts_json || "{}") || {}; } catch { return {}; }
+      }
+      // Tiêu đề, hashtag agent nộp nằm ở gói Final chứ không ở hàng phần việc.
+      function partForView(parts, key) {
+        const part = parts[key] || { status: "todo" };
+        const text = part.text || (key === "title" ? parts.finalTitle : key === "tags" ? [parts.hashtags, parts.description].filter(Boolean).join("\n\n") : "");
+        return text ? { ...part, text } : part;
       }
       function fmtNum(n) { return n == null ? "-" : Number(n).toLocaleString("vi-VN"); }
       function fmtWhen(iso) { try { return new Date(iso).toLocaleString("vi-VN"); } catch { return iso || ""; } }
@@ -14462,6 +14682,49 @@
           renderProductionList("content", projects.filter((p) => p.mode !== "affiliate"), "#storyProjectList");
         } catch (err) { showError(err); }
       }
+      // Agent trả kết quả khi đang mở màn AFF / Story: vẽ lại tại chỗ từ
+      // state.projects vừa nạp. Giữ chữ đang gõ, hàng đang mở và con trỏ;
+      // đang xem video hoặc đang mở ô chọn thì đợi xong mới vẽ.
+      let liveRefreshTimer = 0;
+      function refreshProductionLive() {
+        window.clearTimeout(liveRefreshTimer);
+        const page = document.querySelector("section.page.active")?.id || "";
+        const kind = { "aff-projects": "affiliate", "story-projects": "content" }[page];
+        if (!kind) return;
+        const ui = productionUi[kind];
+        const box = $(ui.containerSelector);
+        const projects = (state.projects || []).filter((p) => (p.mode === "affiliate") === (kind === "affiliate"));
+        if (!box || JSON.stringify(projects) === JSON.stringify(ui.projects)) return;
+        const focused = box.contains(document.activeElement) ? document.activeElement : null;
+        if (focused?.tagName === "SELECT" || [...box.querySelectorAll("video, audio")].some((m) => !m.paused && !m.ended)) {
+          liveRefreshTimer = window.setTimeout(refreshProductionLive, 2000);
+          return;
+        }
+        const keyOf = (el) => el.tagName + JSON.stringify({ ...el.dataset });
+        const fields = () => [...box.querySelectorAll("input:not([type=file]), textarea, select")].filter((el) => Object.keys(el.dataset).length);
+        const changed = (el) => el.type === "checkbox" ? el.checked !== el.defaultChecked
+          : el.tagName === "SELECT" ? ![...el.options].some((o) => o.defaultSelected && o.selected) && el.selectedIndex > 0
+          : el.value !== el.defaultValue;
+        const kept = new Map(fields().filter(changed).map((el) => [keyOf(el), el.type === "checkbox" ? el.checked : el.value]));
+        const panes = () => [...box.querySelectorAll("[data-part-detail], [data-reject-box]")];
+        const opened = new Set(panes().filter((el) => el.style.display !== "none").map(keyOf));
+        const focusKey = focused ? keyOf(focused) : "";
+        const caret = focused && typeof focused.selectionStart === "number" ? [focused.selectionStart, focused.selectionEnd] : null;
+        const before = ui.selectedId;
+        ui.projects = projects;
+        paintProductionList(kind);
+        if (ui.selectedId !== before) return;
+        for (const el of fields()) {
+          const key = keyOf(el);
+          if (kept.has(key)) { if (el.type === "checkbox") el.checked = kept.get(key); else el.value = kept.get(key); }
+        }
+        panes().forEach((el) => { if (opened.has(keyOf(el))) el.style.display = ""; });
+        const again = focusKey && [...box.querySelectorAll("input, textarea, button")].find((el) => keyOf(el) === focusKey);
+        if (again) {
+          again.focus({ preventScroll: true });
+          if (caret) try { again.setSelectionRange(...caret); } catch { /* loại ô không có con trỏ */ }
+        }
+      }
       // Master–detail cho Quản lý AFF / Quản lý Story: thanh lọc theo trạng
       // thái tổng (kèm số lượng) + danh sách gọn 1 dòng/dự án + khu xử lý
       // chi tiết của đúng 1 dự án đang chọn ở ngay dưới. State giữ riêng
@@ -14579,12 +14842,17 @@
       function activeClipPlan(parts) {
         return clipModeFromParts(parts).enabled && parts.clipPlan && Array.isArray(parts.clipPlan.items) ? parts.clipPlan : null;
       }
-      function clipPanelHtml(project, parts) {
+      const CLIP_STEP_HELP = [
+        (who) => `${who} gửi 1 ảnh mẫu cho mỗi clip. Bạn duyệt đủ ảnh thì mới sang làm clip.`,
+        (who) => `${who} làm clip từ ảnh đã duyệt. Bạn xem và duyệt từng clip.`,
+        () => "App trên máy tính ghép các clip đã duyệt với voice thành video final.",
+      ];
+      function clipPanelHtml(project, parts, product) {
         const pid = project.id;
         const mode = clipModeFromParts(parts);
         const plan = activeClipPlan(parts);
-        const toggle = `<label style="display:inline-flex;justify-content:flex-start;align-items:center;gap:8px;width:auto;cursor:pointer;margin:0;"><input type="checkbox" data-clip-toggle="${pid}" ${mode.enabled ? "checked" : ""} style="width:auto;flex:0 0 auto;margin:0;" /><strong>🎞️ Chia video thành clip nhỏ, duyệt từng clip</strong></label>`;
-        if (!mode.enabled) return `<div class="field-stack" style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;">${toggle}<p class="tiny">Bật để làm video theo từng clip 7–8 giây: duyệt khung hình trước, rồi duyệt từng clip, app tự ghép theo voice.</p></div>`;
+        if (!mode.enabled) return "";
+        const toggle = "<strong>🎞️ Chia clip nhỏ, duyệt từng clip</strong>";
         const settings = `<div style="display:grid;grid-template-columns:minmax(180px,260px) 1fr;gap:8px;">
             <div><label>Ai làm khung hình và clip</label><select data-clip-maker="${pid}">${agentOptionsHtml(mode.maker)}<option value="me" ${mode.maker === "me" ? "selected" : ""}>Tôi tự tải file lên</option></select></div>
             <div><label>Bối cảnh + ánh sáng dùng chung (trống = chọn một rồi giữ nguyên)</label><input data-clip-setting="${pid}" value="${escapeHtml(mode.setting)}" placeholder="VD: phòng ngủ nhỏ, đèn vàng tối, quay điện thoại dọc" /></div>
@@ -14602,6 +14870,7 @@
         const total = plan.items.length;
         const count = (st) => plan.items.filter((i) => i[slot].status === st).length;
         const reviewing = count("review");
+        const compareSrc = projectPhotos(parts, product).mainSrc;
         const steps = [["frames", "1. Khung hình"], ["clips", "2. Từng clip"], ["final", "3. Video final"]];
         const at = plan.status === "frames" ? 0 : plan.status === "clips" ? 1 : 2;
         const stepHtml = steps.map(([, label], i) => `<span class="pill" style="background:${i < at ? "#16a34a" : i === at ? "#2563eb" : "#6b7280"};color:#fff;">${i < at ? "✓ " : ""}${label}</span>`).join(" ");
@@ -14640,8 +14909,9 @@
             </div>`;
         }).join("");
         return wrap(`${project.clipPlanStale ? `<p class="tiny" style="color:#dc2626;">⚠️ Kịch bản đã đổi sau khi chia clip. Bấm "Chia lại từ đầu" để làm theo kịch bản mới.</p>` : ""}
-          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${stepHtml}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${stepHtml}<span class="tiny">${CLIP_STEP_HELP[at](mode.maker === "me" ? "Bạn" : escapeHtml(agentName(mode.maker)))}</span></div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;"><span>${summary}</span><span style="display:flex;flex-wrap:wrap;gap:8px;">${actions}</span></div>
+          ${reviewing && compareSrc ? `<div style="display:flex;gap:10px;align-items:center;"><img src="${escapeHtml(compareSrc)}" alt="Ảnh chuẩn" style="width:72px;height:72px;object-fit:contain;background:#fff;border-radius:8px;border:2px solid #f59e0b;" /><span class="tiny"><strong>So với ảnh chuẩn trước khi duyệt:</strong> đúng hình dáng, màu, logo không? Lệch thì bấm Từ chối và ghi chỗ lệch.</span></div>` : ""}
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;">${cards}</div>`);
       }
       function fmtClipTime(sec) {
@@ -14663,12 +14933,11 @@
         const saveMode = async (pid) => {
           const get = (attr) => box.querySelector(`[${attr}="${pid}"]`);
           try {
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ clipMode: { enabled: !!get("data-clip-toggle")?.checked, maker: get("data-clip-maker")?.value || "Muse", setting: get("data-clip-setting")?.value || "" } }) });
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ clipMode: { enabled: true, maker: get("data-clip-maker")?.value || "Muse", setting: get("data-clip-setting")?.value || "" } }) });
             toast("Đã lưu cách làm clip.");
           } catch (err) { showError(err); }
           await loadProductionProjects();
         };
-        on("[data-clip-toggle]", "change", (el) => saveMode(el.dataset.clipToggle));
         on("[data-clip-maker]", "change", (el) => saveMode(el.dataset.clipMaker));
         on("[data-clip-setting]", "change", (el) => saveMode(el.dataset.clipSetting));
         on("[data-clip-plan]", "click", (btn) => {
@@ -14711,6 +14980,81 @@
         const plan = selected ? activeClipPlan(parseProjectParts(selected)) : null;
         if (plan && plan.status === "assembling" && box.offsetParent) clipRefreshTimer = setTimeout(() => loadProductionProjects().catch(() => {}), 4000);
       }
+      function productSourceLink(kind, product) {
+        if (kind !== "affiliate" || !product) return "";
+        const url = String(product.original_url || "").trim();
+        return /^https?:\/\//i.test(url)
+          ? ` <a href="${escapeHtml(url)}" target="trinh-duyet" rel="noopener noreferrer" title="Mở trang sản phẩm gốc" style="margin-left:10px;font-size:13px;font-weight:700;white-space:nowrap;color:#38bdf8;">🔗 Link gốc sản phẩm</a>`
+          : ` <span class="tiny" style="margin-left:10px;font-weight:400;white-space:nowrap;">🔗 Sản phẩm này chưa có link gốc</span>`;
+      }
+      // ===== Ảnh sản phẩm của dự án AFF (chủ chốt 2026-12-18): 1 ảnh
+      // chuẩn để giữ đúng sản phẩm, ảnh thêm để cảnh đa dạng.
+      const PHOTO_ROLES = { main: "Ảnh chuẩn", angle: "Góc khác", detail: "Chi tiết", use: "Đang dùng", size: "Kích thước" };
+      const MAX_PRODUCT_PHOTOS = 10;
+      function projectPhotos(parts, product) {
+        const own = Array.isArray(parts.productPhotos) ? parts.productPhotos : [];
+        const stock = /^https?:/.test(product?.image_url || "") ? product.image_url : "";
+        const main = own.find((p) => p.role === "main") || (stock ? null : own[0]) || null;
+        return { own, stock, main, mainSrc: main ? fileUrl(main.filePath) : stock };
+      }
+      function productPhotosHtml(project, parts, product) {
+        const pid = project.id;
+        const { own, stock, main } = projectPhotos(parts, product);
+        const tile = (src, isMain, inner) => `<div style="width:124px;display:flex;flex-direction:column;gap:6px;"><a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer" title="Xem ảnh lớn" style="position:relative;display:block;"><img src="${escapeHtml(src)}" alt="Ảnh sản phẩm" loading="lazy" style="width:124px;height:124px;object-fit:contain;background:#fff;border-radius:8px;display:block;box-sizing:border-box;border:${isMain ? "3px solid #f59e0b" : "1px solid rgba(127,127,127,.4)"};" /></a>${inner}</div>`;
+        const stockTile = stock ? tile(stock, !main, main
+          ? `<button class="btn" type="button" data-photo-stock="${pid}" style="padding:4px 6px;font-size:12px;">Đặt làm chuẩn</button>`
+          : `<span class="tiny" style="text-align:center;font-weight:700;">⭐ Ảnh chuẩn (kho)</span>`) : "";
+        const ownTiles = own.map((p) => tile(fileUrl(p.filePath), p === main, `<div style="display:flex;gap:4px;"><select data-photo-role="${p.assetId}" data-project="${pid}" aria-label="Loại ảnh" style="flex:1;min-width:0;padding:4px 2px;font-size:11px;">${Object.entries(PHOTO_ROLES).map(([k, label]) => `<option value="${k}" ${(p === main ? "main" : p.role) === k ? "selected" : ""}>${label}</option>`).join("")}</select><button class="btn" type="button" data-photo-remove="${p.assetId}" data-project="${pid}" title="Gỡ ảnh này" aria-label="Gỡ ảnh này" style="padding:4px 8px;color:#dc2626;">✕</button></div>`)).join("");
+        const add = own.length < MAX_PRODUCT_PHOTOS ? `<label data-photo-drop="${pid}" tabindex="0" style="width:150px;height:124px;margin:0;box-sizing:border-box;border:2px dashed rgba(127,127,127,.6);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;text-align:center;"><strong>＋ Thêm ảnh</strong><span class="tiny">Chọn file, kéo thả hoặc Ctrl+V</span><input type="file" data-photo-file="${pid}" accept="image/png,image/jpeg,image/webp" multiple style="display:none;" /></label>` : "";
+        return `<div class="field-stack" data-photo-panel="${pid}" style="border-bottom:1px solid rgba(127,127,127,.3);padding-bottom:12px;">
+            <div><strong>📷 Ảnh sản phẩm</strong> <span class="tiny">(tùy chọn) Sản phẩm trong video làm đúng theo ⭐ ảnh chuẩn. Ảnh thêm giúp agent có nhiều góc quay hơn. Áp dụng từ lệnh giao tiếp theo.</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;">${stockTile}${ownTiles}${add}</div>
+          </div>`;
+      }
+      async function addProductPhotos(pid, files) {
+        const images = [...files].filter((f) => f.type.startsWith("image/"));
+        if (!images.length) { toast("Không thấy ảnh nào để thêm."); return; }
+        toast(images.length > 1 ? `Đang tải ${images.length} ảnh…` : "Đang tải ảnh…");
+        let added = 0;
+        for (const file of images) {
+          try {
+            await api(`/api/projects/${pid}/product-photos?fileName=${encodeURIComponent(file.name || "anh-dan.png")}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
+            added += 1;
+          } catch (err) { showError(err); break; }
+        }
+        if (added) toast(`Đã thêm ${added} ảnh sản phẩm.`);
+        await loadProductionProjects();
+      }
+      function bindProductPhotos(box) {
+        const change = async (run, done) => {
+          try { await run(); toast(done); } catch (err) { showError(err); }
+          await loadProductionProjects();
+        };
+        const setRole = (pid, assetId, role) => api(`/api/projects/${pid}/product-photos`, { method: "PATCH", body: JSON.stringify({ assetId, role }) });
+        box.querySelectorAll("[data-photo-role]").forEach((el) => el.addEventListener("change", () => change(() => setRole(el.dataset.project, el.dataset.photoRole, el.value), "Đã đổi loại ảnh.")));
+        box.querySelectorAll("[data-photo-stock]").forEach((el) => el.addEventListener("click", () => change(() => setRole(el.dataset.photoStock, "", "main"), "Đã dùng ảnh trong kho làm ảnh chuẩn.")));
+        box.querySelectorAll("[data-photo-remove]").forEach((el) => el.addEventListener("click", () => {
+          if (!confirm("Gỡ ảnh này khỏi dự án?")) return;
+          change(() => api(`/api/projects/${el.dataset.project}/product-photos?assetId=${encodeURIComponent(el.dataset.photoRemove)}`, { method: "DELETE" }), "Đã gỡ ảnh.");
+        }));
+        box.querySelectorAll("[data-photo-file]").forEach((el) => el.addEventListener("change", () => { if (el.files?.length) addProductPhotos(el.dataset.photoFile, el.files); }));
+        box.querySelectorAll("[data-photo-panel]").forEach((panel) => {
+          const drop = panel.querySelector("[data-photo-drop]");
+          const mark = (on) => { if (drop) drop.style.borderColor = on ? "#f59e0b" : ""; };
+          panel.addEventListener("dragover", (ev) => { ev.preventDefault(); mark(true); });
+          panel.addEventListener("dragleave", () => mark(false));
+          panel.addEventListener("drop", (ev) => { ev.preventDefault(); mark(false); addProductPhotos(panel.dataset.photoPanel, ev.dataTransfer?.files || []); });
+        });
+      }
+      // Ctrl+V khi đang mở thẻ dự án AFF. Đang gõ ở ô chữ thì để yên.
+      document.addEventListener("paste", (ev) => {
+        const files = [...(ev.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+        if (!files.length || ev.target?.closest?.("input:not([type=file]), textarea, [contenteditable=true]")) return;
+        const panel = [...document.querySelectorAll("[data-photo-panel]")].find((el) => el.offsetParent);
+        if (!panel) return;
+        ev.preventDefault();
+        addProductPhotos(panel.dataset.photoPanel, files);
+      });
       function productionCardHtml(kind, info) {
         const project = info.project;
         const parts = info.parts;
@@ -14718,7 +15062,7 @@
         const extraDefs = [{ key: "script", label: "✍️ Kịch bản" }, { key: "illustrations", label: "🎨 Tranh minh họa" }]
           .filter((def) => { const pt = parts[def.key] || {}; return (kind === "affiliate" && def.key === "script") || (Array.isArray(pt.files) && pt.files.length) || pt.text || ["waiting", "doing"].includes(pt.status); });
         const rows = [...extraDefs, ...PART_DEFS].map((def) => {
-          const part = parts[def.key] || { status: "todo" };
+          const part = partForView(parts, def.key);
           const clipPlan = kind === "affiliate" && def.key === "video" ? activeClipPlan(parts) : null;
           const reviewsClips = !!clipPlan && clipPlan.status !== "final";
           // Kết quả Muse đã giao vào dự án (file + text) — xem/tải ngay
@@ -14766,7 +15110,7 @@
           }
           const etaText = etaSec == null || etaSec === "" ? "" : (Number(etaSec) >= 60 ? `còn ~${Math.ceil(Number(etaSec) / 60)} phút` : `còn ~${Math.max(1, Math.round(Number(etaSec)))} giây`);
           const progressBits = [
-            pct != null && Number.isFinite(pct) ? `${pct}%` : "",
+            pct != null && Number.isFinite(pct) && !project.partOrders?.[def.key] ? `${pct}%` : "",
             doneN != null && totalN != null ? `${doneN}/${totalN}` : "",
             etaText,
             part.progressNote || jobForPart?.current_step || "",
@@ -14779,42 +15123,28 @@
               <td style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
               <td style="padding:7px 6px;text-align:center;">${previewHtml}</td>
-              <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${partStatusPill(part.status)}${reviewsClips ? `<div class="tiny" style="margin-top:4px;">${escapeHtml(part.note || "")}${part.status === "review" ? " ↓" : ""}</div>` : ""}${part.status === "review" && !reviewsClips ? `<div style="margin-top:6px;"><button class="btn primary" type="button" data-part-approve="${def.key}" data-project="${project.id}" title="Đã đọc, duyệt phần này" style="padding:4px 12px;">✅ Duyệt</button> <button class="btn" type="button" data-part-reject="${def.key}" data-project="${project.id}" title="Không đạt — ghi lý do để agent sửa đúng chỗ" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button></div>` : ""}${progressHtml}</td>
+              <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${reviewsClips ? partStatusPill(part.status) : partStageHtml(part, project.partOrders?.[def.key], pct != null && Number.isFinite(pct) ? pct : null)}${reviewsClips ? `<div class="tiny" style="margin-top:4px;">${escapeHtml(part.note || "")}${part.status === "review" ? " ↓" : ""}</div>` : ""}${part.status === "review" && !reviewsClips ? `<div style="margin-top:6px;"><button class="btn primary" type="button" data-part-approve="${def.key}" data-project="${project.id}" title="Đã đọc, duyệt phần này" style="padding:4px 12px;">✅ Duyệt</button> <button class="btn" type="button" data-part-reject="${def.key}" data-project="${project.id}" title="Không đạt — ghi lý do để agent sửa đúng chỗ" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button></div>` : ""}${progressHtml}</td>
               <td style="padding:7px 6px;text-align:center;white-space:nowrap;"><button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
             </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="7" style="padding:8px 6px;">${detailHtml}</td></tr>`;
         }).join("");
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
-        const wcBlock = `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
-              <strong>⚙️ Phần việc — ai làm phần nào</strong>
-              <div data-wc-box="${project.id}" class="compact-picks">${workConfigSelectsHtml(workConfigFromParts(parts, kind), "data-wc-key", kind)}</div>
-              <div data-ap-box="${project.id}">${approvalChecksHtml(approvalConfigFromParts(parts), "data-ap-key", kind)}</div>
-              ${kind === "affiliate" ? (() => { const cc = characterConfigFromParts(parts); return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <div><label>👤 Nhân vật</label><input data-char-name="${project.id}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" /></div>
-                <div><label>👗 Trang phục (trống = tự chọn hợp sản phẩm)</label><input data-char-outfit="${project.id}" value="${escapeHtml(cc.outfit)}" placeholder="VD: áo thun trắng, quần jean" /></div>
-              </div><p class="tiny">Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; chỉ trang phục thay đổi. Phần Video gồm nhạc nền + âm thanh phụ khớp cảnh do Muse tạo cùng video; voice clone tạo trên exe rồi ghép.</p><label style="display:inline-flex;justify-content:flex-start;align-items:center;gap:8px;width:auto;max-width:100%;text-align:left;cursor:pointer;margin:2px 0;"><input type="checkbox" data-auto-assemble="${project.id}" ${autoAssembleFromParts(parts) ? "checked" : ""} style="width:auto;flex:0 0 auto;margin:0;" /><span>🎬 Tự giao Muse ghép voice + video ngay khi exe tạo voice xong</span></label>`; })() : ""}
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="btn" type="button" data-wc-save="${project.id}">Lưu phần việc</button>
-                <button class="btn primary" type="button" data-wc-delegate="${project.id}">🤖 Giao việc cho agent</button>
-              </div>
-              <p class="tiny">Mỗi agent chỉ nhận đúng phần được chọn cho mình${kind === "affiliate" ? " (kịch bản AFF viết theo sản phẩm, độ dài và tốc độ đọc đã chốt)" : ""}. Voice do exe làm bằng giọng minan — tạo ở màn Giọng đọc AI sau khi áp dụng dự án này. Đổi lựa chọn rồi bấm Lưu, hoặc bấm nút giao việc để lưu và gửi luôn; các phần đã giao chuyển Đang xử lý ngay.</p>
-            </div>`;
         return `<div class="panel" style="border-left:6px solid ${info.aggColor};background-image:linear-gradient(${info.aggColor}17, ${info.aggColor}17);">
-            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}${projectCopyTag(project)}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · ⏱ ${durationLabel(projectDurationSec(project))} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ` · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ ${escapeHtml(agentName(parts.script.provider))} viết kịch bản</span>` : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
+            <div class="panel-head"><div><h3>${escapeHtml(project.title || project.topic || "Dự án")}${projectCopyTag(project)}${productSourceLink(kind, product)}</h3><p class="tiny">${product ? "Sản phẩm: " + escapeHtml(product.product_name) + " · " : ""}Trạng thái dự án: ${escapeHtml(project.status)} · <span class="pill" style="background:var(--panel-2,#1e293b);color:var(--text,#e2e8f0);border:1px solid rgba(127,127,127,.4);">📐 ${projectAspect(project)} · ⏱ ${durationLabel(projectDurationSec(project))} · thumbnail ${thumbnailSizeFor(projectAspect(project))}</span> · ${info.aggTag}${info.scriptWaiting ? ` · <span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ ${escapeHtml(agentName(parts.script.provider))} viết kịch bản</span>` : ""}${project.error_message ? " · ❌ " + escapeHtml(project.error_message) : ""}</p></div>
             <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
             </span></div>
             <div class="panel-body field-stack">
+              ${kind === "affiliate" ? productPhotosHtml(project, parts, product) : ""}
               <div style="overflow-x:auto;"><table style="width:100%;min-width:900px;border-collapse:collapse;font-size:12px;table-layout:fixed;">
                 <colgroup><col style="width:14%"><col style="width:24%"><col style="width:10%"><col style="width:10%"><col style="width:18%"><col style="width:12%"><col style="width:12%"></colgroup>
                 <thead><tr style="color:var(--muted,#94a3b8);text-align:center;font-size:13px;font-weight:700;"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung</th><th style="padding:8px 6px;">Tải xuống</th><th style="padding:8px 6px;">Kết quả</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Thao tác</th><th style="padding:8px 6px;">Log</th></tr></thead>
                 <tbody>${rows}</tbody>
               </table></div>
-              ${kind === "affiliate" ? clipPanelHtml(project, parts) : ""}
-              ${chotBlockHtml(kind, project, parts)}
-              ${wcBlock}
+              ${jobSettingsHtml(kind, project, parts)}
+              ${kind === "affiliate" ? clipPanelHtml(project, parts, product) : ""}
               <div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
                 <strong>📦 Gói Final</strong>
                 <div><label>Tiêu đề đăng</label><input data-final-title="${project.id}" value="${escapeHtml(parts.finalTitle || project.title || "")}" /></div>
@@ -14970,6 +15300,7 @@
           toast(`Đã áp dụng dự án "${found.title || ""}" — bấm "Tạo voice MP3 từ kịch bản" để tạo voice.`);
         }));
         bindClipPanel(box, kind);
+        bindProductPhotos(box);
         box.querySelectorAll("[data-part-row]").forEach((row) => row.addEventListener("click", (ev) => {
           if (ev.target.closest("a,button")) return;
           const detail = box.querySelector(`[data-part-detail="${row.dataset.partRow}"]`);
@@ -15012,7 +15343,7 @@
         box.querySelectorAll("[data-part-preview]").forEach((btn) => btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           const proj = (ui.projects || []).find((x) => x.id === btn.dataset.project);
-          const part = proj ? (parseProjectParts(proj)[btn.dataset.partPreview] || {}) : {};
+          const part = proj ? partForView(parseProjectParts(proj), btn.dataset.partPreview) : {};
           const files = Array.isArray(part.files) && part.files.length ? part.files : (btn.dataset.partPreview === "voice" && proj?.voiceAsset ? [proj.voiceAsset] : []);
           if (!isDesktopExe()) {
             if (files[0]) window.open(fileUrl(files[0].filePath || ""), "_blank", "noopener");
@@ -15031,39 +15362,42 @@
             await loadProductionProjects();
           } catch (err) { showError(err); btn.disabled = false; }
         }));
+        bindJobSettings(box, kind);
         box.querySelectorAll("[data-chot-aspect], [data-chot-duration]").forEach((sel) => sel.addEventListener("change", () => {
           const pid = sel.dataset.chotAspect || sel.dataset.chotDuration;
           const est = box.querySelector(`[data-chot-estimate="${pid}"]`);
           const chot = readChotFrom(box, pid);
           if (est && chot.aspectRatio && chot.targetDurationSec) est.textContent = chotEstimateText(kind, chot.aspectRatio, chot.targetDurationSec);
         }));
-        box.querySelectorAll("[data-chot-save]").forEach((btn) => btn.addEventListener("click", async () => {
-          const pid = btn.dataset.chotSave;
-          try {
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify(readChotFrom(box, pid)) });
-            toast("Đã lưu tỉ lệ + độ dài của dự án.");
-            await loadProductionProjects();
-          } catch (err) { showError(err); }
-        }));
         box.querySelectorAll("[data-wc-save]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.wcSave;
           try {
-            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key", kind);
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, approvalConfig: readApprovalFrom(box.querySelector(`[data-ap-box="${pid}"]`), "data-ap-key"), ...(kind === "affiliate" ? { characterConfig: readCharacterConfigFrom(box, pid), autoAssemble: readAutoAssembleFrom(box, pid) } : {}), ...readChotFrom(box, pid) }) });
-            toast("Đã lưu phần việc của dự án.");
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify(readJobSettings(box, pid, kind)) });
+            closeJobSettings(pid);
+            toast("Đã lưu cài đặt giao việc.");
             await loadProductionProjects();
           } catch (err) { showError(err); }
         }));
         box.querySelectorAll("[data-wc-delegate]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.wcDelegate;
           try {
-            const cfg = readWorkConfigFrom(box.querySelector(`[data-wc-box="${pid}"]`), "data-wc-key", kind);
+            const settings = readJobSettings(box, pid, kind);
+            const cfg = settings.workConfig;
             const chot = readChotFrom(box, pid);
-            const characterConfig = kind === "affiliate" ? readCharacterConfigFrom(box, pid) : null;
-            const autoAssemble = kind === "affiliate" ? readAutoAssembleFrom(box, pid) : null;
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig: cfg, approvalConfig: readApprovalFrom(box.querySelector(`[data-ap-box="${pid}"]`), "data-ap-key"), ...(characterConfig ? { characterConfig, autoAssemble } : {}), ...chot }) });
-            const splitsClips = kind === "affiliate" && clipModeFromParts(parseProjectParts((ui.projects || []).find((p) => p.id === pid) || {})).enabled;
-            const claudeParts = workPartDefsForKind(kind).filter((d) => isAgentValue(cfg[d.key]) && !(splitsClips && d.key === "video")).map((d) => `${d.label} → ${agentName(cfg[d.key])}`);
+            const characterConfig = settings.characterConfig || null;
+            const autoAssemble = settings.autoAssemble ?? null;
+            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify(settings) });
+            closeJobSettings(pid);
+            const splitsClips = !!settings.clipMode?.enabled;
+            const partsNow = parseProjectParts((ui.projects || []).find((p) => p.id === pid) || {});
+            const finished = (key) => (key === "metadata" ? ["title", "tags"] : [key]).every((k) => ["done", "review"].includes(partsNow[k]?.status));
+            const agentDefs = workPartDefsForKind(kind).filter((d) => isAgentValue(cfg[d.key]) && !(splitsClips && d.key === "video"));
+            if (agentDefs.length && agentDefs.every((d) => finished(d.key))) {
+              toast("Các phần giao cho agent đã Xong hoặc đang Chờ duyệt. Muốn làm lại phần nào thì bấm ↻ ở phần đó rồi giao việc.");
+              await loadProductionProjects();
+              return;
+            }
+            const claudeParts = agentDefs.filter((d) => !finished(d.key)).map((d) => `${d.label} → ${agentName(cfg[d.key])}`);
             if (!claudeParts.length) {
               toast("Chưa có phần nào giao cho agent — chọn agent cho ít nhất một phần trước.");
               await loadProductionProjects();
@@ -15104,7 +15438,26 @@
           } catch (err) { showError(err); }
         }));
         box.querySelectorAll("[data-part-redo]").forEach((btn) => btn.addEventListener("click", async () => {
-          try { await api(`/api/projects/${btn.dataset.project}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [btn.dataset.partRedo]: { status: "todo", note: "" } } }) }); toast("Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
+          const pid = btn.dataset.project, key = btn.dataset.partRedo;
+          const project = (ui.projects || []).find((p) => p.id === pid) || {};
+          const parts = parseProjectParts(project);
+          const configKey = { title: "metadata", tags: "metadata" }[key] || key;
+          const worker = workConfigFromParts(parts, kind)[configKey];
+          const name = { script: "Kịch bản", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", video: "Video" }[key];
+          if (key === "video" && kind === "affiliate" && clipModeFromParts(parts).enabled) {
+            toast('Video này làm theo từng clip: bấm "Từ chối" ở clip cần sửa, hoặc "Ghép lại" ở bảng Chia clip bên dưới.');
+            return;
+          }
+          if (name && isAgentValue(worker)) {
+            const note = key === "script" ? "\n\nCó kịch bản mới thì voice và video phải làm lại theo." : "\n\nBản cũ vẫn giữ tới khi có bản mới.";
+            if (!confirm(`Giao ${agentName(worker)} làm lại ${name}?${note}`)) return;
+            btn.disabled = true;
+            try { await api(`/api/projects/${pid}/parts/${key}/redo`, { method: "POST", body: "{}" }); toast(`Đã giao ${agentName(worker)} làm lại ${name}. Tiến độ hiện ở cột Trạng thái.`); }
+            catch (err) { showError(err); }
+            await loadProductionProjects();
+            return;
+          }
+          try { await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [key]: { status: "todo", note: "" } } }) }); toast(key === "illustrations" ? "Đã đặt lại phần này. Bấm 🤖 Giao việc cho agent để làm lại." : "Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
           catch (err) { showError(err); }
         }));
         box.querySelectorAll("[data-part-cancel]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -15324,12 +15677,12 @@
       function opsVChart(items, color) {
         if (!items.length) return "";
         const max = Math.max(...items.map((i) => i.value || 0), 1);
-        return `<div style="display:flex;align-items:flex-end;gap:6px;min-height:104px;margin-top:8px;">${items.map((i) => `<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;"><span class="tiny" style="font-weight:700;">${fmtNum(i.value)}</span><div title="${escapeHtml(i.label)}: ${fmtNum(i.value)}" style="width:72%;max-width:44px;background:${color};border-radius:4px 4px 0 0;height:${Math.max(5, Math.round(((i.value || 0) / max) * 62))}px;"></div><span class="tiny" style="opacity:.75;text-align:center;word-break:break-word;">${escapeHtml(i.label)}</span></div>`).join("")}</div>`;
+        return `<div style="display:flex;align-items:flex-end;gap:6px;min-height:104px;margin-top:8px;">${items.map((i) => `<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;"><span class="tiny" style="font-weight:700;">${fmtNum(i.value)}</span><div title="${escapeHtml(i.label)}: ${fmtNum(i.value)}" style="width:72%;max-width:44px;background:${color};border-radius:4px 4px 0 0;height:${i.value ? Math.max(5, Math.round((i.value / max) * 62)) : 0}px;"></div><span class="tiny" style="opacity:.75;text-align:center;word-break:break-word;">${escapeHtml(i.label)}</span></div>`).join("")}</div>`;
       }
       function opsHChart(items, color) {
         if (!items.length) return "";
         const max = Math.max(...items.map((i) => i.value || 0), 1);
-        return `<div class="field-stack" style="gap:6px;margin-top:8px;">${items.map((i) => `<div style="display:flex;align-items:center;gap:8px;"><span class="tiny" style="min-width:118px;">${escapeHtml(i.label)}</span><div style="flex:1;height:12px;background:rgba(127,127,127,.22);border-radius:6px;overflow:hidden;"><div style="height:100%;width:${Math.max(2, Math.round(((i.value || 0) / max) * 100))}%;background:${color};"></div></div><b class="tiny">${fmtNum(i.value)}</b></div>`).join("")}</div>`;
+        return `<div class="field-stack" style="gap:6px;margin-top:8px;">${items.map((i) => `<div style="display:flex;align-items:center;gap:8px;"><span class="tiny" style="min-width:118px;">${escapeHtml(i.label)}</span><div style="flex:1;height:12px;background:rgba(127,127,127,.22);border-radius:6px;overflow:hidden;"><div style="height:100%;width:${i.value ? Math.max(2, Math.round((i.value / max) * 100)) : 0}%;background:${i.color || color};"></div></div><b class="tiny">${fmtNum(i.value)}</b></div>`).join("")}</div>`;
       }
       function opsDonut(items) {
         const total = items.reduce((s, i) => s + (i.value || 0), 0);
@@ -15428,12 +15781,11 @@
 
         /* 🛒 AFF (xanh dương) — phễu SP theo trạng thái kho + tiến độ dự án */
         const aff = d.aff || {};
-        const byStatus = wh.byStatus || {};
-        const funnelSteps = ["Chưa tạo", "Đã tạo", "Chờ đăng", "Đã đăng"];
-        const funnel = funnelSteps.map((s) => ({ label: s, value: byStatus[s] || 0 }));
+        const stages = wh.stages || {};
+        const funnel = [["none", "Chưa có dự án", "#64748b"], ["doing", "Đang làm", "#f59e0b"], ["video", "Đã có video", "#16a34a"], ["posted", "Đã đăng", "#2563eb"]].map(([k, label, color]) => ({ label, color, value: stages[k] || 0 }));
         const funnelTotal = funnel.reduce((sum, i) => sum + i.value, 0);
         const affCompletedProjects = (aff.projectsByStatus && aff.projectsByStatus.completed) || 0;
-        const affHtml = `<span class="tiny">Dự án AFF mới trong kỳ: <b>${fmtNum(aff.projectsInRange || 0)}</b> · SP đã đăng: <b>${fmtNum(aff.productsPosted != null ? aff.productsPosted : (byStatus["Đã đăng"] || 0))}</b> · Dự án AFF hoàn thành: <b>${fmtNum(affCompletedProjects)}</b></span>`
+        const affHtml = `<span class="tiny">Dự án AFF mới trong kỳ: <b>${fmtNum(aff.projectsInRange || 0)}</b> · SP đã đăng: <b>${fmtNum(aff.productsPosted || 0)}</b> · Dự án AFF hoàn thành: <b>${fmtNum(affCompletedProjects)}</b></span>`
           + (funnelTotal ? opsHChart(funnel, "#2563eb") : noData);
 
         /* 🎙️ STORY / KỊCH BẢN YTB (hổ phách) — từ hàng đợi Sheet KichBanYTB */
@@ -15478,20 +15830,24 @@
         } else nicheHtml = noData;
 
         /* 📦 KHO & THAO TÁC SP (hồng) */
-        const ops = wh.operations || null;
-        let warehouseHtml = `<span class="tiny">Tổng SP trong kho: <b>${fmtNum(wh.total || 0)}</b> · SP mới trong kỳ: <b>${fmtNum(wh.newInRange || 0)}</b> · Chờ duyệt vào kho: <b>${fmtNum(wh.pending || 0)}</b></span>`;
-        const statusItems = Object.entries(byStatus).map(([k, v]) => ({ label: k, value: v }));
-        warehouseHtml += statusItems.length ? `<span class="tiny" style="font-weight:700;">Theo trạng thái kho</span>` + opsVChart(statusItems, "#db2777") : "";
-        if (ops) {
-          const opItems = [];
-          if (ops.withScript != null) {
-            opItems.push({ label: "Đã lên kịch bản", value: ops.withScript || 0 }, { label: "Chưa lên kịch bản", value: ops.withoutScript || 0 });
-          }
-          opItems.push({ label: "Đã tạo dự án", value: ops.withProject || 0 }, { label: "Chưa tạo dự án", value: ops.withoutProject || 0 });
-          warehouseHtml += `<span class="tiny" style="font-weight:700;">Phễu thao tác sản phẩm</span>` + opsHChart(opItems, "#db2777");
-          if (ops.withScript == null) warehouseHtml += '<span class="tiny">⚠️ Chưa đọc được Sheet — cần đồng bộ Google Sheet để có số kịch bản (script_text).</span>';
-        }
-        warehouseHtml += `<span class="tiny">✅ SP tạo thành công: <b>${fmtNum(aff.productsCompleted || 0)}</b> SP đã có video/trạng thái “Đã tạo” · <b>${fmtNum(affCompletedProjects)}</b> dự án AFF hoàn thành</span>`;
+        // Dòng tổng (chủ chốt 2026-12-18): Đã tạo + Chưa tạo = Tổng kho.
+        const made = (stages.video || 0) + (stages.posted || 0);
+        const notMade = (stages.none || 0) + (stages.doing || 0);
+        const totalBox = (label, value, color, hint) => `<div style="flex:1 1 160px;border:1px solid var(--line);border-left:4px solid ${color};border-radius:8px;padding:8px 12px;"><div class="tiny">${label}</div><div style="font-size:24px;font-weight:800;line-height:1.3;">${fmtNum(value)}</div><div class="tiny">${hint}</div></div>`;
+        const share = (n) => funnelTotal ? fmtPct((n / funnelTotal) * 100) : "0%";
+        let warehouseHtml = `<div style="display:flex;flex-wrap:wrap;gap:10px;">${totalBox("Tổng kho", wh.total || 0, "#db2777", `${fmtNum(wh.newInRange || 0)} mới trong kỳ · ${fmtNum(wh.pending || 0)} chờ duyệt vào kho`)}${totalBox("Đã tạo video", made, "#16a34a", `${share(made)} · gồm ${fmtNum(stages.posted || 0)} đã đăng`)}${totalBox("Chưa tạo video", notMade, "#64748b", `${share(notMade)} · gồm ${fmtNum(stages.doing || 0)} đang làm`)}</div>`;
+        warehouseHtml += `<span class="tiny" style="font-weight:700;">Chi tiết từng bước</span>` + (funnelTotal ? opsHChart(funnel, "#db2777") : noData);
+        warehouseHtml += wh.withScript != null
+          ? `<span class="tiny">✍️ Kịch bản: <b>${fmtNum(wh.withScript)}</b> SP đã có · <b>${fmtNum((wh.total || 0) - wh.withScript)}</b> SP chưa có</span>`
+          : '<span class="tiny">⚠️ Chưa đọc được Sheet — cần đồng bộ Google Sheet để có số kịch bản.</span>';
+        warehouseHtml += `<span class="tiny">🎬 Dự án AFF hoàn thành: <b>${fmtNum(affCompletedProjects)}</b></span>`;
+        let allProducts = state.products || [];
+        if ((wh.orphanProjects || []).length && !allProducts.length) { try { allProducts = (await api("/api/products")).products || []; } catch { /* ô chọn để trống */ } }
+        const warehouseProducts = allProducts.filter((p) => p.approval_state !== "pending");
+        warehouseHtml += (wh.orphanProjects || []).map((o) => `<div data-orphan="${escapeHtml(o.id)}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border:1px solid rgba(245,158,11,.5);border-radius:8px;">
+            <span class="tiny" style="flex:1 1 260px;">⚠️ Dự án <b>${escapeHtml(o.title)}</b> đang gắn với sản phẩm không còn trong kho. Chọn đúng sản phẩm để nối lại:</span>
+            <select data-orphan-product style="flex:2 1 260px;width:auto;min-width:0;"><option value="">— Chọn sản phẩm —</option>${warehouseProducts.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === o.suggestId ? "selected" : ""}>${escapeHtml(p.product_name)}</option>`).join("")}</select>
+            <button class="btn" type="button" data-orphan-link="${escapeHtml(o.id)}">Nối lại</button></div>`).join("");
         const failed = aff.failedProjects || [];
         warehouseHtml += failed.length
           ? `<span class="tiny" style="font-weight:700;color:#dc2626;">❌ SP / dự án lỗi (${failed.length}):</span>` + failed.map((f) => `<span class="tiny" style="color:#dc2626;">• ${escapeHtml(f.title || f.id)} — ${escapeHtml(f.error || "lỗi không rõ")}</span>`).join("")
@@ -15505,6 +15861,16 @@
           block("🧭 NGÁCH", "#16a34a", nicheHtml, true),
           block("📦 KHO & THAO TÁC SP", "#db2777", warehouseHtml, true),
         ].join("");
+        box.querySelectorAll("[data-orphan-link]").forEach((btn) => btn.addEventListener("click", async () => {
+          const productId = btn.parentElement.querySelector("[data-orphan-product]").value;
+          if (!productId) { toast("Chọn sản phẩm trước rồi bấm Nối lại."); return; }
+          btn.disabled = true;
+          try {
+            await api(`/api/projects/${btn.dataset.orphanLink}/link-product`, { method: "POST", body: JSON.stringify({ productId }) });
+            toast("Đã nối dự án vào sản phẩm.");
+            await loadOpsStats(true);
+          } catch (err) { btn.disabled = false; showError(err); }
+        }));
       }
 
       /* ---------- Bindings cho các mục VIP ---------- */
@@ -16646,8 +17012,9 @@
           window.clearTimeout(refreshTimer);
           refreshTimer = window.setTimeout(async () => {
             try {
-              await loadProducts().catch(() => {});
               await loadProjects().catch(() => {});
+              refreshProductionLive();
+              await loadProducts().catch(() => {});
               await loadContentQueue().catch(() => {});
               for (const kind of Object.keys(REQUEST_PENDING_LINES)) {
                 await renderRequestPendingLine(kind).catch(() => {});

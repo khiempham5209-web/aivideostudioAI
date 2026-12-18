@@ -21,6 +21,7 @@ import {
 } from "./storage/db.js";
 
 import { DEFAULT_STORY_RULES, motionSceneTarget } from "./story-visuals.js";
+import { productPhotoOrder } from "./product-photos.js";
 import { targetVoiceWords, voiceWordsPerSec } from "./voice-rate.js";
 
 export const ORDER_FORM = "AVS-LENH/v1";
@@ -54,7 +55,7 @@ const GENERAL_RULES = [
   "Làm đúng mọi quy tắc trong rules. Không tự đổi, không tự 'sáng tạo' ngoài quy tắc.",
   "Nộp đúng định dạng và đúng endpoint ghi trong deliverables. Kết quả phải là nội dung/file thật trong app — không báo Xong suông, không chỉ trả lời trong chat.",
   "Thiếu dữ liệu đầu vào hoặc không làm được: báo POST /api/bridge/projects/{projectId}/part-status { part, status:\"error\", note:\"<lý do cụ thể>\" } (hoặc đóng lệnh status:\"failed\" kèm resultNote) — KHÔNG đoán, không bịa dữ liệu.",
-  "Báo tiến độ khi làm lâu: part-status { part, status:\"doing\", progress (0-100), progressNote }.",
+  "Báo tiến độ để chủ thấy trên app: nhận việc xong gửi ngay POST /api/bridge/projects/{projectId}/part-status { part, status:\"doing\", progress: 5, progressNote:\"đã nhận\" }, rồi cập nhật progress (0-100) ở mỗi mốc thật, ít nhất 2 phút một lần. Lệnh clip_* không cần.",
 ];
 
 type StoryScene = ReturnType<typeof listScenes>[number];
@@ -224,6 +225,10 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
     imageUrl: product.image_url, priceReference: product.price_reference,
   } : { productName: payload.productName, keyPoints: payload.keyPoints, originalUrl: payload.originalUrl };
 
+  const photoOrder = mode === "affiliate" && projectId ? productPhotoOrder(projectId, parts, product) : null;
+  const photoRules = photoOrder?.rules ?? [];
+  if (photoOrder) productInputs.productPhotos = photoOrder.photos;
+
   switch (kind) {
     case "channel_reload":
       return { ...payload, order: finish({
@@ -260,7 +265,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
         task: { title: "Viết kịch bản video sản phẩm AFF", projectId: projectId || null, projectTitle, doOnly: ["Kịch bản chia cảnh cho dự án này"], doNot: ["Không làm thumbnail/tiêu đề/video (có lệnh riêng)"] },
-        rules: [...general, ...productRuleList, { source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) }],
+        rules: [...general, ...productRuleList, ...photoRules, { source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) }],
         inputs: { ...productInputs, platform: payload.platform, aspectRatio: aspect, durationSec, voiceSpeed, targetWords: targetVoiceWords(durationSec, voiceSpeed, voice), prompt: payload.prompt },
         deliverables: [partDeliverable("script", projectId, aspect, "affiliate")],
         after: { needsApproval: approvalParts(parts, ["script"]), close: CLOSE_GENERIC, closesItself: false, nextOrders: approvalParts(parts, ["script"]).length ? NEXT_AFTER_REVIEW : [], notes: [] },
@@ -273,7 +278,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       const assembleOnly = payload.assembleOnly === true;
       const rules = [...general];
       if (mode === "affiliate") {
-        rules.push(...productRuleList);
+        rules.push(...productRuleList, ...photoRules);
         if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
         rules.push({ source: "Nhân vật AFF", text: `Nhân vật: ${payload.character || "Ômaichi"}. Trang phục: ${String(payload.outfit || "").trim() ? `đúng ghi chú "${payload.outfit}"` : "tự chọn hợp sản phẩm/bối cảnh"}.` });
         if (assigned.includes("video")) rules.push({ source: "Video AFF", text: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh. Voice do exe tạo (giọng minan) rồi ghép — không tự tạo giọng khác." });
@@ -325,10 +330,10 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       const lock = (payload.lock && typeof payload.lock === "object" ? payload.lock : {}) as Dict;
       const clips = (Array.isArray(payload.clips) ? payload.clips : []) as Dict[];
       const which = targets.join(", ");
-      const rules = [...general, ...productRuleList,
-        { source: "Bộ khóa hình", text: `Dùng CHUNG cho mọi ${name}, không đổi: nhân vật ${lock.character}; trang phục: ${lock.outfit}; bối cảnh + ánh sáng: ${lock.setting}; sản phẩm ${lock.productName} đúng hình dáng, màu, logo như ảnh thật trong inputs.lock.productImages.` },
+      const rules = [...general, ...productRuleList, ...photoRules,
+        { source: "Bộ khóa hình", text: `Dùng CHUNG cho mọi ${name}, không đổi: nhân vật ${lock.character}; trang phục: ${lock.outfit}; bối cảnh + ánh sáng: ${lock.setting}; sản phẩm ${lock.productName} đúng hình dáng, màu, logo như ${photoOrder ? "ảnh chuẩn trong inputs.productPhotos" : "ảnh thật của sản phẩm"}.` },
         ...(slot === "frame" ? [
-          { source: "Khung hình", text: "Làm khung 1 trước rồi dùng chính khung 1 làm ảnh mẫu cho các khung sau. Mỗi khung là cảnh MỞ ĐẦU của clip cùng số, đúng lời đọc và mô tả hình của clip đó. Không chữ trong ảnh." },
+          { source: "Khung hình", text: "Làm khung 1 trước rồi dùng chính khung 1 làm ảnh mẫu nhân vật + bối cảnh cho các khung sau (sản phẩm vẫn theo ảnh chuẩn). Mỗi khung là cảnh MỞ ĐẦU của clip cùng số, đúng lời đọc và mô tả hình của clip đó. Không chữ trong ảnh." },
           { source: "Khung hình", text: "continuesPrevious = true: khung này là điểm KẾT của clip trước (cùng góc máy, hành động đi tiếp). false: đổi góc máy hoặc cảnh, vẫn giữ nguyên bộ khóa hình." },
         ] : [
           { source: "Clip", text: "Tạo mỗi clip TỪ khung hình đã duyệt cùng số (image-to-video, frameAssetId). Không tạo clip chỉ từ chữ. Công cụ không nhận ảnh mở đầu thì đóng lệnh status failed và ghi rõ." },
@@ -348,6 +353,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         inputs: {
           ...(kind === "clip_revise" ? { reason: payload.reason } : {}),
           aspectRatio: aspect, size: aspect === "16:9" ? "1920×1080" : aspect === "1:1" ? "1080×1080" : "1080×1920",
+          ...(photoOrder ? { productPhotos: photoOrder.photos } : {}),
           lock, totalSec: payload.totalSec, clips,
           files: `Tải file theo id: GET /api/bridge/projects/${projectId}/assets/<assetId>/download → { url }`,
         },
@@ -370,22 +376,31 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
     case "part_cancelled": {
       const part = String(payload.part || "");
       const label = PART_LABEL[part] || part;
-      const rules = [...general, ...(mode === "affiliate" ? productRuleList : storyRuleList)];
+      const rules = [...general, ...(mode === "affiliate" ? [...productRuleList, ...photoRules] : storyRuleList)];
+      const photoInputs = photoOrder && kind !== "part_cancelled" ? { productPhotos: photoOrder.photos } : {};
       if (mode === "content" && part === "illustrations") rules.push(visualRule);
-      if (kind === "part_revise") rules.unshift({ source: "Lệnh sửa", text: `CHỈ sửa đúng lý do của chủ: "${payload.reason}". Giữ nguyên mọi phần khác của bản cũ (inputs.previousText / previousFiles).` });
+      const redo = payload.redo === true;
+      if (redo) rules.unshift({ source: "Làm lại", text: "Chủ muốn một bản MỚI của phần này: làm từ đầu theo kịch bản và quy tắc, khác rõ với bản cũ (inputs.previousText / previousFiles). Không đụng phần khác của dự án." });
+      if (redo && part === "script") rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
+      const redoInputs: Dict = redo ? {
+        ...(mode === "affiliate" ? productInputs : {}), targetDurationSec: durationSec, style: payload.style || parts.style, prompt: project?.topic,
+        ...(part === "thumbnail" ? { thumbnailSize: thumbnailSize(aspect), currentTitle: parts.finalTitle } : {}),
+        ...(part === "script" ? { targetWords: targetVoiceWords(durationSec, voiceSpeed, voice) } : { scenes: sceneInputs(listScenes(projectId)) }),
+      } : {};
+      if (kind === "part_revise" && !redo) rules.unshift({ source: "Lệnh sửa", text: `CHỈ sửa đúng lý do của chủ: "${payload.reason}". Giữ nguyên mọi phần khác của bản cũ (inputs.previousText / previousFiles).` });
       const deliverables = kind === "part_cancelled" ? [] : [partDeliverable(part, projectId, aspect, mode)];
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
         task: {
-          title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : `Chủ HỦY ${label} — dừng ngay`,
+          title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : redo ? `Làm lại ${label}` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : `Chủ HỦY ${label} — dừng ngay`,
           projectId: projectId || null, projectTitle,
           doOnly: kind === "part_cancelled" ? [`Dừng mọi việc của phần ${label}`] : [label],
           doNot: kind === "part_cancelled" ? ["Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
         },
         rules,
         inputs: kind === "part_revise"
-          ? { reason: payload.reason, round: payload.round, previousText: payload.previousText, previousFiles: payload.previousFiles, aspectRatio: aspect }
-          : { aspectRatio: aspect },
+          ? { ...redoInputs, reason: payload.reason, round: payload.round, previousText: payload.previousText, previousFiles: payload.previousFiles, aspectRatio: aspect, ...photoInputs }
+          : { aspectRatio: aspect, ...photoInputs },
         deliverables,
         after: {
           needsApproval: kind === "part_revise" ? [part] : [],

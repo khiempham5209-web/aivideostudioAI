@@ -11,7 +11,7 @@
 // then points its own BrowserWindow at the resulting local server. All the
 // port/config/auto-sync/edge-tts-setup logic stays in one place.
 
-const { app, BrowserWindow, Tray, Menu } = require("electron");
+const { app, BrowserWindow, Tray, Menu, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { existsSync, readFileSync, mkdirSync, openSync, appendFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -168,6 +168,14 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  // Links marked target="trinh-duyet" (shop pages) open in the owner's own
+  // browser, where they are signed in. Everything else opens as before.
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName !== "trinh-duyet" || !/^https?:\/\//i.test(url)) return { action: "allow" };
+    void shell.openExternal(url);
+    return { action: "deny" };
   });
 
   // Matches the real app's own branding (same gradient logo, same dark

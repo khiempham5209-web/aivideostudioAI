@@ -115,6 +115,9 @@ import {
   listTracks,
   moveScene,
   replaceProjectScenes,
+  linkProjectToProduct,
+  listProjectsWithPartsDoing,
+  listProjectsOfUnmadeProducts,
   splitClip,
   updateClip,
   updateScene,
@@ -194,7 +197,9 @@ import {
   saveNeonApiConfig,
   fetchNeonUsage,
 } from "./storage/db.js";
+import { clearOrderUnpicked, notifyOrderUnpicked, orderUnpickedNotified, updateClaudeRequestPayload } from "./storage/db.js";
 import { buildAgentOrder, storyLengthSec } from "./agent-order.js";
+import { MAX_PRODUCT_PHOTOS, PRODUCT_PHOTO_ROLES, productPhotosOf, setPhotoRole, warehousePhotos } from "./product-photos.js";
 import { DEFAULT_STORY_RULES, checkSceneVisual, motionSceneTarget, sceneNumberOf, storyVisualState, type StoryVisualState } from "./story-visuals.js";
 
 /** The order in its fixed form, addressed to the agent it is for.
@@ -2661,6 +2666,28 @@ async function syncCompletedVideoToProduct(ownerEmail: string, productId: string
   }
 }
 
+/** Hàng Video của dự án đã Xong mà kho còn ghi "Chưa tạo" → Đã tạo. Video
+ *  ghép từ clip nhỏ hoặc do agent nộp không đi qua bước render của app nên
+ *  không tự báo về kho. Mỗi file chỉ báo một lần: chủ tự đặt lại "Chưa tạo"
+ *  thì app không lật lại. */
+function markProductMade(projectId: string): boolean {
+  const project = getProject(projectId);
+  if (!project?.product_id || project.mode !== "affiliate") return false;
+  const product = getProduct(project.owner_email, project.product_id);
+  if (!product || product.approval_state !== "main" || !["", "Chưa tạo"].includes((product.status ?? "").trim())) return false;
+  const parts = readProjectParts(project);
+  const video = (parts.video && typeof parts.video === "object" ? parts.video : {}) as { status?: string; files?: Array<{ filePath?: string }> };
+  const file = video.files?.[0]?.filePath;
+  if (video.status !== "done" || !file || parts.productMadeBy === file) return false;
+  parts.productMadeBy = file;
+  updateProjectParts(projectId, JSON.stringify(parts));
+  void syncCompletedVideoToProduct(project.owner_email, product.id, file).then(() => {
+    invalidateStatsCache(project.owner_email);
+    emitDesktopDataChanged();
+  });
+  return true;
+}
+
 async function generateProjectScript(project: NonNullable<ReturnType<typeof getProject>>, aiProvider?: "gemini" | "openai") {
   try {
     const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
@@ -3391,7 +3418,6 @@ function fileClipOrder(project: ProjectRecord, parts: Record<string, unknown>, p
     pl.slot === slot && Array.isArray(pl.targets) && (pl.targets as number[]).every((n) => targets.includes(n)));
   const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
   const cc = (parts.characterConfig && typeof parts.characterConfig === "object" ? parts.characterConfig : {}) as Record<string, unknown>;
-  const productImages = [product?.image_url ?? "", ...String(product?.media_urls ?? "").split(/[\s,"[\]]+/)].filter((u) => /^https?:/.test(u));
   createClaudeRequest({
     ownerEmail: project.owner_email,
     kind: reason ? "clip_revise" : slot === "frame" ? "clip_frames" : "clip_videos",
@@ -3404,7 +3430,7 @@ function fileClipOrder(project: ProjectRecord, parts: Record<string, unknown>, p
         outfit: (typeof cc.outfit === "string" && cc.outfit.trim()) || "chọn MỘT bộ hợp sản phẩm ở khung 1 rồi giữ nguyên cho mọi khung và clip",
         setting: clipModeOf(parts).setting || "chọn MỘT bối cảnh + ánh sáng ở khung 1 rồi giữ nguyên",
         productName: product?.product_name || project.title || "",
-        productImages: [...new Set(productImages)].slice(0, 6),
+        productImages: warehousePhotos(product),
       },
       clips: plan.items.map((item) => ({
         n: item.n, startSec: item.start, endSec: item.end, durationSec: item.durationSec,
@@ -3540,7 +3566,7 @@ function assembleClipPlanIfReady(projectId: string) {
   })();
 }
 
-async function removeClipFile(file: ClipFile | undefined) {
+async function removeClipFile(file: { assetId?: string } | undefined) {
   if (!file?.assetId) return;
   const deleted = deleteAsset(file.assetId);
   if (!deleted) return;
@@ -3635,6 +3661,77 @@ async function handleClipUpload(req: IncomingMessage, res: ServerResponse, proje
   emitNotificationsChanged();
   await removeClipFile(oldFile);
   sendJson(res, 201, { ok: true, project: updated, n, slot, status: "review", stillMissing: plan.items.filter((i) => i[slot].status === "doing").map((i) => i.n) });
+}
+
+/** Ảnh sản phẩm của dự án AFF: POST ?fileName= (bytes ảnh) thêm một ảnh,
+ *  PATCH { assetId, role } đổi loại (assetId "" + main = dùng ảnh trong kho),
+ *  DELETE ?assetId= gỡ ảnh. */
+async function handleProductPhotos(req: IncomingMessage, res: ServerResponse, projectId: string, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const own = () => getUserProject(user.email, projectId);
+  const save = (change: (photos: ReturnType<typeof productPhotosOf>) => ReturnType<typeof productPhotosOf>) => {
+    const fresh = own();
+    if (!fresh) return undefined;
+    const parts = readProjectParts(fresh);
+    parts.productPhotos = change(productPhotosOf(parts));
+    const updated = updateProjectParts(projectId, JSON.stringify(parts));
+    emitDesktopDataChanged();
+    return updated;
+  };
+  const project = own();
+  if (!project || project.mode !== "affiliate") { sendJson(res, 404, { error: "Không tìm thấy dự án AFF này." }); return; }
+  if (req.method === "PATCH") {
+    const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+    const assetId = typeof body.assetId === "string" ? body.assetId : "";
+    const role = String(body.role ?? "");
+    if (!PRODUCT_PHOTO_ROLES[role] || (!assetId && role !== "main")) { sendJson(res, 400, { error: "Loại ảnh không hợp lệ." }); return; }
+    sendJson(res, 200, { ok: true, project: save((photos) => setPhotoRole(photos, assetId, role)) });
+    return;
+  }
+  if (req.method === "DELETE") {
+    const gone = productPhotosOf(readProjectParts(project)).find((p) => p.assetId === url.searchParams.get("assetId"));
+    if (!gone) { sendJson(res, 404, { error: "Ảnh này không còn trong dự án." }); return; }
+    const updated = save((photos) => photos.filter((p) => p.assetId !== gone.assetId));
+    await removeClipFile(gone);
+    sendJson(res, 200, { ok: true, project: updated });
+    return;
+  }
+  const full = () => productPhotosOf(readProjectParts(own() ?? project)).length >= MAX_PRODUCT_PHOTOS;
+  const tooMany = `Mỗi dự án tối đa ${MAX_PRODUCT_PHOTOS} ảnh sản phẩm. Gỡ bớt ảnh rồi thêm.`;
+  if (full()) { sendJson(res, 409, { error: tooMany }); return; }
+  const mimeType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  const ext = ({ "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" } as Record<string, string>)[mimeType];
+  if (!ext) { sendJson(res, 415, { error: "Chỉ nhận ảnh PNG, JPG hoặc WEBP." }); return; }
+  let buffer: Buffer;
+  try { buffer = await readRawBody(req, 15 * 1024 * 1024); }
+  catch { sendJson(res, 413, { error: "Ảnh quá lớn (tối đa 15MB)." }); return; }
+  const assetName = `${(sanitizeFileName((url.searchParams.get("fileName") ?? "").trim()) || "anh-san-pham").replace(/\.[a-z0-9]+$/i, "").slice(0, 60) || "anh-san-pham"}${ext}`;
+  // Tên lưu riêng cho từng ảnh: ảnh dán từ clipboard luôn trùng tên.
+  const storedName = `${randomBytes(5).toString("hex")}-${assetName}`;
+  const dir = resolve(STORAGE_DIR, projectId, "product-photo");
+  const localFile = join(dir, storedName);
+  await mkdir(dir, { recursive: true });
+  await writeFile(localFile, buffer);
+  const media = await probeMedia(localFile);
+  if (!media) { await rm(localFile, { force: true }); sendJson(res, 422, { error: "File này không mở được như một ảnh." }); return; }
+  if (Math.min(media.width, media.height) < 300) { await rm(localFile, { force: true }); sendJson(res, 422, { error: `Ảnh nhỏ quá (${media.width}×${media.height}). Cần cạnh ngắn từ 300 để agent thấy rõ sản phẩm.` }); return; }
+  let storedPath = localFile;
+  if (isR2Configured()) {
+    try { storedPath = await uploadBufferToR2(buffer, r2Key(project.owner_email, projectId, "product-photo", storedName), mimeType); }
+    finally { await rm(localFile, { force: true }); }
+  }
+  if (!own() || full()) {
+    await (storedPath.startsWith("r2://") ? deleteR2Object(storedPath).catch(() => {}) : rm(storedPath, { force: true }));
+    sendJson(res, 409, { error: own() ? tooMany : "Dự án không còn." });
+    return;
+  }
+  const asset = createAsset({
+    projectId, type: "image", fileName: assetName, mimeType, filePath: storedPath,
+    localPath: storedPath.startsWith("r2://") ? null : storedPath, fileSize: buffer.length, category: "product-photo", storageClass: "project_asset",
+  });
+  const updated = save((photos) => [...photos, { assetId: asset.id, fileName: assetName, mimeType, filePath: storedPath, role: "angle", addedAt: new Date().toISOString() }]);
+  sendJson(res, 201, { ok: true, project: updated, assetId: asset.id });
 }
 
 /** POST /api/projects/:id/clips/review { action, slot, n | "all", reason }
@@ -3817,12 +3914,14 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
   }
 }
 
-/** Projects that count as "the same one": same mode and either the same name
- *  or the same Sheet row. */
-function findSameProjects(ownerEmail: string, wanted: { name: string; mode: string; row?: number }): ProjectRecord[] {
+/** Projects that count as "the same one": same mode and either the same name,
+ *  the same Sheet row or (AFF) the same product: the agent's script renames a
+ *  project, so the name alone misses a second one for one product. */
+function findSameProjects(ownerEmail: string, wanted: { name: string; mode: string; row?: number; productId?: string | null }): ProjectRecord[] {
   return listProjects(ownerEmail).filter((p) =>
     p.mode === wanted.mode
     && ((wanted.row && p.content_queue_row === wanted.row)
+      || (wanted.mode === "affiliate" && wanted.productId && p.product_id === wanted.productId)
       || sameProjectName(p.title === "Untitled video" ? p.topic : p.title, wanted.name)));
 }
 
@@ -3839,7 +3938,7 @@ function sendDuplicateProject(res: ServerResponse, name: string, same: ProjectRe
 }
 
 /** Number of each project among those made from the same content (same Sheet
- *  row or same name), oldest first: 1 of 2, 2 of 2. Only a label: the title
+ *  row, same name or, for AFF, same product), oldest first: 1 of 2, 2 of 2. Only a label: the title
  *  stays clean for posts and files. */
 function projectCopyNumbers(projects: ProjectRecord[]): Map<string, { no: number; total: number }> {
   const byKey = new Map<string, ProjectRecord[]>();
@@ -3848,6 +3947,7 @@ function projectCopyNumbers(projects: ProjectRecord[]): Map<string, { no: number
     const name = ((p.title === "Untitled video" ? p.topic : p.title) || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
     const keys = [`${p.mode}|name|${name}`];
     if (p.content_queue_row) keys.push(`${p.mode}|row|${p.content_queue_row}`);
+    if (p.mode === "affiliate" && p.product_id) keys.push(`${p.mode}|product|${p.product_id}`);
     let group = keys.map((k) => byKey.get(k)).find(Boolean);
     if (!group) groups.push(group = []);
     group.push(p);
@@ -3905,6 +4005,7 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     const name = body.projectName?.trim() || prompt;
     const same = findSameProjects(user.email, {
       name,
+      productId,
       mode: mode ?? (productId ? "affiliate" : "content"),
       row: Number.isFinite(contentQueueRowNum) && contentQueueRowNum > 0 ? contentQueueRowNum : undefined,
     });
@@ -4044,6 +4145,10 @@ async function handleGenerateProjectScript(req: IncomingMessage, res: ServerResp
   updateProject(projectId, { status: "generating_script", error_message: null });
   const generated = await generateProjectScript(project, aiProvider);
   replaceProjectScenes(projectId, generated.script.scenes);
+  {
+    const parts = safeParseJson(getProject(projectId)?.parts_json ?? "{}") as Record<string, unknown>;
+    updateProjectParts(projectId, JSON.stringify({ ...parts, scriptBy: { who: "app", at: new Date().toISOString() } }));
+  }
   if (project.product_id) {
     const product = getProduct(user.email, project.product_id);
     if (product?.image_url || product?.media_urls) {
@@ -4241,6 +4346,10 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     let parts: Record<string, unknown> = {};
     try { parts = fresh?.parts_json ? JSON.parse(fresh.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
     parts.source = "content-queue";
+    // Lệnh viết kịch bản ghi lại dòng Sheet đã nộp → biết agent nào viết.
+    const order = listClaudeRequests(ownerEmail, "story_key").find((r) => r.status === "done" && new RegExp(`dòng ${row}(?!\\d)`).test(r.result_note ?? ""));
+    const writer = order ? (safeParseJson(order.payload_json) as Record<string, unknown>).agentId ?? "Muse" : "sheet";
+    parts.scriptBy = { who: writer, at: new Date().toISOString() };
     if (item.phongCach?.trim()) parts.style = item.phongCach.trim();
     if (item.doDai?.trim()) parts.suggestedDuration = item.doDai.trim();
     parts.durationSource = suggested.source;
@@ -4360,9 +4469,78 @@ async function handleApproveProjectPart(req: IncomingMessage, res: ServerRespons
     updatedAt: now,
   };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  if (part === "video") markProductMade(projectId);
   emitDesktopDataChanged();
   invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true, project: updated, part, status: (parts[part] as Record<string, unknown>).status, requestId });
+}
+
+/** Tiến độ của lần làm trước không được dính sang lần mới. */
+const NO_PROGRESS = { progress: null, progressNote: null, doneCount: null, totalCount: null, etaSec: null };
+const REDO_PARTS = ["script", "thumbnail", "title", "tags", "video"];
+
+/** POST /api/projects/:id/parts/:part/redo — nút ↻ (chủ chốt 2026-12-18):
+ *  giao agent làm lại đúng phần này ngay, không cần bấm thêm "Giao việc".
+ *  Bản cũ giữ tới khi có bản mới. */
+async function handleRedoProjectPart(req: IncomingMessage, res: ServerResponse, projectId: string, part: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects", "claude_requests"] }).catch((error) => console.error("Redo merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const parts = readProjectParts(project);
+  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  if (!REDO_PARTS.includes(part) || (part === "video" && clipModeOf(parts).enabled)) { sendJson(res, 400, { error: "Phần này không giao làm lại kiểu này được." }); return; }
+  const worker = sanitizeWorkConfig(parts.workConfig, project.mode)[APPROVAL_KEY_OF_PART[part]];
+  if (!isAgentValue(worker)) { sendJson(res, 409, { error: "Phần này chưa giao cho agent nào. Chọn agent trong Sửa cài đặt trước." }); return; }
+  if (part !== "script" && !listScenes(projectId).length) { sendJson(res, 409, { error: "Chưa có kịch bản. Làm kịch bản trước." }); return; }
+  const blocked = assertAgentUsable(user.email, worker) ?? (isOtherAgent(worker) ? newOrdersBlocked() : null);
+  if (blocked) { sendJson(res, 409, { error: blocked }); return; }
+  if (prev.status === "doing" && openOrderOfPart(prev)) { sendJson(res, 409, { error: `${agentName(prev.provider)} đang có lệnh làm phần này rồi.` }); return; }
+  for (const r of listPendingClaudeRequests()) {
+    if (r.kind !== "part_revise" && r.kind !== "part_approved") continue;
+    const pl = safeParseJson(r.payload_json) as Record<string, unknown>;
+    if (pl.projectId === projectId && pl.part === part) updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh làm lại." });
+  }
+  const request = createClaudeRequest({
+    ownerEmail: user.email, kind: "part_revise",
+    payload: {
+      ...agentIdOf(worker), projectId, part, redo: true,
+      projectTitle: project.title || project.topic || "",
+      reason: "Chủ muốn một bản mới cho phần này.",
+      previousText: typeof prev.text === "string" ? prev.text.slice(0, 20000) : "",
+      previousFiles: Array.isArray(prev.files) ? (prev.files as Array<Record<string, unknown>>).map((f) => ({ assetId: f.assetId, fileName: f.fileName })) : [],
+      round: (typeof prev.revisionCount === "number" ? prev.revisionCount : 0) + 1,
+    },
+  });
+  const now = new Date().toISOString();
+  parts[part] = { ...prev, ...NO_PROGRESS, status: "doing", provider: worker, note: `Đã giao ${agentName(worker)} làm lại`, approvedAt: null, requestId: request.id, revisionRequestId: request.id, redoAt: now, updatedAt: request.created_at };
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  invalidateStatsCache(user.email);
+  sendJson(res, 200, { ok: true, project: updated, part, requestId: request.id, worker: agentName(worker) });
+}
+
+/** Lệnh đang mở mới nhất của một phần việc. */
+function openOrderOfPart(rec: Record<string, unknown>) {
+  return [rec.revisionRequestId, rec.approvedRequestId, rec.requestId]
+    .flatMap((id) => (typeof id === "string" ? getClaudeRequest(id) ?? [] : []))
+    .filter((r) => r.status === "pending")
+    .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
+}
+/** Phần đang xử lý → lệnh giao lúc nào, agent nhận lúc nào (cho dòng tiến độ). */
+function partOrdersOf(project: ProjectRecord) {
+  const out: Record<string, { at: string; pickedAt: string | null }> = {};
+  if (!project.parts_json?.includes('"status":"doing"')) return out;
+  const parts = readProjectParts(project);
+  for (const key of PROJECT_PART_KEYS) {
+    const rec = (parts[key] && typeof parts[key] === "object" ? parts[key] : {}) as Record<string, unknown>;
+    const order = rec.status === "doing" ? openOrderOfPart(rec) : undefined;
+    if (!order) continue;
+    const payload = safeParseJson(order.payload_json) as Record<string, unknown>;
+    out[key] = { at: String(payload.assignedAt ?? order.created_at), pickedAt: typeof payload.pickedAt === "string" ? payload.pickedAt : null };
+  }
+  return out;
 }
 
 /** POST /api/projects/:id/parts/:part/reject { reason } — chủ bấm ❌ Từ
@@ -4415,6 +4593,7 @@ async function handleRejectProjectPart(req: IncomingMessage, res: ServerResponse
   }
   parts[part] = {
     ...prev,
+    ...NO_PROGRESS,
     status: byAgent ? "doing" : "todo",
     note: byAgent ? `Bị từ chối — agent đang sửa: ${reason}` : `Bị từ chối: ${reason}`,
     approvedAt: null,
@@ -6307,6 +6486,16 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
   // đọc theo nghĩa này); tên thật nằm ở payload.agentId / agentName.
   const workConfig = kind === "story_production" ? sanitizeWorkConfig(requestPayload.parts ?? (targetProject ? readProjectParts(targetProject).workConfig : undefined), targetProject?.mode) : {};
   if (splitsClips) workConfig.video = "off";
+  // Giao việc chỉ gửi phần còn thiếu: phần đã Xong hoặc đang Chờ duyệt giữ
+  // nguyên, muốn làm lại thì bấm ↻ ở phần đó trước.
+  const partsNow = targetProject ? readProjectParts(targetProject) : {};
+  const settled = (key: string) => ["done", "review"].includes(String((partsNow[key] as { status?: string } | undefined)?.status));
+  const finished = kind === "story_production" ? Object.keys(workConfig).filter((key) => isAgentValue(workConfig[key]) && (key === "metadata" ? ["title", "tags"] : [key]).every(settled)) : [];
+  for (const key of finished) workConfig[key] = "off";
+  if (finished.length && !Object.values(workConfig).some(isAgentValue)) {
+    sendJson(res, 409, { error: "Các phần giao cho agent đã Xong hoặc đang Chờ duyệt. Muốn làm lại phần nào thì bấm ↻ ở phần đó rồi giao việc." });
+    return;
+  }
   const workers = kind === "story_production"
     ? [...new Set(Object.values(workConfig).filter(isAgentValue))]
     : [kind !== "channel_reload" && isOtherAgent(requestPayload.agentId) ? requestPayload.agentId : "Muse"];
@@ -6327,7 +6516,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
       (r) =>
         r.status === "pending" &&
         nowMs - Date.parse(r.created_at) < 60_000 &&
-        canonicalJsonKey((({ order: _o, agentName: _n, ...stored }) => stored)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
+        canonicalJsonKey((({ order: _o, agentName: _n, pickedAt: _p, assignedAt: _t, ...stored }) => stored)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
     );
     if (dupe) { deduped = true; return { worker, request: dupe }; }
     return { worker, request: createClaudeRequest({ ownerEmail: user.email, kind: kind as typeof CLAUDE_REQUEST_KINDS[number], payload }) };
@@ -6371,8 +6560,9 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
         if (!job) return;
         const waits = configKey !== "script" && isAgentValue(workConfig.script) && workConfig.script !== job.worker;
         for (const key of keys) {
+          if (settled(key)) continue;
           parts[key] = {
-            ...((parts[key] as object) ?? {}), status: "doing", provider: job.worker, requestId: job.request.id, approvedAt: null,
+            ...((parts[key] as object) ?? {}), ...NO_PROGRESS, status: "doing", provider: job.worker, requestId: job.request.id, approvedAt: null,
             note: waits ? `Giao ${agentName(job.worker)}, chờ kịch bản xong` : `Đã giao ${agentName(job.worker)}, đang xử lý`, updatedAt: new Date().toISOString(),
           };
         }
@@ -6720,24 +6910,35 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
     storyQueue = { total: rows.length, withScript: rows.filter((r) => r.hasScript).length, byStatus, byStyle };
   } catch { storyQueue = null; }
 
-  // Warehouse operations coverage: script coverage is counted from the Sheet
-  // itself (script_text column Q); failure → nulls so the UI can ask for a
-  // Sheet sync instead of printing zeros. Project coverage is app-side:
-  // main-warehouse products that do / don't have a project pointing at them.
-  let opsWithScript: number | null = null;
-  let opsWithoutScript: number | null = null;
+  // Mỗi sản phẩm trong kho nằm đúng 1 bước, nên 4 số cộng lại bằng tổng
+  // kho (chủ chốt 2026-12-18). "Đã có video" tính cả dự án đã xuất xong,
+  // không chỉ dựa vào cột trạng thái.
+  const projectsOfProduct = new Map<string, typeof projects>();
+  for (const p of projects) if (p.product_id) projectsOfProduct.set(p.product_id, [...(projectsOfProduct.get(p.product_id) ?? []), p]);
+  const stages = { none: 0, doing: 0, video: 0, posted: 0 };
+  for (const p of mainProducts) {
+    const own = projectsOfProduct.get(p.id) ?? [];
+    if (p.tiktok_post_url || p.status === "Đã đăng") stages.posted++;
+    else if (p.video_file || p.status === "Đã tạo" || p.status === "Chờ đăng" || own.some((x) => x.status === "completed")) stages.video++;
+    else if (own.length || p.status === "Cần sửa") stages.doing++;
+    else stages.none++;
+  }
+  // Kịch bản: đếm theo sản phẩm trong kho (không đếm dòng Sheet) — có ở
+  // cột script_text hoặc dự án của nó đã có cảnh. Không đọc được Sheet →
+  // null để giao diện báo cần đồng bộ thay vì in số 0.
+  let withScript: number | null = null;
   try {
-    const sheetProducts = await fetchProductsFromSheet();
-    opsWithScript = sheetProducts.filter((p) => (p.script_text || "").trim()).length;
-    opsWithoutScript = sheetProducts.length - opsWithScript;
-  } catch { opsWithScript = null; opsWithoutScript = null; }
-  const projectProductIds = new Set(projects.filter((p) => p.product_id).map((p) => p.product_id as string));
-  const warehouseOperations = {
-    withScript: opsWithScript,
-    withoutScript: opsWithoutScript,
-    withProject: mainProducts.filter((p) => projectProductIds.has(p.id)).length,
-    withoutProject: mainProducts.filter((p) => !projectProductIds.has(p.id)).length,
-  };
+    const scripted = new Set((await fetchProductsFromSheet()).filter((r) => (r.script_text || "").trim()).map((r) => String(r.item_id ?? "").trim()));
+    withScript = mainProducts.filter((p) => scripted.has(p.item_id) || (projectsOfProduct.get(p.id) ?? []).some((x) => listScenes(x.id).length)).length;
+  } catch { withScript = null; }
+  // Dự án trỏ tới sản phẩm đã bị xóa/đổi mã: gợi ý sản phẩm gần tên nhất.
+  const productIds = new Set(products.map((p) => p.id));
+  const words = (text: string) => new Set(text.toLowerCase().normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 || /\d/.test(w)));
+  const orphanProjects = projects.filter((p) => p.product_id && !productIds.has(p.product_id)).map((p) => {
+    const title = words(p.title || p.topic || "");
+    const best = mainProducts.map((x) => ({ id: x.id, hit: [...words(x.product_name)].filter((w) => title.has(w)).length })).sort((x, y) => y.hit - x.hit)[0];
+    return { id: p.id, title: p.title || p.topic || "Dự án", suggestId: best && best.hit >= 3 ? best.id : null };
+  });
 
   return {
     ok: true,
@@ -6747,8 +6948,8 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
       projectsInRange: affProjects.filter((p) => inRange(p.created_at)).length,
       projectsByStatus: countBy(affProjects),
       failedProjects: affProjects.filter((p) => p.status === "failed" || p.error_message).map((p) => ({ id: p.id, title: p.title, error: p.error_message })),
-      productsCompleted: mainProducts.filter((p) => p.status === "Đã tạo").length,
-      productsPosted: mainProducts.filter((p) => p.tiktok_post_url).length,
+      productsCompleted: stages.video + stages.posted,
+      productsPosted: stages.posted,
     },
     story: {
       projectsInRange: storyProjects.filter((p) => inRange(p.created_at)).length,
@@ -6765,8 +6966,9 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
       total: mainProducts.length,
       pending: pendingProducts.length,
       newInRange: mainProducts.filter((p) => inRange(p.created_at)).length,
-      byStatus: countBy(mainProducts),
-      operations: warehouseOperations,
+      stages,
+      withScript,
+      orphanProjects,
     },
   };
 }
@@ -6803,6 +7005,25 @@ function precomputeOtherOpsRanges(ownerEmail: string, exceptRange: string) {
   }
 }
 
+/** Nối lại dự án vào đúng sản phẩm khi sản phẩm cũ đã bị xóa/đổi mã. */
+async function handleLinkProjectProduct(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const product = typeof body.productId === "string" ? getProduct(user.email, body.productId) : undefined;
+  if (!product || product.approval_state === "pending") { sendJson(res, 400, { error: "Chọn một sản phẩm đang có trong kho." }); return; }
+  if (project.product_id && getProduct(user.email, project.product_id)) { sendJson(res, 409, { error: "Dự án này đã gắn với một sản phẩm trong kho rồi." }); return; }
+  const updated = linkProjectToProduct(projectId, product.id);
+  if (project.status === "completed" && project.output_path && product.status === "Chưa tạo") {
+    await syncCompletedVideoToProduct(user.email, product.id, project.output_path);
+  }
+  invalidateStatsCache(user.email);
+  emitDesktopDataChanged();
+  sendJson(res, 200, { ok: true, project: updated, product: getProduct(user.email, product.id) });
+}
+
 async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -6830,6 +7051,8 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
       try {
         const parsed: unknown = JSON.parse(cached.payload);
         if (parsed && typeof parsed === "object") payload = parsed as Record<string, unknown>;
+        // Số lưu từ bản cũ chưa có 4 bước → tính lại.
+        if (payload && !(payload.warehouse as { stages?: unknown } | undefined)?.stages) payload = null;
       } catch { payload = null; }
       if (payload) {
         // Serve the stored numbers immediately; if they are older than the
@@ -6870,6 +7093,11 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
     const script = project ? readProjectParts(project).script as Record<string, unknown> | undefined : undefined;
     // Someone else writes the script: this order shows up once it is settled.
     if (payload.waitForScript === true && script?.status !== "done" && !script?.approvedAt) continue;
+    if (!payload.pickedAt) {
+      payload.pickedAt = new Date().toISOString();
+      updateClaudeRequestPayload(r.id, payload);
+      clearOrderUnpicked(r.owner_email, r.id, caller);
+    }
     const order = payload.order as { instruction?: string; inputs?: Record<string, unknown> } | undefined;
     if (project && r.kind === "story_production" && order?.instruction && (payload.parts as Record<string, unknown> | undefined)?.script !== "Muse") {
       const scenes = listScenes(project.id).map((s, i) => ({ n: i + 1, voiceText: s.voice_text, visual: s.visual_query ?? undefined }));
@@ -6881,6 +7109,131 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
     requests.push({ ...r, payload_json: JSON.stringify(payload).split("<id lệnh>").join(r.id) });
   }
   sendJson(res, 200, { ok: true, agent: agentName(caller), requests });
+}
+
+/* ===== Lệnh không ai nhận (chủ chốt 2026-12-18) =====
+ * Agent lấy lệnh ở GET /api/bridge/requests thì lệnh được ghi pickedAt. Quá
+ * 5 phút chưa có mốc đó: báo chuông, kèm nút giao cho agent khác. */
+const PICKUP_WAIT_MS = Number(process.env.ORDER_PICKUP_MS) || 5 * 60_000;
+const MIN_WEB_MARKS_PICKUP = "1.4.15";
+const serverStartedAt = Date.now();
+
+async function webAgentsSeen(): Promise<{ muse?: string | null; agents?: Record<string, string | null> } | null> {
+  if (IS_PRODUCTION || !process.env.DEVICE_SYNC_TOKEN) return null;
+  try {
+    const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/agents-seen`, { headers: { Authorization: `Bearer ${process.env.DEVICE_SYNC_TOKEN}` }, signal: AbortSignal.timeout(5_000) });
+    return resp.ok ? await resp.json() as { muse?: string | null; agents?: Record<string, string | null> } : null;
+  } catch { return null; }
+}
+
+/** Orders an agent could have taken for longer than the limit. */
+function unpickedOrders() {
+  const out: Array<{ request: ReturnType<typeof listPendingClaudeRequests>[number]; worker: string; since: number; title: string }> = [];
+  for (const request of listPendingClaudeRequests()) {
+    if (request.kind === "part_cancelled") continue; // nothing to do, nothing to miss
+    const payload = safeParseJson(request.payload_json) as Record<string, unknown>;
+    if (payload.pickedAt) continue;
+    const worker = isOtherAgent(payload.agentId) ? payload.agentId : "Muse";
+    const project = typeof payload.projectId === "string" ? getProject(payload.projectId) : undefined;
+    let since = Math.max(Date.parse(request.created_at), Date.parse(String(payload.assignedAt ?? "")) || 0);
+    if (payload.waitForScript === true) {
+      const script = project ? readProjectParts(project).script as Record<string, unknown> | undefined : undefined;
+      if (script?.status !== "done" && !script?.approvedAt) continue; // not visible to the agent yet
+      since = Math.max(since, Date.parse(String(script.approvedAt ?? script.updatedAt ?? "")) || 0);
+    }
+    if (Date.now() - since < PICKUP_WAIT_MS || orderUnpickedNotified(request.owner_email, request.id, worker)) continue;
+    out.push({ request, worker, since, title: project ? project.title || project.topic : "" });
+  }
+  return out;
+}
+
+const ORDER_KIND_LABELS: Record<string, string> = { channel_reload: "lấy số liệu kênh", product_search: "tìm sản phẩm", story_key: "tìm đề tài Story", aff_script: "kịch bản AFF", story_production: "sản xuất dự án", part_approved: "làm tiếp phần đã duyệt", part_revise: "sửa lại một phần", clip_frames: "làm khung hình", clip_videos: "làm clip", clip_revise: "sửa clip" };
+let pickupCheckRunning = false;
+async function checkUnpickedOrders() {
+  // After a restart agents get the same time to come by before any alarm.
+  if (pickupCheckRunning || Date.now() - serverStartedAt < PICKUP_WAIT_MS) return;
+  pickupCheckRunning = true;
+  try {
+    if (!unpickedOrders().length) return;
+    const onDesktop = !IS_PRODUCTION && !DISABLE_WEB_RENDER && Boolean(process.env.DATABASE_URL);
+    let seen: Awaited<ReturnType<typeof webAgentsSeen>> = null;
+    if (onDesktop) {
+      seen = await webAgentsSeen();
+      if (!seen) return; // web unreachable: not knowing is no reason to alarm
+      if (!webVersionSeen) await refreshWebVersion();
+    }
+    // An older web leaves no marks: a visit since the order counts instead.
+    const marksPickup = !onDesktop || Boolean(webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_MARKS_PICKUP) >= 0);
+    const lastSeen = (worker: string) => {
+      const own = isOtherAgent(worker) ? getAgent(worker.slice(6))?.last_seen_at : museLastSeenAt;
+      const remote = isOtherAgent(worker) ? seen?.agents?.[worker.slice(6)] : seen?.muse;
+      return Math.max(Date.parse(own ?? "") || 0, Date.parse(remote ?? "") || 0);
+    };
+    const suspect = (o: { worker: string; since: number }) => marksPickup || lastSeen(o.worker) <= o.since;
+    if (!unpickedOrders().some(suspect)) return;
+    // Marks and alarms of the other machine, read once per order: after this
+    // it is either marked as taken or has its bell entry.
+    if (process.env.DATABASE_URL) await mergeBridgeTablesFromPostgres({ force: true, tables: ["claude_requests", "notifications"] });
+    for (const { request, worker, since, title } of unpickedOrders().filter(suspect)) {
+      const last = lastSeen(worker);
+      const name = agentName(worker);
+      const quiet = last ? Math.round((Date.now() - last) / 60_000) : null;
+      const state = quiet === null ? `${name} chưa kết nối lần nào gần đây.` : quiet <= 2 ? `${name} có kết nối nhưng không vào lấy việc.` : `${name} im lặng ${quiet < 120 ? `${quiet} phút` : `${Math.round(quiet / 60)} giờ`}.`;
+      notifyOrderUnpicked(request, worker, `${name} chưa nhận việc: ${title || ORDER_KIND_LABELS[request.kind] || request.kind}`,
+        `Việc: ${ORDER_KIND_LABELS[request.kind] || request.kind}. Đã chờ ${Math.max(1, Math.round((Date.now() - since) / 60_000))} phút. ${state}`);
+      emitDesktopDataChanged();
+    }
+  } catch (error) {
+    console.error("Unpicked order check failed:", error instanceof Error ? error.message : String(error));
+  } finally { pickupCheckRunning = false; }
+}
+setInterval(() => { void checkUnpickedOrders(); }, Math.min(60_000, PICKUP_WAIT_MS)).unref();
+
+/** POST /api/claude-requests/:id/reassign { worker }: a waiting order nobody
+ *  took goes to another agent, with the parts it covers. */
+async function handleReassignRequest(req: IncomingMessage, res: ServerResponse, requestId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const to = ((await readJsonBody(req).catch(() => ({}))) as { worker?: unknown }).worker;
+  if (!isAgentValue(to)) { sendJson(res, 400, { error: "Chưa chọn agent." }); return; }
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["claude_requests", "projects", "agents"] }).catch(() => {});
+  const request = getClaudeRequest(requestId);
+  if (!request || request.owner_email !== user.email) { sendJson(res, 404, { error: "Không tìm thấy lệnh này." }); return; }
+  const stored = safeParseJson(request.payload_json) as Record<string, unknown>;
+  const from = isOtherAgent(stored.agentId) ? stored.agentId : "Muse";
+  if (request.status !== "pending") { clearOrderUnpicked(user.email, request.id, from); sendJson(res, 409, { error: "Lệnh này đã đóng, không cần giao lại." }); return; }
+  if (stored.pickedAt) { clearOrderUnpicked(user.email, request.id, from); sendJson(res, 409, { error: `${agentName(from)} vừa nhận việc này rồi, không cần giao lại.` }); return; }
+  if (to === from) { sendJson(res, 400, { error: `Lệnh này đang giao cho ${agentName(to)}.` }); return; }
+  if (request.kind === "channel_reload") { sendJson(res, 400, { error: "Số liệu kênh chỉ Muse lấy được." }); return; }
+  const unusable = assertAgentUsable(user.email, to) ?? (isOtherAgent(to) ? newOrdersBlocked() : null);
+  if (unusable) { sendJson(res, 409, { error: unusable }); return; }
+
+  const { order: _o, agentName: _n, agentId: _a, pickedAt: _p, ...rest } = stored;
+  const payload = { ...rest, ...agentIdOf(to), assignedAt: new Date().toISOString() } as Record<string, unknown>;
+  const project = typeof payload.projectId === "string" ? getUserProject(user.email, payload.projectId) : undefined;
+  if (project) {
+    const parts = readProjectParts(project);
+    const config = { ...((parts.workConfig && typeof parts.workConfig === "object" ? parts.workConfig : {}) as Record<string, unknown>) };
+    const move = (key: string) => {
+      const part = (parts[key] && typeof parts[key] === "object" ? parts[key] : {}) as Record<string, unknown>;
+      if (part.status === "done") return; // delivered already: stays with whoever made it
+      parts[key] = { ...part, provider: to, requestId: request.id, note: `Đã giao ${agentName(to)}, đang xử lý`, updatedAt: new Date().toISOString() };
+      const configKey = APPROVAL_KEY_OF_PART[key];
+      if (configKey && config[configKey] === from) config[configKey] = to;
+    };
+    if (request.kind === "story_production") {
+      const mine = (payload.parts && typeof payload.parts === "object" ? payload.parts : {}) as Record<string, unknown>;
+      for (const key of PROJECT_PART_KEYS) if (mine[APPROVAL_KEY_OF_PART[key]] === "Muse") move(key);
+    } else if (request.kind === "aff_script") move("script");
+    else if (typeof payload.part === "string") move(payload.part);
+    else if (CLIP_ORDER_KINDS.includes(request.kind)) { parts.clipMode = { ...clipModeOf(parts), maker: to }; move("video"); }
+    parts.workConfig = config;
+    updateProjectParts(project.id, JSON.stringify(parts));
+  }
+  updateClaudeRequestPayload(request.id, buildOrder(user.email, request.kind, payload));
+  clearOrderUnpicked(user.email, request.id, from);
+  emitDesktopDataChanged();
+  sendJson(res, 200, { ok: true, from: agentName(from), to: agentName(to) });
 }
 
 /** What the owner pastes to a new agent. The token is never part of it. */
@@ -7080,6 +7433,39 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
   }
 }
 
+/** Lệnh đã đóng mà phần việc còn "Đang xử lý" dù đã có nội dung (agent giữ
+ *  bản cũ, không nộp lại) → chuyển sang Chờ duyệt hoặc Xong, không treo mãi.
+ *  Kịch bản đã tạo voice thì coi như đã duyệt. */
+function settleDeliveredParts(project: ProjectRecord): boolean {
+  const parts = readProjectParts(project);
+  const isDone = (key: string) => (parts[key] as { status?: string } | undefined)?.status === "done";
+  let changed = false;
+  for (const part of ["script", "illustrations", "video", "thumbnail", "title", "tags"]) {
+    const rec = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+    if (rec.status !== "doing" || !isAgentValue(rec.provider) || typeof rec.requestId !== "string") continue;
+    // Duyệt / từ chối có lệnh riêng: còn mở thì agent vẫn đang làm tiếp.
+    if ([rec.requestId, rec.approvedRequestId, rec.revisionRequestId].some((id) => typeof id === "string" && getClaudeRequest(id)?.status !== "done")) continue;
+    if (part === "video" && clipModeOf(parts).enabled) continue;
+    if (!partHasDelivery(project.id, parts, part)) continue;
+    if (part === "illustrations" && storyVisualsOf(project.id, parts)?.complete === false) continue;
+    const status = part === "script" && isDone("voice") ? "done" : gatePartDone(parts, part, "done");
+    parts[part] = { ...rec, status, note: `${agentName(rec.provider)} đã đóng lệnh, giữ bản đã có`, updatedAt: new Date().toISOString() };
+    changed = true;
+  }
+  if (changed) { updateProjectParts(project.id, JSON.stringify(parts)); invalidateStatsCache(project.owner_email); }
+  return changed;
+}
+// Chỉ đọc dữ liệu trên máy; đợi 2 phút sau khi mở để đồng bộ xong đã.
+const SETTLE_AFTER_START_MS = Math.min(120_000, PICKUP_WAIT_MS);
+setInterval(() => {
+  if (Date.now() - serverStartedAt < SETTLE_AFTER_START_MS) return;
+  try {
+    if (listProjectsWithPartsDoing().filter(settleDeliveredParts).length) emitDesktopDataChanged();
+    for (const p of listProjectsOfUnmadeProducts()) markProductMade(p.id);
+  }
+  catch (error) { console.error("Settle parts failed:", error instanceof Error ? error.message : String(error)); }
+}, Math.min(60_000, PICKUP_WAIT_MS)).unref();
+
 async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResponse, requestId: string) {
   if (!(await requireBridgeToken(req, res))) return;
   // Merge first: after a backend restart the local SQLite is empty until
@@ -7117,6 +7503,20 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
       }
       saveClipPlan(project.id, parts, plan);
     }
+  }
+  if (status === "failed" && existing.status === "pending" && existing.kind === "part_revise") {
+    const payload = safeParseJson(existing.payload_json) as Record<string, unknown>;
+    const project = getProject(String(payload.projectId ?? ""));
+    const parts = project ? readProjectParts(project) : {};
+    const rec = parts[String(payload.part ?? "")] as Record<string, unknown> | undefined;
+    if (project && rec?.status === "doing" && rec.revisionRequestId === existing.id) {
+      parts[String(payload.part)] = { ...rec, ...NO_PROGRESS, status: "error", redoAt: null, note: updated.result_note || "Agent báo không làm được", updatedAt: new Date().toISOString() };
+      updateProjectParts(project.id, JSON.stringify(parts));
+    }
+  }
+  if (status === "done") {
+    const project = getProject(String((safeParseJson(existing.payload_json) as Record<string, unknown>).projectId ?? ""));
+    if (project) settleDeliveredParts(project);
   }
   emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, request: updated });
@@ -7382,6 +7782,10 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
     sendJson(res, 409, { error: `Phần ${part} chưa có file/nội dung trong dự án — giao qua POST /api/bridge/projects/:id/part-files trước, không báo Xong suông.` });
     return;
   }
+  // Đã duyệt = đã nộp bản mới (web cũ không xóa dấu redoAt khi nhận bài).
+  const current = (parts[part] ?? {}) as Record<string, unknown>;
+  const redoing = current.redoAt && !current.approvedAt;
+  if (status === "done" && redoing && part !== "script") { sendJson(res, 409, { error: `Phần ${part} đang làm lại mà chưa nộp bản mới — giao qua POST /api/bridge/projects/:id/part-files trước.` }); return; }
   const visuals = status === "done" && part === "illustrations" ? storyVisualsOf(projectId, parts) : null;
   if (visuals && !visuals.complete) { sendJson(res, 409, { error: `Phần hình chưa đủ: ${visuals.gap}. Nộp bổ sung rồi báo lại.` }); return; }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
@@ -7593,6 +7997,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
     provider: callerOf(req),
     ...(files.length ? { files } : {}),
     ...(text ? { text } : {}),
+    redoAt: null,
     updatedAt: new Date().toISOString(),
   };
   for (const [key, value] of Object.entries(meta)) parts[key] = value;
@@ -10631,6 +11036,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
               fileSize: voiceAsset.file_size, duration: voiceAsset.duration,
             } : null,
             latestJob: getLatestJobForProject(project.id),
+            partOrders: partOrdersOf(project),
             // Script edited after the clips were cut: the card offers a re-cut.
             clipPlanStale: project.parts_json?.includes('"clipPlan"') ? clipPlanOf(readProjectParts(project))?.scriptKey !== scriptKeyOf(planScenesOf(project.id)) : false,
             sceneCount: scenes.length,
@@ -10688,6 +11094,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const approvePartMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts\/([a-z]+)\/approve$/);
     if (req.method === "POST" && approvePartMatch) {
       await handleApproveProjectPart(req, res, approvePartMatch[1], approvePartMatch[2]);
+      return;
+    }
+    const redoPartMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts\/([a-z]+)\/redo$/);
+    if (req.method === "POST" && redoPartMatch) {
+      await handleRedoProjectPart(req, res, redoPartMatch[1], redoPartMatch[2]);
       return;
     }
     const rejectPartMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts\/([a-z]+)\/reject$/);
@@ -10805,12 +11216,27 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       await handleListClaudeRequests(req, res, url);
       return;
     }
+    const reassignMatch = url.pathname.match(/^\/api\/claude-requests\/([^/]+)\/reassign$/);
+    if (req.method === "POST" && reassignMatch) {
+      await handleReassignRequest(req, res, reassignMatch[1]);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/claude-requests") {
       await handleCreateClaudeRequest(req, res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/ops-stats") {
       await handleOpsStats(req, res, url);
+      return;
+    }
+    const productPhotosMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/product-photos$/);
+    if (productPhotosMatch && ["POST", "PATCH", "DELETE"].includes(req.method ?? "")) {
+      await handleProductPhotos(req, res, productPhotosMatch[1], url);
+      return;
+    }
+    const linkProductMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/link-product$/);
+    if (req.method === "POST" && linkProductMatch) {
+      await handleLinkProjectProduct(req, res, linkProductMatch[1]);
       return;
     }
     const contentQueueScriptMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/content-queue-script$/);
