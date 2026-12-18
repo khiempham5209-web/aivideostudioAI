@@ -221,6 +221,8 @@ export interface UserSettingsRecord {
   /** Bộ quy tắc video sản phẩm (Plan Project VIP mục 4, Việc 2) — free text
    *  the owner edits in Cài đặt tài khoản. Null = use DEFAULT_PRODUCT_RULES. */
   product_rules: string | null;
+  /** Bộ quy tắc Story the owner edits in Cài đặt. Null = DEFAULT_STORY_RULES. */
+  story_rules: string | null;
   /** Theme colors JSON (custom UI colors: accent/bg/text/line/panel/tag +
    *  saved custom palette colors) set from Cài đặt → Giao diện. Null = the
    *  client has never saved custom colors (built-in defaults apply). */
@@ -565,6 +567,7 @@ db.exec(`
     channel_auto_config TEXT,
     channel_auto_runs TEXT,
     product_rules TEXT,
+    story_rules TEXT,
     theme_colors TEXT,
     client_prefs TEXT,
     field_stamps_json TEXT,
@@ -1001,6 +1004,7 @@ for (const statement of [
   "ALTER TABLE products ADD COLUMN niche TEXT",
   "ALTER TABLE products ADD COLUMN approval_state TEXT NOT NULL DEFAULT 'main'",
   "ALTER TABLE user_settings ADD COLUMN product_rules TEXT",
+  "ALTER TABLE user_settings ADD COLUMN story_rules TEXT",
   "ALTER TABLE scenes ADD COLUMN visual_query TEXT",
   "ALTER TABLE projects ADD COLUMN voice_2_id TEXT",
   "ALTER TABLE projects ADD COLUMN voice_2_name TEXT",
@@ -1419,6 +1423,7 @@ async function initPostgresMirror() {
         channel_auto_config TEXT,
         channel_auto_runs TEXT,
         product_rules TEXT,
+        story_rules TEXT,
         theme_colors TEXT,
         client_prefs TEXT,
         field_stamps_json TEXT,
@@ -1817,6 +1822,7 @@ async function initPostgresMirror() {
     { label: "products.niche", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS niche TEXT` },
     { label: "products.approval_state", sql: `ALTER TABLE products ADD COLUMN IF NOT EXISTS approval_state TEXT NOT NULL DEFAULT 'main'` },
     { label: "user_settings.product_rules", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS product_rules TEXT` },
+    { label: "user_settings.story_rules", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS story_rules TEXT` },
     { label: "user_settings.theme", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'dark'` },
     { label: "user_settings.ui_scale", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS ui_scale DOUBLE PRECISION NOT NULL DEFAULT 1` },
     { label: "user_settings.storage_mode", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS storage_mode TEXT NOT NULL DEFAULT 'server'` },
@@ -5803,7 +5809,7 @@ const SETTINGS_FIELD_GROUPS = {
   fixedAccount: [
     "storage_quota_bytes", "credits", "default_language", "default_ratio", "default_quality",
     "theme", "ui_scale", "storage_mode", "save_root", "nav_config", "nav_visible_count",
-    "speech_normalize", "notif_sound", "product_rules", "theme_colors", "client_prefs",
+    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs",
   ],
   transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
 } as const;
@@ -5892,7 +5898,7 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "theme_colors" | "client_prefs">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   const stamps = parseFieldStamps(current as unknown as Record<string, unknown>);
@@ -5905,7 +5911,7 @@ export function updateUserSettings(
   }
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, theme_colors = ?, client_prefs = ?, field_stamps_json = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, field_stamps_json = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -5928,6 +5934,7 @@ export function updateUserSettings(
     data.channel_auto_config === undefined ? (current.channel_auto_config ?? null) : data.channel_auto_config,
     data.channel_auto_runs === undefined ? (current.channel_auto_runs ?? null) : data.channel_auto_runs,
     data.product_rules === undefined ? current.product_rules : data.product_rules,
+    data.story_rules === undefined ? (current.story_rules ?? null) : data.story_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
     JSON.stringify(stamps),

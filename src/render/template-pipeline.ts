@@ -1,4 +1,5 @@
-import { readFile, writeFile, mkdir, readdir, rm, rename } from "node:fs/promises";
+import { open, readFile, writeFile, mkdir, readdir, rm, rename } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import pLimit from "p-limit";
@@ -16,7 +17,7 @@ import {
 } from "../assets/audio-tools.js";
 import { indexSfxLibrary, pickSfxForScene, defaultPlayback } from "../assets/sfx-selector.js";
 import { composeTemplate } from "./template-composer.js";
-import { cutFootageToDuration, fitClipToDuration, imageToKenBurnsClip, concatVideos, muxAudioOntoVideo, buildKaraokeAss, type KaraokeLine } from "./video-tools.js";
+import { cameraMovesFor, cutFootageToDuration, fitClipToDuration, imageToKenBurnsClip, concatVideos, muxAudioOntoVideo, buildKaraokeAss, type KaraokeLine } from "./video-tools.js";
 import { fetchPexelsMedia, isPexelsConfigured, deriveVisualQueriesBatch } from "../assets/pexels-client.js";
 import { fetchPixabayMedia, isPixabayConfigured } from "../assets/pixabay-client.js";
 import { log } from "../utils/logger.js";
@@ -223,6 +224,18 @@ function textForTts(text: string): string {
     .trim();
 }
 
+/** Size + hash of the first MB: cloud files get a new local name each run,
+ *  so the path cannot tell whether the picture itself changed. */
+async function fileStamp(path: string): Promise<string> {
+  const file = await open(path, "r").catch(() => null);
+  if (!file) return path;
+  try {
+    const { size } = await file.stat();
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(1024 * 1024), 0, 1024 * 1024, 0);
+    return `${size}-${createHash("sha1").update(buffer.subarray(0, bytesRead)).digest("hex")}`;
+  } finally { await file.close(); }
+}
+
 async function listFootageFiles(dir: string): Promise<string[]> {
   if (!existsSync(dir)) return [];
   const entries = await readdir(dir, { withFileTypes: true });
@@ -253,6 +266,8 @@ function pickFootageStartSec(
 export interface TemplatePipelineOptions {
   footageDir?: string;
   footagePlan?: Record<string, { path: string; startSec?: number | null; endSec?: number | null }>;
+  /** Story: mỗi tranh tĩnh một kiểu lia máy khác cảnh liền trước. */
+  varyCamera?: boolean;
   backgroundAudioPath?: string;
   audioOnly?: boolean;
   burnSubtitles?: boolean;
@@ -551,6 +566,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     log.info("  template mode: no assets/footage video files found");
   }
   const lastIdx = script.scenes.length - 1;
+  const cameraMoves = options.varyCamera ? cameraMovesFor(script.scenes.map((s) => s.voiceText ?? "")) : null;
   const fittedClips: string[] = [];
   let footageCursor = 0;
 
@@ -581,11 +597,23 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     const fitClip = join(clipsDir, `scene-${scene.id}-fit.mp4`);
 
     const plannedFootage = options.footagePlan?.[scene.id];
+    // A finished clip is only reused while it still shows the same source:
+    // a picture the owner rejected and got redone must not come back.
+    const sourceNote = `${fitClip}.src`;
+    const sourceKey = plannedFootage?.path
+      ? [await fileStamp(plannedFootage.path), plannedFootage.startSec ?? "", plannedFootage.endSec ?? "", visualDur.toFixed(2), cameraMoves?.[i] ?? ""].join("|")
+      : "auto";
+    const previousSource = existsSync(sourceNote) ? await readFile(sourceNote, "utf8") : plannedFootage?.path ? "" : "auto";
+    if (previousSource !== sourceKey) {
+      await rm(fitClip, { force: true });
+      await rm(rawClip, { force: true });
+    }
+    await writeFile(sourceNote, sourceKey);
     if (plannedFootage?.path && isImagePath(plannedFootage.path)) {
       if (existsSync(fitClip)) {
         log.info(`  scene ${scene.id}: REUSE image Ken Burns clip`);
       } else {
-        await imageToKenBurnsClip(plannedFootage.path, visualDur, fitClip, script.aspect, RENDER_FPS);
+        await imageToKenBurnsClip(plannedFootage.path, visualDur, fitClip, script.aspect, RENDER_FPS, cameraMoves?.[i]);
       }
       log.info(`  scene ${scene.id}: assigned image (Ken Burns) -> ${visualDur.toFixed(2)}s`);
       fittedClips.push(fitClip);

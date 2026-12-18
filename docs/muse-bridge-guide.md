@@ -40,6 +40,7 @@ Cứ **~1 phút** một lần:
 - Giao nội dung chữ: `POST /api/bridge/projects/{projectId}/part-files` JSON `{ part, text }`
   - Tiêu đề/hashtag: `{ part:"title", finalTitle }`, `{ part:"tags", hashtags, description }`
 - Giao file (ảnh, thumbnail, video…): `POST /api/bridge/projects/{projectId}/part-files?part=<part>&fileName=<tên file>&note=...` — body là **bytes thô** của file (tối đa 64 MB/file). Status mặc định `done`.
+- Hình Story (`illustrations`): mỗi cảnh một file, tên mang số cảnh: `canh-001.png` hoặc `canh-001.mp4` (clip chuyển động). App đo ngay, sai trả 422. Trả lời có `visuals` cho biết còn thiếu cảnh nào, thiếu mấy clip. Chưa đủ thì phần hình vẫn là Đang làm và `/complete` trả 409.
 - Kịch bản theo cảnh: dùng `POST /api/bridge/projects/{projectId}/script` như `aff_script`.
 - Cần file có sẵn của dự án (vd. voice MP3 từ exe):
   - `GET /api/bridge/projects/{projectId}/assets` → danh sách asset

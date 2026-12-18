@@ -193,7 +193,8 @@ async function createWindow() {
           #070a10;">
           <div style="text-align:center;">
             ${splashIcon}
-            <h1 style="font-size:20px;margin:0 0 8px;">AI Video Studio</h1>
+            <h1 style="font-size:20px;margin:0 0 6px;">AI Video Studio</h1>
+            <p style="opacity:.65;margin:0 0 14px;font-size:12px;">Phát triển bởi Khiêm Phạm · Hukiai</p>
             <p style="opacity:.65;margin:0;font-size:13px;">Đang tải dữ liệu...</p>
             <div style="width:120px;height:3px;margin:22px auto 0;border-radius:3px;background:rgba(148,163,184,0.18);overflow:hidden;">
               <div style="width:40%;height:100%;border-radius:3px;background:linear-gradient(90deg,#7c3aed,#22d3ee);animation:slide 1.1s ease-in-out infinite;"></div>

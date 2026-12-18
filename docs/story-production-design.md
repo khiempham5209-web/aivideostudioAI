@@ -111,3 +111,5 @@ cảnh nhanh hay chậm tùy nội dung từng đoạn. Không zoom ra/vào luâ
 gây rung mỏi mắt. Quy tắc này được server gắn vào mọi payload giao việc
 `story_production` (`transitionRule` trong `src/api.ts`) để Muse luôn
 nhận được khi giao việc.
+
+**Thay thế 2026-12-18:** bỏ chu kỳ 10 cảnh cố định (lặp khuôn). Quy tắc Story giờ sửa ở Cài đặt → "Bộ quy tắc Story"; bản mặc định trong `src/story-visuals.ts`.

@@ -194,21 +194,29 @@ import {
   saveNeonApiConfig,
   fetchNeonUsage,
 } from "./storage/db.js";
-import { buildAgentOrder } from "./agent-order.js";
+import { buildAgentOrder, storyLengthSec } from "./agent-order.js";
+import { DEFAULT_STORY_RULES, checkSceneVisual, motionSceneTarget, sceneNumberOf, storyVisualState, type StoryVisualState } from "./story-visuals.js";
+
+/** The order in its fixed form, addressed to the agent it is for.
+ *  payload.agentId names the only agent that may see it; none = Muse. */
+function buildOrder(ownerEmail: string, kind: string, input: unknown): Record<string, unknown> {
+  const payload = buildAgentOrder(ownerEmail, kind, input);
+  if (!isOtherAgent(payload.agentId)) return payload;
+  const name = agentName(payload.agentId);
+  const order = payload.order as { instruction?: string } | undefined;
+  return {
+    ...payload,
+    agentName: name,
+    ...(order?.instruction ? { order: { ...order, recipient: name, instruction: `NGƯỜI NHẬN: ${name}\n${order.instruction.split("Muse").join(name)}` } } : {}),
+  };
+}
 
 /** Mọi lệnh giao agent đi qua đây: server đóng gói payload theo mẫu lệnh
  *  cố định (payload.order — xem src/agent-order.ts). Field cũ giữ nguyên. */
 function createClaudeRequest(data: Parameters<typeof rawCreateClaudeRequest>[0]): ReturnType<typeof rawCreateClaudeRequest> {
   let payload = data.payload as Record<string, unknown>;
-  try { payload = buildAgentOrder(data.ownerEmail, data.kind, data.payload); }
+  try { payload = buildOrder(data.ownerEmail, data.kind, data.payload); }
   catch (error) { console.error("Đóng gói lệnh agent lỗi (vẫn giao payload gốc):", error instanceof Error ? error.message : String(error)); }
-  // payload.agentId names the only agent that may see this order; none = Muse.
-  if (isOtherAgent(payload?.agentId)) {
-    const name = agentName(payload.agentId);
-    payload = { ...payload, agentName: name };
-    const order = payload.order as { instruction?: string; recipient?: string } | undefined;
-    if (order?.instruction) payload.order = { ...order, recipient: name, instruction: `NGƯỜI NHẬN: ${name}\n${order.instruction.split("Muse").join(name)}` };
-  }
   return rawCreateClaudeRequest({ ...data, payload });
 }
 
@@ -2846,6 +2854,10 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         script_path: resolve(generated.scriptPath),
       });
 
+      const isStory = project.mode !== "affiliate";
+      const renderParts = readProjectParts(getProject(projectId) ?? project);
+      if (isStory) linkStoryVisuals(projectId, renderParts);
+      const sceneVisualIds = storyVisualAssetIds(renderParts);
       const assets = listAssets(projectId);
       const scenes = listScenes(projectId);
       const footageEntries = await Promise.all(
@@ -2861,7 +2873,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
       const footagePlan = Object.fromEntries(
         footageEntries.filter(Boolean) as Array<[string, { path: string; startSec: number | null; endSec: number | null }]>,
       );
-      const hasVideoAssets = assets.some((asset) => asset.type === "video");
+      const hasVideoAssets = assets.some((asset) => asset.type === "video" && !sceneVisualIds.has(asset.id));
       const backgroundAudio = assets.find((asset) => asset.type === "audio" && !asset.file_name.startsWith("voiceover-"));
       const backgroundAudioPath = backgroundAudio
         ? await localFileForRender(project.owner_email, projectId, backgroundAudio.file_path, backgroundAudio.file_name)
@@ -2869,6 +2881,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
       const pipelineResult = await runTemplatePipeline(generated.scriptPath, {
         footageDir: hasVideoAssets ? resolve(STORAGE_DIR, projectId, "source") : undefined,
         footagePlan,
+        varyCamera: isStory,
         backgroundAudioPath,
         burnSubtitles,
         onProgress: (step, progress) => {
@@ -6266,22 +6279,6 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     sendJson(res, 400, { error: "kind không hợp lệ (channel_reload | product_search | story_key | aff_script | story_production)" });
     return;
   }
-  // Story transition standard (owner chốt 2026-12-09 from 10 samples):
-  // Crossfade / Circle Open / Fade Through Black mixed in repeating
-  // blocks of 10 scenes, speed by content. Injected server-side into
-  // every story_production payload so Muse always receives the rule,
-  // whichever client filed the delegation.
-  if (kind === "story_production" && (body.payload as Record<string, unknown> | undefined)?.mode !== "affiliate") {
-    const payload = (body.payload && typeof body.payload === "object" ? body.payload : {}) as Record<string, unknown>;
-    payload.transitionRule = {
-      transitions: ["crossfade", "circle-open", "fade-through-black"],
-      pattern: "blocks-of-10-scenes-repeating",
-      blockSizeScenes: 10,
-      speed: "by-content",
-      note: "Chuyển cảnh Story chuẩn: Crossfade, Circle Open, Fade Through Black mix nhau theo khối 10 cảnh luân phiên lặp lại (10 cảnh đầu Crossfade, 10 cảnh tiếp Circle Open, 10 cảnh tiếp Fade Through Black, rồi lặp lại). Tốc độ chuyển cảnh nhanh hay chậm tùy nội dung từng đoạn. Không zoom ra/vào luân phiên gây rung mỏi mắt.",
-    };
-    body.payload = payload;
-  }
   // AFF: thông tin sản phẩm lấy từ dữ liệu server, không tin danh sách
   // đang mở trên trình duyệt (chưa mở trang Kho thì client gửi rỗng).
   if (kind === "story_production" && (body.payload as Record<string, unknown> | undefined)?.mode === "affiliate") {
@@ -6862,8 +6859,13 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
   const caller = callerOf(req);
   const requests = [];
   for (const r of listPendingClaudeRequests()) {
-    const payload = safeParseJson(r.payload_json) as Record<string, unknown>;
+    let payload = safeParseJson(r.payload_json) as Record<string, unknown>;
     if ((payload.agentId ?? "Muse") !== caller) continue;
+    // Rules edited after the order was filed still reach the agent.
+    if (payload.order) {
+      try { payload = buildOrder(r.owner_email, r.kind, payload); }
+      catch (error) { console.error("Order refresh failed, sending it as filed:", error instanceof Error ? error.message : String(error)); }
+    }
     const project = typeof payload.projectId === "string" ? getProject(payload.projectId) : undefined;
     const script = project ? readProjectParts(project).script as Record<string, unknown> | undefined : undefined;
     // Someone else writes the script: this order shows up once it is settled.
@@ -6958,6 +6960,41 @@ async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?:
 /** System-wide delivery rule (owner, 2026-12-08): a Muse result must land
  *  as real content/files in the app — never status/note only. Evidence
  *  check used by request completion and part-status "done". */
+/** Hình của dự án Story so với kịch bản: đủ cảnh, đủ clip chuyển động chưa.
+ *  Dự án AFF hoặc chưa có cảnh → null (không áp dụng). */
+function storyVisualsOf(projectId: string, parts: Record<string, unknown>): StoryVisualState | null {
+  const project = getProject(projectId);
+  if (!project || project.mode === "affiliate") return null;
+  const scenes = listScenes(projectId);
+  if (!scenes.length) return null;
+  const rec = (parts.illustrations && typeof parts.illustrations === "object" ? parts.illustrations : {}) as Record<string, unknown>;
+  const rules = getUserSettings(project.owner_email).story_rules?.trim() || DEFAULT_STORY_RULES;
+  const length = storyLengthSec(Number(project.target_duration_sec) || 300, scenes);
+  return storyVisualState(Array.isArray(rec.files) ? rec.files as Array<Record<string, unknown>> : [], scenes.length, motionSceneTarget(rules, length, scenes.length));
+}
+
+function storyVisualAssetIds(parts: Record<string, unknown>): Set<unknown> {
+  const files = (parts.illustrations as { files?: unknown } | undefined)?.files;
+  return new Set((Array.isArray(files) ? files as Array<Record<string, unknown>> : []).map((f) => f.assetId));
+}
+
+/** Gắn tranh/clip agent đã nộp vào đúng cảnh theo số trong tên file, để app
+ *  ghép video dùng được. Cảnh chủ tự chọn media khác thì giữ nguyên. */
+function linkStoryVisuals(projectId: string, parts: Record<string, unknown>) {
+  if (getProject(projectId)?.mode === "affiliate") return;
+  const rec = (parts.illustrations && typeof parts.illustrations === "object" ? parts.illustrations : {}) as Record<string, unknown>;
+  const files = Array.isArray(rec.files) ? rec.files as Array<Record<string, unknown>> : [];
+  if (!files.length) return;
+  const scenes = listScenes(projectId);
+  for (const file of files) {
+    const n = sceneNumberOf(String(file.fileName ?? ""));
+    const scene = n ? scenes[n - 1] : undefined;
+    if (!scene || typeof file.assetId !== "string" || scene.source_asset_id === file.assetId || !getAsset(file.assetId)) continue;
+    if (scene.source_asset_id && getAsset(scene.source_asset_id) && !storyVisualAssetIds(parts).has(scene.source_asset_id)) continue;
+    updateScene(scene.id, { source_asset_id: file.assetId });
+  }
+}
+
 function partHasDelivery(projectId: string, parts: Record<string, unknown>, part: string): boolean {
   const rec = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   if (Array.isArray(rec.files) && rec.files.length) return true;
@@ -7007,6 +7044,8 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
       if (cfg.metadata === "Muse") owed.push("title", "tags");
       if (cfg.video === "Muse") owed.push("video");
       const missing = owed.filter((k) => !partHasDelivery(projectId, parts, k));
+      const visuals = owed.includes("illustrations") && !missing.includes("illustrations") ? storyVisualsOf(projectId, parts) : null;
+      if (visuals && !visuals.complete) missing.push(`illustrations (${visuals.gap})`);
       // Lệnh tự ghép voice + video: video có sẵn từ trước (chưa ghép) không
       // tính — phải là video giao sau khi lệnh này được tạo.
       if (payload.requireFreshVideo === true && owed.includes("video") && !missing.includes("video")) {
@@ -7343,6 +7382,8 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
     sendJson(res, 409, { error: `Phần ${part} chưa có file/nội dung trong dự án — giao qua POST /api/bridge/projects/:id/part-files trước, không báo Xong suông.` });
     return;
   }
+  const visuals = status === "done" && part === "illustrations" ? storyVisualsOf(projectId, parts) : null;
+  if (visuals && !visuals.complete) { sendJson(res, 409, { error: `Phần hình chưa đủ: ${visuals.gap}. Nộp bổ sung rồi báo lại.` }); return; }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   const progressFields: Record<string, unknown> = {};
   for (const key of ["progress", "doneCount", "totalCount", "etaSec", "progressNote"]) {
@@ -7464,12 +7505,29 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
   if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   if (partIsCancelled(parts, part)) { sendJson(res, 409, { error: `Chủ đã hủy phần ${part} — dừng, không nộp thêm.` }); return; }
   if (part === "video" && clipModeOf(parts).enabled) { sendJson(res, 409, { error: "Dự án này chia clip nhỏ — nộp từng clip theo lệnh clip_frames / clip_videos / clip_revise, không nộp video tổng." }); return; }
-  const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
-  const files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
+  const recOf = () => (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  let prev = recOf();
+  let files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
   let asset: ReturnType<typeof createAsset> | null = null;
 
   if (fileBuffer) {
     const safeName = sanitizeFileName(fileName) || "file";
+    const isStoryVisual = part === "illustrations" && project.mode !== "affiliate";
+    const sceneNo = isStoryVisual ? sceneNumberOf(safeName) : null;
+    if (sceneNo) {
+      const total = listScenes(projectId).length;
+      if (total && sceneNo > total) { sendJson(res, 422, { error: `Kịch bản chỉ có ${total} cảnh, không có cảnh ${sceneNo}.` }); return; }
+      const visualKind = assetType(mimeType, safeName);
+      const tmp = resolve(STORAGE_DIR, projectId, `kiem-tra-${randomBytes(6).toString("hex")}${extname(safeName)}`);
+      await mkdir(resolve(STORAGE_DIR, projectId), { recursive: true });
+      await writeFile(tmp, fileBuffer);
+      const media = await probeMedia(tmp);
+      await rm(tmp, { force: true });
+      const problems = visualKind === "image" || visualKind === "video"
+        ? checkSceneVisual(visualKind, project.aspect_ratio || "16:9", media)
+        : ["Phải là ảnh PNG/JPG hoặc video MP4."];
+      if (problems.length) { sendJson(res, 422, { error: `Cảnh ${sceneNo} chưa đạt: ${problems.join(" ")} Sửa rồi nộp lại.`, problems }); return; }
+    }
     const category = `claude-${part}`;
     let storedPath: string;
     let localPath: string | null = null;
@@ -7493,15 +7551,21 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
       category,
       storageClass: "project_asset",
     });
-    // Replace a previous delivery of the same file name.
-    const dupIdx = files.findIndex((f) => f.fileName === safeName);
+    // Files may arrive at the same time: re-read so none of them is lost.
+    try { parts = JSON.parse(getProject(projectId)?.parts_json || "{}") as Record<string, unknown>; } catch { /* keep the copy read above */ }
+    prev = recOf();
+    files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
+    // Replace a previous delivery of the same file name (or the same scene).
+    const dupIdx = files.findIndex((f) => f.fileName === safeName || (sceneNo !== null && sceneNumberOf(String(f.fileName ?? "")) === sceneNo));
     if (dupIdx >= 0) {
       const [old] = files.splice(dupIdx, 1);
       const oldAssetId = typeof old.assetId === "string" ? old.assetId : "";
       if (oldAssetId && oldAssetId !== asset.id) {
         const deleted = deleteAsset(oldAssetId);
-        if (deleted?.file_path.startsWith("r2://")) {
-          await deleteR2Object(deleted.file_path).catch((e) => console.warn("Old part file R2 delete failed:", e));
+        // Not awaited: another file could be stored meanwhile and get lost.
+        // Same file name = same R2 key, already overwritten by the new file.
+        if (deleted?.file_path.startsWith("r2://") && deleted.file_path !== storedPath) {
+          void deleteR2Object(deleted.file_path).catch((e) => console.warn("Old part file R2 delete failed:", e));
         }
       }
     }
@@ -7518,11 +7582,14 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
     }
   }
 
+  // Story: còn thiếu cảnh hoặc thiếu clip chuyển động thì vẫn là Đang làm.
+  const visuals = part === "illustrations" ? storyVisualsOf(projectId, { ...parts, illustrations: { ...prev, files } }) : null;
+  if (visuals && !visuals.complete && (status === "done" || status === "review")) status = "doing";
   const gatedStatus = gatePartDone(parts, part, status);
   parts[part] = {
     ...prev,
     status: gatedStatus,
-    note: note || (gatedStatus === "review" ? "Đã nộp — chờ bạn duyệt" : (typeof prev.note === "string" ? prev.note : "")),
+    note: note || (visuals ? `${visuals.note}${gatedStatus === "review" ? " — chờ bạn duyệt" : ""}` : "") || (gatedStatus === "review" ? "Đã nộp — chờ bạn duyệt" : (typeof prev.note === "string" ? prev.note : "")),
     provider: callerOf(req),
     ...(files.length ? { files } : {}),
     ...(text ? { text } : {}),
@@ -7530,8 +7597,10 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
   };
   for (const [key, value] of Object.entries(meta)) parts[key] = value;
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  if (part === "illustrations") linkStoryVisuals(projectId, parts);
   emitDesktopDataChanged();
-  try {
+  // Story nộp cả trăm cảnh: chỉ báo chuông khi đủ.
+  if (!(visuals && !visuals.complete)) try {
     createNotification({
       ownerEmail: project.owner_email,
       kind: `claude_part_${status}`,
@@ -7544,7 +7613,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
   } catch (error) {
     console.error("Notification create failed (claude part file):", error instanceof Error ? error.message : String(error));
   }
-  sendJson(res, 201, { ok: true, project: updated, part, status, asset, filesCount: files.length });
+  sendJson(res, 201, { ok: true, project: updated, part, status, asset, filesCount: files.length, ...(visuals ? { visuals: { scenes: visuals.scenes, have: visuals.have, motion: visuals.motion, motionTarget: visuals.motionTarget, missing: visuals.missing.slice(0, 50), remaining: visuals.gap || null } } : {}) });
 }
 
 
@@ -10115,9 +10184,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // edit, so the settings UI never shows an empty box for a rule set
       // that script generation is in fact already applying.
       sendJson(res, 200, {
-        settings: settings.product_rules?.trim()
-          ? settings
-          : { ...settings, product_rules: DEFAULT_PRODUCT_RULES, product_rules_is_default: true },
+        settings: {
+          ...settings,
+          ...(settings.product_rules?.trim() ? {} : { product_rules: DEFAULT_PRODUCT_RULES, product_rules_is_default: true }),
+          story_rules: settings.story_rules?.trim() || DEFAULT_STORY_RULES,
+          story_rules_default: DEFAULT_STORY_RULES,
+        },
       });
       return;
     }
@@ -10397,6 +10469,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         product_rules: typeof (body as { productRules?: unknown }).productRules === "string"
           ? ((body as { productRules: string }).productRules.trim() || null)
           : undefined,
+        // Giống bản mặc định thì để trống, để sau này mặc định đổi vẫn theo kịp.
+        story_rules: (() => {
+          const raw = (body as { storyRules?: unknown }).storyRules;
+          if (typeof raw !== "string") return undefined;
+          const text = raw.replace(/\r\n/g, "\n").trim();
+          return text && text !== DEFAULT_STORY_RULES ? text.slice(0, 20_000) : null;
+        })(),
         client_prefs: (() => {
           const raw = (body as { clientPrefs?: unknown }).clientPrefs;
           if (typeof raw !== "string") return undefined;

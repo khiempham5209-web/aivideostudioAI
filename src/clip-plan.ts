@@ -13,6 +13,8 @@ export interface ClipSlot { status: ClipSlotStatus; file?: ClipFile; reason?: st
 export interface ClipItem {
   n: number; start: number; end: number; durationSec: number; words: number;
   voiceText: string; visual: string;
+  /** Script scenes this clip covers, 1-based. */
+  scenes?: number[];
   /** Starts inside the same scene as the previous clip: same shot goes on. */
   continues: boolean;
   frame: ClipSlot; clip: ClipSlot;
@@ -88,6 +90,7 @@ export function buildClipPlan(scenes: PlanScene[], voiceSec: number, aspect: str
       words: part.reduce((n, u) => n + u.words, 0),
       voiceText: part.map((u) => u.text).join(" "),
       visual: [...new Set(part.map((u) => u.visual).filter(Boolean))].join(" → "),
+      scenes: [...new Set(part.map((u) => u.sceneIndex + 1))],
       continues: cuts[i] > 0 && units[cuts[i]].sceneIndex === units[cuts[i] - 1].sceneIndex,
       frame: { status: "doing", round: 0 }, clip: { status: "todo", round: 0 },
     });

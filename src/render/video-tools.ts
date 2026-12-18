@@ -157,6 +157,22 @@ export function buildKaraokeAss(lines: KaraokeLine[], aspect: "16:9" | "9:16" | 
   return `${header}\n${events}\n`;
 }
 
+export type CameraMove = "in" | "right" | "left" | "up" | "down";
+/** One gentle camera move per scene, taken from its text: stable when the
+ *  same video is rendered again, different from video to video, and never
+ *  the same as the scene before. No zooming out (tiring next to zoom in). */
+export function cameraMovesFor(texts: string[]): CameraMove[] {
+  const all: CameraMove[] = ["in", "right", "left", "up", "down"];
+  const moves: CameraMove[] = [];
+  for (const text of texts) {
+    let hash = 7;
+    for (const ch of text) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+    const choices = all.filter((m) => m !== moves[moves.length - 1]);
+    moves.push(choices[hash % choices.length]);
+  }
+  return moves;
+}
+
 /**
  * Turn a static image into a narration-length clip with a slow Ken Burns
  * zoom (the same treatment scene visuals get when no real footage/AI-drawn
@@ -168,13 +184,23 @@ export async function imageToKenBurnsClip(
   outPath: string,
   aspect: "16:9" | "9:16" | "1:1" = "9:16",
   fps = 30,
+  move?: CameraMove,
 ): Promise<void> {
   const target = Math.max(0.1, targetSec);
   const [w, h] = ASPECT_RESOLUTION[aspect];
   const frames = Math.max(1, Math.round(target * fps));
   // Gentle zoom-in (up to ~1.12x by the end) — subtle enough not to feel
   // like a slideshow gimmick over several seconds of narration.
-  const zoompan = `zoompan=z='min(zoom+0.0008,1.12)':d=${frames}:s=${w}x${h}:fps=${fps}`;
+  const p = `(on/${frames})`;
+  const [midX, midY] = ["(iw-iw/zoom)/2", "(ih-ih/zoom)/2"];
+  const pan: Record<CameraMove, string> = {
+    in: `z='min(zoom+0.0008,1.12)':x='${midX}':y='${midY}'`,
+    right: `z='1.1':x='(iw-iw/zoom)*${p}':y='${midY}'`,
+    left: `z='1.1':x='(iw-iw/zoom)*(1-${p})':y='${midY}'`,
+    down: `z='1.1':x='${midX}':y='(ih-ih/zoom)*${p}'`,
+    up: `z='1.1':x='${midX}':y='(ih-ih/zoom)*(1-${p})'`,
+  };
+  const zoompan = `zoompan=${move ? pan[move] : "z='min(zoom+0.0008,1.12)'"}:d=${frames}:s=${w}x${h}:fps=${fps}`;
   await run(FFMPEG_BIN, [
     "-y",
     "-loop", "1",

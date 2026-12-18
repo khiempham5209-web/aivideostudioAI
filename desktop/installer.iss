@@ -29,6 +29,13 @@
 AppId={{8F3B2C7A-6E1D-4B9A-9C2E-AIVIDEOSTUDIO1}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppPublisher=Hukiai - Khiêm Phạm
+AppPublisherURL=https://www.hukiai258.com
+AppCopyright=© 2026 Khiêm Phạm
+VersionInfoVersion={#MyAppVersion}
+VersionInfoCompany=Hukiai
+VersionInfoProductName=AI Video Studio
+VersionInfoDescription=AI Video Studio Setup
 DefaultDirName={autopf}\AI Video Studio
 DefaultGroupName=AI Video Studio
 DisableProgramGroupPage=yes

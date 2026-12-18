@@ -902,6 +902,29 @@
          sit on one vertically centred line in both themes. The old
          per-screen rules mixed 38px buttons, ~40px selects, a shorter
          production select and the global label bottom margin. */
+      #tiktokApiPanel { grid-column: span 2; display: flex; flex-direction: column; gap: 8px; }
+      #tiktokApiPanel .api-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+      #tiktokApiPanel .btn { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+      .snap-table { width: 100%; min-width: 440px; border-collapse: collapse; font-size: 13px; }
+      .snap-table th, .snap-table td { padding: 7px 8px; text-align: center; white-space: nowrap; border-bottom: 1px solid var(--line); }
+      .snap-table th { color: var(--muted); font-weight: 700; }
+      #ownerMark { margin-top: -12px; padding: 0 4px; font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .75; }
+
+      .compact-picks {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+        gap: 10px;
+        align-items: end;
+        max-width: 720px;
+      }
+      .compact-picks label { font-size: 13px; margin-bottom: 4px; white-space: nowrap; }
+      .compact-picks select { min-height: 34px; height: 34px; padding: 4px 10px; font-size: 13px; }
+      @media (max-width: 640px) {
+        .compact-picks { grid-template-columns: 1fr 1fr; }
+        .compact-picks label { white-space: normal; }
+        .compact-picks select { height: 40px; font-size: 16px; }
+      }
+
       .pager-bar {
         display: flex;
         align-items: center;
@@ -2925,6 +2948,7 @@
       <div style="text-align:center;">
         <img src="icon-192.png" alt="AI Video Studio" style="width:76px;height:76px;border-radius:18px;display:block;margin:0 auto;" />
         <div style="font-weight:700;font-size:18px;margin-top:14px;">AI Video Studio</div>
+        <p class="tiny" style="margin-top:4px;">Phát triển bởi Khiêm Phạm · Hukiai</p>
         <div class="avs-boot-spinner" aria-hidden="true"></div>
         <p class="muted" style="margin-top:14px;">Hệ thống đang khởi động, bạn chờ một chút...</p>
       </div>
@@ -3067,6 +3091,17 @@
           </div>
         </div>
         <div class="panel-body field-stack">
+          <div id="aboutApp"><label>Giới thiệu</label>
+            <div style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;margin-top:8px;">
+              <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><img src="icon-192.png" alt="" style="width:34px;height:34px;border-radius:9px;" /><strong>AI Video Studio</strong><span class="pill" style="background:#16a34a;color:#fff;">✓ Bản chính chủ</span></div>
+              <div class="tiny" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 14px;">
+                <div>Chủ sở hữu<br /><strong>Khiêm Phạm</strong></div>
+                <div>Trang chính thức<br /><a href="https://www.hukiai258.com" target="_blank" rel="noopener">hukiai258.com</a></div>
+                <div>Phiên bản<br /><strong id="aboutAppVersion">—</strong></div>
+                <div>Bản quyền<br /><strong>© 2026 Khiêm Phạm · Hukiai</strong></div>
+              </div>
+            </div>
+          </div>
           <div><label for="settingsLanguage">Ngôn ngữ mặc định</label><select id="settingsLanguage"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
           <div><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
           <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
@@ -3087,6 +3122,7 @@
             </div>
           </div>
           <div><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
+          <div><label for="settingsStoryRules">Bộ quy tắc Story</label><p class="tiny" style="margin-top:4px;">Gửi kèm mọi lệnh Story giao cho agent. Mỗi dòng một quy tắc, sửa xong bấm Lưu cài đặt là lệnh sau nhận bản mới. Dòng "SỐ CẢNH CHUYỂN ĐỘNG" quyết định agent phải nộp bao nhiêu clip: đổi số sau dấu = là được.</p><textarea id="settingsStoryRules" rows="10" style="margin-top:6px;width:100%;"></textarea><button class="btn" id="storyRulesResetButton" type="button" style="margin-top:6px;min-height:34px;padding:4px 12px;font-size:13px;">Về quy tắc mặc định</button></div>
           <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Bật được nhiều agent cùng lúc. Agent đang bật sẽ hiện ở ô chọn người làm từng phần việc và ở ô Nguồn của Chat AI. Tắt là không giao việc mới; việc đã giao vẫn làm tiếp. Lưu ngay khi gạt.</p>
             <div class="src-row"><div><strong>Muse</strong><div class="tiny">Chính Muse của bạn, qua cầu nối — hiểu quy tắc của bạn, kiểm tra chất lượng. Không cần API key.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeCode" data-source="claude_code" /></div>
             <div id="agentSourceRows"></div>
@@ -3195,6 +3231,7 @@
           <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
           <a href="https://www.hukiai258.com" target="_blank" rel="noopener">Showcase</a>
         </div>
+        <div class="tiny" id="ownerMark">© 2026 Hukiai · Khiêm Phạm</div>
       </aside>
 
       <main class="main">
@@ -3216,7 +3253,7 @@
             <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="position:relative;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span><span id="chatAiUnreadBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
             <div style="position:relative;display:inline-block;">
               <button class="btn" id="profileButton" type="button" title="Tài khoản">👤</button>
-              <div id="profileDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:200px;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);">
+              <div id="profileDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:200px;max-height:calc(100vh - 80px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);">
                 <div id="userButton" class="tiny" data-page="account" title="Xem Tài khoản & gói" style="padding:8px;margin-bottom:8px;border-bottom:1px solid rgba(148,163,184,.25);text-align:center;font-weight:700;color:var(--text);cursor:pointer;border-radius:6px;">Chưa đăng nhập</div>
                 <button class="btn" id="settingsButton" type="button" style="width:100%;margin-bottom:6px;text-align:left;">Cài đặt</button>
                 <button class="btn" data-page="ai-settings" style="width:100%;margin-bottom:6px;text-align:left;">Cài đặt AI/API</button>
@@ -3367,7 +3404,7 @@
                 <div data-agent-pick-box style="display:none;"><label>Agent viết kịch bản</label><select data-agent-pick="aff_script"></select></div>
                 <div class="field-stack" id="storyWorkPartsField" style="gap:8px;">
                   <div><label>Phần việc của dự án Story này</label><p class="tiny">Chọn ai làm từng phần — mỗi agent chỉ nhận đúng phần được chọn cho mình. Sửa lại được sau trong Quản lý Story.</p></div>
-                  <div id="createWorkConfigFields" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"></div>
+                  <div id="createWorkConfigFields" class="compact-picks" style="grid-template-columns:1fr 1fr;"></div>
                 </div>
                 <div><label style="display:flex;align-items:center;gap:8px;font-weight:400;"><input type="checkbox" id="skipAiCheckbox" style="width:auto;" /> Bỏ qua AI, tôi tự dán/viết kịch bản (có sẵn văn bản)</label></div>
                 <button class="btn primary" id="createProjectButton" type="submit">AI Tạo Kịch Bản</button>
@@ -3841,18 +3878,6 @@
             <button type="button" data-platform="facebook">Facebook</button>
             <button type="button" data-platform="youtube">YouTube</button>
           </div>
-          <div class="panel" id="tiktokApiPanel" style="margin-bottom:14px;">
-            <div class="panel-head"><h3>Kết nối TikTok API</h3></div>
-            <div class="panel-body field-stack" style="gap:8px;">
-              <div id="tiktokApiStatus" class="tiny">Đang kiểm tra trạng thái kết nối TikTok…</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <a class="btn primary" id="tiktokConnectButton" href="/api/tiktok/connect" style="display:none;text-decoration:none;">Kết nối TikTok</a>
-                <button class="btn primary" id="tiktokRefreshStatsButton" type="button" style="display:none;">Cập nhật qua API</button>
-                <button class="btn" id="tiktokDisconnectButton" type="button" style="display:none;">Ngắt kết nối</button>
-              </div>
-              <p class="tiny" style="margin:0;">Qua API chính thức của TikTok: app chỉ đọc số liệu tổng của kênh và lượt xem video công khai, không tự đăng bài. Reload data qua Chrome và nhập tay vẫn dùng được như cũ.</p>
-            </div>
-          </div>
           <div id="channelReloadStatus" class="empty" style="display:none;text-align:left;margin-bottom:12px;"></div>
           <div id="channelMainPanel">
             <div class="grid metrics" id="channelLatestCards">
@@ -3860,6 +3885,15 @@
               <div class="card"><span class="muted">Số video</span><strong id="channelVideoCount">-</strong><span class="trend">Số tổng của kênh</span></div>
               <div class="card"><span class="muted">Tổng like</span><strong id="channelTotalLikes">-</strong><span class="trend">Số tổng của kênh</span></div>
               <div class="card"><span class="muted">Tổng view</span><strong id="channelTotalViews">-</strong><span class="trend">Số tổng của kênh</span></div>
+              <div class="card" id="tiktokApiPanel" title="Qua API chính thức của TikTok: app chỉ đọc số liệu tổng của kênh và lượt xem video công khai, không tự đăng bài. Reload data qua Chrome và nhập tay vẫn dùng được như cũ.">
+                <span class="muted">Kết nối TikTok API</span>
+                <div id="tiktokApiStatus" class="tiny">Đang kiểm tra trạng thái kết nối TikTok…</div>
+                <div class="api-actions">
+                  <a class="btn primary" id="tiktokConnectButton" href="/api/tiktok/connect" style="display:none;text-decoration:none;">Kết nối TikTok</a>
+                  <button class="btn primary" id="tiktokRefreshStatsButton" type="button" style="display:none;">Cập nhật qua API</button>
+                  <button class="btn" id="tiktokDisconnectButton" type="button" style="display:none;">Ngắt kết nối</button>
+                </div>
+              </div>
             </div>
             <div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));">
               <div class="panel">
@@ -3875,7 +3909,7 @@
               </div>
               <div class="panel">
                 <div class="panel-head"><h3>Các mốc đã ghi</h3></div>
-                <div class="panel-body"><div id="channelSnapshotList" class="field-stack" style="gap:8px;"><div class="empty">Chưa có mốc nào.</div></div></div>
+                <div class="panel-body"><div id="channelSnapshotList" style="overflow-x:auto;"><div class="empty">Chưa có mốc nào.</div></div><div class="pager-bar pager-bar-end" id="channelSnapshotPager" style="margin-top:12px;"></div></div>
               </div>
             </div>
           </div>
@@ -5209,7 +5243,7 @@
         renderBridgeTokenSource();
         loadBridgeToken();
         bindAgentSettings();
-        api("/api/desktop/version").then((d) => { const el = $("#settingsAppVersion"); if (el && d.version) el.textContent = ` Phiên bản ${d.version}.`; }).catch(() => {});
+        api("/api/desktop/version").then((d) => { const el = $("#settingsAppVersion"); if (el && d.version) { el.textContent = ` Phiên bản ${d.version}.`; $("#aboutAppVersion").textContent = d.version; } }).catch(() => {});
 
         // --- Chat AI live wiring: page <-> /api/chat/* <-> Supabase, always
         // through this app's backend — the browser never sees the Supabase
@@ -11210,6 +11244,11 @@
         wireChannelAutoConfig();
         adoptChannelAutoConfig(data.settings);
         if ($("#settingsProductRules")) $("#settingsProductRules").value = data.settings.product_rules || "";
+        if ($("#settingsStoryRules") && data.settings.story_rules) {
+          $("#settingsStoryRules").value = data.settings.story_rules;
+          $("#settingsStoryRules").dataset.loaded = "1";
+          $("#settingsStoryRules").dataset.default = data.settings.story_rules_default || "";
+        }
         if ($("#settingsQuota")) $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
         $("#settingsLanguage").value = data.settings.default_language || "Tiếng Việt";
         $("#settingsRatio").value = data.settings.default_ratio || "9:16";
@@ -11996,10 +12035,21 @@
         event.stopPropagation();
         toggleNotifDropdown();
       });
+      $("#storyRulesResetButton")?.addEventListener("click", () => {
+        const box = $("#settingsStoryRules");
+        if (!box.dataset.default) return;
+        box.value = box.dataset.default;
+        toast("Đã điền quy tắc mặc định. Bấm Lưu cài đặt để dùng.");
+      });
       $("#profileButton")?.addEventListener("click", (event) => {
         event.stopPropagation();
         const dropdown = $("#profileDropdown");
-        if (dropdown) dropdown.style.display = dropdown.style.display === "none" ? "block" : "none";
+        if (!dropdown) return;
+        dropdown.style.display = dropdown.style.display === "none" ? "block" : "none";
+        // Danh sách dài hơn cửa sổ thì cuộn ngay trong menu (tính cả Tỉ lệ hiển thị).
+        const zoom = Number(document.documentElement.style.zoom) || 1;
+        dropdown.style.maxHeight = `${Math.max(160, Math.floor((window.innerHeight - dropdown.getBoundingClientRect().top - 12) / zoom))}px`;
+        dropdown.scrollTop = 0;
       });
       document.addEventListener("click", (event) => {
         const dropdown = $("#profileDropdown");
@@ -12611,6 +12661,8 @@
             notifSound: $("#settingsNotifSound") ? $("#settingsNotifSound").checked : true,
             channelAutoConfig: JSON.parse(JSON.stringify(channelAutoState)),
             productRules: $("#settingsProductRules") ? $("#settingsProductRules").value : "",
+            // Chưa tải được quy tắc về thì không gửi, kẻo ghi đè bằng ô trống.
+            storyRules: $("#settingsStoryRules")?.dataset.loaded ? $("#settingsStoryRules").value : undefined,
             // Màu giao diện đi cùng chuyến PUT này (kèm clientSavedAt ở
             // trên) nên hưởng chung cơ chế lưu bền + tự chữa của F1c.
             // Chưa từng set màu nào thì gửi "" để server xoá về mặc định.
@@ -13788,7 +13840,7 @@
         ].filter(Boolean).join(" · ");
         return `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
               <strong>📐 Chốt tỉ lệ + độ dài trước khi giao việc</strong>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="compact-picks">
                 <div><label>Tỉ lệ video</label><select data-chot-aspect="${project.id}">${["9:16", "16:9", "1:1"].map((a) => `<option value="${a}" ${a === aspect ? "selected" : ""}>${a}${a === "9:16" ? " dọc" : a === "16:9" ? " ngang" : " vuông"}</option>`).join("")}</select></div>
                 <div><label>Độ dài mục tiêu</label><select data-chot-duration="${project.id}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select></div>
               </div>
@@ -13817,10 +13869,10 @@
         return (state.agents || []).find((a) => a.value === value)?.name || "Agent đã xóa";
       }
       /** <option> cho Muse + mọi agent đã thêm; giữ lại lựa chọn đã bị xóa để còn thấy. */
-      function agentOptionsHtml(selected, suffix = " làm") {
+      function agentOptionsHtml(selected) {
         const rows = enabledAgents().map((a) => [a.value, a.name]);
         if (isAgentValue(selected) && !rows.some(([v]) => v === selected)) rows.push([selected, `⚠️ ${agentName(selected)}${agentIsOn(selected) ? "" : " (đang tắt)"}`]);
-        return rows.map(([v, l]) => `<option value="${escapeHtml(v)}" ${v === selected ? "selected" : ""}>${escapeHtml(l)}${l.startsWith("⚠️") ? "" : suffix}</option>`).join("");
+        return rows.map(([v, l]) => `<option value="${escapeHtml(v)}" ${v === selected ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
       }
       async function loadAgents() {
         const d = await api("/api/agents");
@@ -13839,7 +13891,7 @@
       function renderAgentPickers() {
         document.querySelectorAll("[data-agent-pick]").forEach((sel) => {
           const on = enabledAgents();
-          sel.innerHTML = agentOptionsHtml(on.some((a) => a.value === sel.value) ? sel.value : on[0]?.value || "Muse", "");
+          sel.innerHTML = agentOptionsHtml(on.some((a) => a.value === sel.value) ? sel.value : on[0]?.value || "Muse");
           sel.closest("[data-agent-pick-box]").style.display = activeAgents().length && !(sel.dataset.agentPick === "aff_script" && activeAiProvider() !== "Muse") ? "" : "none";
         });
         const createBox = $("#createWorkConfigFields");
@@ -13910,12 +13962,12 @@
         });
       }
       const WORK_PART_DEFS = [
-        { key: "script", label: "✍️ Kịch bản", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
-        { key: "illustrations", label: "🎨 Dàn nhân vật + tranh từng cảnh", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
-        { key: "voice", label: "🎙️ Voice", options: [["exe", "Exe làm (giọng minan)"], ["off", "Không giao"]] },
-        { key: "video", label: "🎬 Ghép video", options: [["Muse", "Muse làm (bản nháp)"], ["exe", "Exe làm (bản chính)"], ["off", "Không giao"]] },
-        { key: "thumbnail", label: "🖼️ Thumbnail", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
-        { key: "metadata", label: "🏷️ Tiêu đề + mô tả + hashtag", options: [["Muse", "Muse làm"], ["off", "Không giao"]] },
+        { key: "script", label: "✍️ Kịch bản", options: [["Muse", "Muse"], ["off", "Không giao"]] },
+        { key: "illustrations", label: "🎨 Dàn nhân vật + tranh từng cảnh", options: [["Muse", "Muse"], ["off", "Không giao"]] },
+        { key: "voice", label: "🎙️ Voice", options: [["exe", "Exe"], ["off", "Không giao"]] },
+        { key: "video", label: "🎬 Ghép video", options: [["Muse", "Muse"], ["exe", "Exe"], ["off", "Không giao"]] },
+        { key: "thumbnail", label: "🖼️ Thumbnail", options: [["Muse", "Muse"], ["off", "Không giao"]] },
+        { key: "metadata", label: "🏷️ Tiêu đề + mô tả + hashtag", options: [["Muse", "Muse"], ["off", "Không giao"]] },
       ];
       const DEFAULT_WORK_CONFIG = { script: "Muse", illustrations: "Muse", voice: "exe", video: "exe", thumbnail: "Muse", metadata: "Muse" };
       // AFF dùng cùng cơ chế giao việc như Story, chỉ bỏ phần tranh minh
@@ -13954,7 +14006,7 @@
       }
       function approvalChecksHtml(cfg, attr, kind = "content") {
         const defs = workPartDefsForKind(kind).filter((d) => d.key in DEFAULT_APPROVAL_CONFIG);
-        return `<div class="field-stack" style="gap:6px;"><span class="tiny" style="font-weight:700;">✅ Phần cần bạn duyệt trước khi xong</span><div style="display:flex;flex-wrap:wrap;gap:6px 14px;">${defs.map((d) => `<label class="tiny" style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" ${attr}="${d.key}" ${cfg[d.key] ? "checked" : ""} /> ${d.label}</label>`).join("")}</div><span class="tiny" style="color:var(--muted,#94a3b8);">Phần có tick: agent nộp xong sẽ dừng ở "Chờ duyệt" — bạn bấm ✅ Duyệt thì mới làm tiếp. Không tick thì xong luôn.</span></div>`;
+        return `<div class="field-stack" style="gap:6px;"><span class="tiny" style="font-weight:700;">✅ Phần cần bạn duyệt trước khi xong</span><div style="display:flex;flex-wrap:wrap;gap:6px 18px;">${defs.map((d) => `<label class="tiny" style="display:inline-flex;justify-content:flex-start;align-items:center;gap:6px;width:auto;margin:0;white-space:nowrap;cursor:pointer;"><input type="checkbox" ${attr}="${d.key}" ${cfg[d.key] ? "checked" : ""} style="width:auto;flex:0 0 auto;margin:0;" /> ${d.label}</label>`).join("")}</div><span class="tiny" style="color:var(--muted,#94a3b8);">Phần có tick: agent nộp xong sẽ dừng ở "Chờ duyệt" — bạn bấm ✅ Duyệt thì mới làm tiếp. Không tick thì xong luôn.</span></div>`;
       }
       function readApprovalFrom(root, attr) {
         const cfg = { ...DEFAULT_APPROVAL_CONFIG };
@@ -14344,6 +14396,30 @@
           box.textContent = `⚠️ Không kiểm tra được trạng thái TikTok API: ${err.message || err}`;
         }
       }
+      const channelSnapshotUi = { items: [], page: 1 };
+      function paintChannelSnapshots() {
+        const size = 10;
+        const { items } = channelSnapshotUi;
+        const totalPages = Math.max(1, Math.ceil(items.length / size));
+        channelSnapshotUi.page = Math.min(totalPages, Math.max(1, channelSnapshotUi.page));
+        const { page } = channelSnapshotUi;
+        const sourceOf = (src) => /API/i.test(src) ? "API" : /Nhập tay/i.test(src) ? "Thủ công" : src;
+        $("#channelSnapshotList").innerHTML = items.length ? `<table class="snap-table"><thead><tr><th>Nguồn</th><th>Thời gian</th><th>Follow</th><th>View</th><th>Like</th><th>Video</th></tr></thead><tbody>${items.slice((page - 1) * size, page * size).map((s) => {
+          const at = new Date(s.created_at);
+          const when = `${at.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} - ${at.toLocaleDateString("vi-VN")}`;
+          return `<tr><td><span class="pill">${escapeHtml(sourceOf(String(s.source || "")))}</span></td><td>${when}</td><td><b>${fmtNum(s.followers)}</b></td><td>${fmtNum(s.total_views)}</td><td>${fmtNum(s.total_likes)}</td><td>${fmtNum(s.video_count)}</td></tr>`;
+        }).join("")}</tbody></table>` : '<div class="empty">Chưa có mốc nào.</div>';
+        const pager = $("#channelSnapshotPager");
+        pager.innerHTML = totalPages > 1
+          ? `<button class="btn" type="button" data-snap-page="-1" ${page <= 1 ? "disabled" : ""}>← Trước</button>
+              <span class="tiny" style="font-weight:700;">Trang ${page} / ${totalPages} · ${items.length} mốc</span>
+              <button class="btn" type="button" data-snap-page="1" ${page >= totalPages ? "disabled" : ""}>Sau →</button>`
+          : "";
+        pager.querySelectorAll("[data-snap-page]").forEach((btn) => btn.addEventListener("click", () => {
+          channelSnapshotUi.page += Number(btn.dataset.snapPage);
+          paintChannelSnapshots();
+        }));
+      }
       async function loadChannels(silent = false) {
         fillNichePresets();
         if (channelPlatform !== "tiktok") return;
@@ -14358,7 +14434,8 @@
           $("#channelTotalViews").textContent = latest ? fmtNum(latest.total_views) : "-";
           $("#channelFollowersAt").textContent = latest ? `Mốc gần nhất: ${fmtWhen(latest.created_at)} · nguồn ${latest.source}` : "Chưa có mốc nào";
           if (latest && !$("#channelNameInput").value) $("#channelNameInput").value = latest.channel_name || "";
-          $("#channelSnapshotList").innerHTML = snaps.length ? snaps.map((s) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span class="pill">${escapeHtml(s.source)}</span><span class="tiny">${fmtWhen(s.created_at)}</span><span class="tiny">Follow <b>${fmtNum(s.followers)}</b> · Video ${fmtNum(s.video_count)} · Like ${fmtNum(s.total_likes)} · View ${fmtNum(s.total_views)}</span></div>`).join("") : '<div class="empty">Chưa có mốc nào.</div>';
+          channelSnapshotUi.items = snaps;
+          paintChannelSnapshots();
           // Trạng thái yêu cầu Reload đang chờ + thông báo quá hạn (mẫu chốt Mục 1).
           const reqData = await api("/api/claude-requests?kind=channel_reload");
           const pendingReq = (reqData.requests || []).find((r) => r.status === "pending");
@@ -14552,11 +14629,11 @@
           const controls = `${cell.status === "review" ? `<button class="btn primary" type="button" data-clip-approve="${item.n}" data-slot="${slot}" data-project="${pid}" style="padding:4px 12px;">✅ Duyệt</button> ` : ""}${canReject ? `<button class="btn" type="button" data-clip-reject-open="${key}" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button>` : ""}${mode.maker === "me" && ["doing", "review", "error"].includes(cell.status) ? ` <label class="btn" style="width:auto;display:inline-flex;margin:0;padding:4px 12px;cursor:pointer;">⬆ ${cell.file ? "Thay file" : "Tải file lên"}<input type="file" data-clip-upload="${item.n}" data-slot="${slot}" data-project="${pid}" accept="${slot === "frame" ? "image/png,image/jpeg" : "video/mp4"}" style="display:none;" /></label>` : ""}`;
           const reject = canReject ? `<div data-clip-reject-box="${key}" class="field-stack" style="display:${clipRejectDrafts[key] != null ? "" : "none"};"><textarea data-clip-reason="${key}" rows="2" placeholder="Lý do: sai chỗ nào, cần sửa thế nào">${escapeHtml(clipRejectDrafts[key] || "")}</textarea><div style="display:flex;gap:8px;"><button class="btn primary" type="button" data-clip-reject-send="${item.n}" data-key="${key}" data-slot="${slot}" data-project="${pid}">Gửi yêu cầu sửa</button><button class="btn" type="button" data-clip-reject-close="${key}">Thôi</button></div></div>` : "";
           return `<div style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><strong>Clip ${item.n} · ${fmtClipTime(item.start)}–${fmtClipTime(item.end)}</strong><span class="pill" style="background:${meta.bg};color:${cell.status === "review" ? "#1f2937" : "#fff"};">${meta.label}</span></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><strong>Clip ${item.n}${item.scenes?.length ? ` · Scene ${item.scenes.join(", ")}` : ""}</strong><span class="pill" style="background:${meta.bg};color:${cell.status === "review" ? "#1f2937" : "#fff"};">${meta.label}</span></div>
               ${media}
               <div class="tiny">🎙️ ${escapeHtml(item.voiceText)}</div>
               ${item.visual ? `<div class="tiny" style="color:var(--muted,#94a3b8);">🎥 ${escapeHtml(item.visual)}</div>` : ""}
-              <div class="tiny" style="color:var(--muted,#94a3b8);">Cần ít nhất ${String(item.durationSec).replace(".", ",")} giây${cell.round ? ` · bản ${cell.round}` : ""}${item.continues ? " · nối tiếp clip trước" : ""}</div>
+              <div class="tiny" style="color:var(--muted,#94a3b8);">⏱️ ${fmtClipTime(item.start)}–${fmtClipTime(item.end)} · cần ${String(item.durationSec).replace(".", ",")} giây${slot === "clip" && clip?.durationSec ? ` · clip thật ${String(Math.round(clip.durationSec * 10) / 10).replace(".", ",")} giây` : ""}${cell.round ? ` · bản ${cell.round}` : ""}${item.continues ? " · nối tiếp clip trước" : ""}</div>
               ${cell.reason ? `<div class="tiny" style="color:#dc2626;">Yêu cầu sửa: ${escapeHtml(cell.reason)}</div>` : ""}
               ${cell.status === "error" && cell.note ? `<div class="tiny" style="color:#dc2626;">${escapeHtml(cell.note)}</div>` : ""}
               <div>${controls}</div>${reject}
@@ -14710,7 +14787,7 @@
         const postedUrl = parts.postedUrl || product?.tiktok_post_url || "";
         const wcBlock = `<div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
               <strong>⚙️ Phần việc — ai làm phần nào</strong>
-              <div data-wc-box="${project.id}" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">${workConfigSelectsHtml(workConfigFromParts(parts, kind), "data-wc-key", kind)}</div>
+              <div data-wc-box="${project.id}" class="compact-picks">${workConfigSelectsHtml(workConfigFromParts(parts, kind), "data-wc-key", kind)}</div>
               <div data-ap-box="${project.id}">${approvalChecksHtml(approvalConfigFromParts(parts), "data-ap-key", kind)}</div>
               ${kind === "affiliate" ? (() => { const cc = characterConfigFromParts(parts); return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                 <div><label>👤 Nhân vật</label><input data-char-name="${project.id}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" /></div>
