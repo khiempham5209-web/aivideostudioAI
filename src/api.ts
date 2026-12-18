@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import dotenv from "dotenv";
+import { targetVoiceWords } from "./voice-rate.js";
 import { generateScriptFromPrompt, generateProductFactSheet, generateProductConcepts, callGemini, DEFAULT_MODEL, type ProductFactSheet } from "./agent/prompt-to-script.js";
 import { runTemplatePipeline } from "./render/template-pipeline.js";
 import { composeTemplate } from "./render/template-composer.js";
@@ -16,6 +17,8 @@ import { loadConfig } from "./config.js";
 import { toSlug } from "./utils/slug.js";
 import { hashPassword, verifyPassword, generateTotpSecret, verifyTotpCode, buildTotpQrCode } from "./auth/local-auth.js";
 import { FFMPEG_BIN, FFPROBE_BIN } from "./utils/binaries.js";
+import { assembleClips, probeMedia } from "./render/clip-assembler.js";
+import { buildClipPlan, checkSubmission, planPartStatus, retimePlan, scriptKeyOf, type ClipFile, type ClipPlan, type ClipSlotName, type PlanScene } from "./clip-plan.js";
 import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
@@ -160,6 +163,14 @@ import {
   getStatsCache,
   setStatsCache,
   invalidateStatsCache,
+  agentHasProject,
+  onSharedWrite,
+  getActiveAgentByTokenHash,
+  getAgent,
+  listAgents,
+  saveAgent,
+  touchAgent,
+  type AgentRecord,
   createClaudeRequest as rawCreateClaudeRequest,
   listClaudeRequests,
   listPendingClaudeRequests,
@@ -186,10 +197,60 @@ import { buildAgentOrder } from "./agent-order.js";
 /** Mọi lệnh giao agent đi qua đây: server đóng gói payload theo mẫu lệnh
  *  cố định (payload.order — xem src/agent-order.ts). Field cũ giữ nguyên. */
 function createClaudeRequest(data: Parameters<typeof rawCreateClaudeRequest>[0]): ReturnType<typeof rawCreateClaudeRequest> {
-  let payload: unknown = data.payload;
+  let payload = data.payload as Record<string, unknown>;
   try { payload = buildAgentOrder(data.ownerEmail, data.kind, data.payload); }
   catch (error) { console.error("Đóng gói lệnh agent lỗi (vẫn giao payload gốc):", error instanceof Error ? error.message : String(error)); }
+  // payload.agentId names the only agent that may see this order; none = Muse.
+  if (isOtherAgent(payload?.agentId)) {
+    const name = agentName(payload.agentId);
+    payload = { ...payload, agentName: name };
+    const order = payload.order as { instruction?: string; recipient?: string } | undefined;
+    if (order?.instruction) payload.order = { ...order, recipient: name, instruction: `NGƯỜI NHẬN: ${name}\n${order.instruction.split("Muse").join(name)}` };
+  }
   return rawCreateClaudeRequest({ ...data, payload });
+}
+
+/* ===== Nhiều agent (chủ chốt 2026-12-18) =====
+ * Người làm một phần việc được ghi bằng một giá trị: "Muse" (token cầu nối
+ * sẵn có) hoặc "agent:<id>" (agent thêm ở Cài đặt, token riêng). Cùng giá
+ * trị đó nằm trong workConfig, parts[x].provider, clipMode.maker và
+ * payload.agentId của lệnh. */
+const isOtherAgent = (value: unknown): value is string => typeof value === "string" && /^agent:agt_[A-Za-z0-9_]+$/.test(value);
+const isAgentValue = (value: unknown): value is string => value === "Muse" || isOtherAgent(value);
+function agentName(value: unknown): string {
+  return isOtherAgent(value) ? getAgent(value.slice(6))?.name ?? "Agent đã xóa" : "Muse";
+}
+/** payload.agentId for an order meant for this worker (Muse has none). */
+/** Still connected, whatever its on/off switch says: work it already has goes back to it. */
+const agentExists = (value: unknown): value is string => value === "Muse" || (isOtherAgent(value) && getAgent(value.slice(6))?.status === "active");
+const agentIdOf = (value: unknown) => (isOtherAgent(value) ? { agentId: value } : {});
+function assertAgentUsable(ownerEmail: string, value: unknown): string | null {
+  if (!isAgentValue(value)) return null;
+  if (isOtherAgent(value)) {
+    const agent = getAgent(value.slice(6));
+    if (!agent || agent.owner_email !== ownerEmail || agent.status !== "active") return "Agent được chọn đã bị xóa — chọn agent khác rồi giao lại.";
+  }
+  // Switched off in Settings ▸ Nguồn xử lý (an account preference).
+  const prefs = (safeParseJson(getUserSettings(ownerEmail).client_prefs ?? "{}") as { prefs?: { agentsOff?: unknown } } | null)?.prefs;
+  return Array.isArray(prefs?.agentsOff) && prefs.agentsOff.includes(value) ? `${agentName(value)} đang tắt ở Cài đặt ▸ Nguồn xử lý. Bật lại hoặc chọn agent khác.` : null;
+}
+
+/* Muse đọc việc từ server web. Khi web còn chạy bản chưa biết nhiều agent /
+ * chia clip, lệnh loại mới sẽ rơi nhầm vào tay Muse — nên exe chặn lại. */
+const MIN_WEB_FOR_AGENTS = "1.4.12";
+let webVersionSeen: string | null = null;
+async function refreshWebVersion() {
+  try {
+    const res = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/version`, { signal: AbortSignal.timeout(8000) });
+    if (res.ok) webVersionSeen = String(((await res.json()) as { version?: string }).version ?? "") || webVersionSeen;
+  } catch { /* offline: keep what was last seen */ }
+}
+/** null = orders of the new kinds can be sent; otherwise why not. */
+function newOrdersBlocked(): string | null {
+  if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
+  if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_AGENTS) >= 0) return null;
+  void refreshWebVersion(); // the web may just have been updated: the next try sees it
+  return `Web đang chạy bản ${webVersionSeen ?? "chưa rõ"}, chưa dùng được phần này. Cần cập nhật web lên ${MIN_WEB_FOR_AGENTS} trở lên.`;
 }
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
@@ -227,6 +288,10 @@ const PRODUCTION_BACKEND_URL = "https://aivideostudioaibackend.onrender.com";
 // machine resources to spend. Toggle back off once the Render plan has
 // enough RAM to run this reliably.
 const DISABLE_WEB_RENDER = process.env.DISABLE_WEB_RENDER === "true";
+if (!IS_PRODUCTION && !DISABLE_WEB_RENDER && process.env.DATABASE_URL) {
+  void refreshWebVersion();
+  setInterval(() => void refreshWebVersion(), 5 * 60_000).unref();
+}
 const DESKTOP_DOWNLOAD_URL = "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe";
 function webRenderBlockedMessage(): string {
   return `Xuất video trên bản web đang tạm khoá vì máy chủ free tier không đủ RAM để render (Chrome ẩn + ffmpeg). Vui lòng dùng bản desktop để xuất video: ${DESKTOP_DOWNLOAD_URL}`;
@@ -1494,6 +1559,8 @@ async function handleChatCreateThread(req: IncomingMessage, res: ServerResponse)
   const body = (await readJsonBody(req).catch(() => ({}))) as { title?: unknown; source?: unknown };
   const source = typeof body.source === "string" && body.source.trim() ? body.source.trim().slice(0, 40) : "claude_code";
   const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : CHAT_DEFAULT_THREAD_TITLE;
+  const unusable = assertAgentUsable(user.email, isOtherAgent(source) ? source : "Muse") ?? (isOtherAgent(source) ? newOrdersBlocked() : null);
+  if (unusable) { sendJson(res, 409, { error: unusable }); return; }
   try {
     const rows = await supabaseFetch("chat_threads", { method: "POST", body: { title, source }, prefer: "return=representation" });
     const thread = Array.isArray(rows) ? rows[0] : rows;
@@ -1541,6 +1608,9 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
     return;
   }
   try {
+    const source = await chatThreadSource(threadId);
+    const unusable = assertAgentUsable(user.email, isOtherAgent(source) ? source : "Muse");
+    if (unusable) { sendJson(res, 409, { error: unusable }); return; }
     const userRows = await supabaseFetch("chat_messages", {
       method: "POST",
       body: { thread_id: threadId, role: "user", content },
@@ -1551,7 +1621,7 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
     // of leaving the user staring at an unanswered message.
     const statusRows = await supabaseFetch("chat_messages", {
       method: "POST",
-      body: { thread_id: threadId, role: "status", status: "received", content: "Đã nhận — đang chờ Muse xử lý" },
+      body: { thread_id: threadId, role: "status", status: "received", content: `Đã nhận — đang chờ ${agentName(source)} xử lý` },
       prefer: "return=representation",
     });
     await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
@@ -1673,9 +1743,68 @@ function getEnvBridgeToken(): string | null {
   return value ? value : null;
 }
 
+/* ===== Neon chỉ thức khi có việc (2026-12-18) =====
+ * Agent hỏi web mỗi phút. Hỏi tới đâu đọc Neon tới đó thì Neon thức cả ngày
+ * và bị tính tiền giờ máy. Vì vậy web chỉ đọc lại khi một máy khác báo vừa
+ * ghi (POST /api/desktop/changed), hoặc sau 60 phút để phòng sót. */
+const POLL_MERGE_MAX_AGE_MS = 60 * 60_000;
+let sharedDataChanged = true;
+let lastPollMergeAt = 0;
+let pollMergeInFlight: Promise<void> | null = null;
+let cachedBridgeToken: string | null = null;
+/** Open lines from desktops older than 1.4.13, which do not report their
+ *  writes: while one is connected, poll the mirror the old way. */
+const silentDesktops = new Set<ServerResponse>();
+function mergeForPoll(): Promise<void> {
+  if (pollMergeInFlight) return pollMergeInFlight;
+  if (!sharedDataChanged && silentDesktops.size) {
+    return mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  }
+  if (!sharedDataChanged && Date.now() - lastPollMergeAt < POLL_MERGE_MAX_AGE_MS) return Promise.resolve();
+  sharedDataChanged = false;
+  lastPollMergeAt = Date.now();
+  cachedBridgeToken = null;
+  pollMergeInFlight = mergeBridgeTablesFromPostgres({ force: true })
+    .catch((error) => {
+      sharedDataChanged = true;
+      console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error));
+    })
+    .finally(() => { pollMergeInFlight = null; });
+  return pollMergeInFlight;
+}
+/** Other side: this PC tells the web server that it has just written. */
+let tellWebTimer: ReturnType<typeof setTimeout> | null = null;
+function tellWebDataChanged(delayMs = 1_000, attempt = 0) {
+  if (tellWebTimer) return;
+  tellWebTimer = setTimeout(async () => {
+    tellWebTimer = null;
+    try {
+      const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/changed`, {
+        method: "POST", headers: { Authorization: `Bearer ${process.env.DEVICE_SYNC_TOKEN ?? ""}` }, signal: AbortSignal.timeout(60_000),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    } catch (error) {
+      if (attempt < 5) tellWebDataChanged(15_000 * (attempt + 1), attempt + 1);
+      else console.warn("Không báo được cho web là có dữ liệu mới:", error instanceof Error ? error.message : String(error));
+    }
+  }, delayMs);
+  tellWebTimer.unref?.();
+}
+if (!IS_PRODUCTION && process.env.DEVICE_SYNC_TOKEN) onSharedWrite(() => tellWebDataChanged());
+
+/** POST /api/desktop/changed and GET /api/desktop/agents-seen (device token). */
+async function handleDesktopSignal(req: IncomingMessage, res: ServerResponse) {
+  const email = await resolveDeviceTokenEmail((req.headers.authorization ?? "").replace(/^bearer\s+/i, ""));
+  if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
+  if (req.method === "POST") { sharedDataChanged = true; sendJson(res, 200, { ok: true }); return; }
+  sendJson(res, 200, { muse: museLastSeenAt, agents: Object.fromEntries(listAgents(email).map((a) => [a.id, a.last_seen_at])) });
+}
+
 async function getStoredBridgeToken(): Promise<string | null> {
+  if (cachedBridgeToken) return cachedBridgeToken;
   const value = await getSiteSetting(BRIDGE_TOKEN_KEY);
-  return value && value.trim() ? value.trim() : null;
+  cachedBridgeToken = value && value.trim() ? value.trim() : null;
+  return cachedBridgeToken;
 }
 
 // The effective bridge token: env-pinned when BRIDGE_TOKEN is set, else the
@@ -1691,10 +1820,62 @@ async function ensureBridgeToken(): Promise<{ token: string; source: BridgeToken
   if (resolved.token) return { token: resolved.token, source: resolved.source };
   const token = randomBytes(32).toString("hex");
   await setSiteSetting(BRIDGE_TOKEN_KEY, token);
+  cachedBridgeToken = token;
   return { token, source: "settings" };
 }
 
+const bridgeCallers = new WeakMap<IncomingMessage, string>();
+/** Who is calling the bridge: "Muse" or "agent:<id>". */
+const callerOf = (req: IncomingMessage) => bridgeCallers.get(req) ?? "Muse";
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+let museLastSeenAt: string | null = null;
+
+/* A chat thread belongs to one agent, named by its source column:
+ * "agent:<id>", anything else = Muse. */
+const threadIsFor = (source: unknown, caller: string) => (isOtherAgent(source) ? source : "Muse") === caller;
+async function chatThreadSource(threadId: string): Promise<unknown> {
+  const rows = await supabaseFetch(`chat_threads?select=source&id=eq.${encodeURIComponent(threadId)}`);
+  return Array.isArray(rows) && rows[0] ? (rows[0] as { source?: unknown }).source ?? null : undefined;
+}
+/** Sends the refusal itself; true = this caller may use the thread. */
+async function callerOwnsThread(req: IncomingMessage, res: ServerResponse, threadId: string): Promise<boolean> {
+  if (threadIsFor(await chatThreadSource(threadId), callerOf(req))) return true;
+  sendJson(res, 403, { error: "Đoạn chat này không dành cho agent của bạn." });
+  return false;
+}
+
+/** The channel numbers and the product store belong to Muse's own token. */
+async function requireMuseToken(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  if (!(await requireBridgeToken(req, res))) return false;
+  if (callerOf(req) === "Muse") return true;
+  sendJson(res, 403, { error: "Phần này chỉ dành cho Muse." });
+  return false;
+}
+
+/** Each agent may only touch what was given to it. Empty string = allowed. */
+function callerBlocked(req: IncomingMessage, project: ProjectRecord, part?: string): string {
+  const caller = callerOf(req);
+  if (!part) return caller === "Muse" || agentHasProject(caller, project.owner_email, project.id) ? "" : "Dự án này không giao cho agent của bạn.";
+  const worker = (readProjectParts(project)[part] as { provider?: unknown } | undefined)?.provider;
+  if (caller === "Muse" ? !isOtherAgent(worker) : worker === caller) return "";
+  return `Phần ${part} đang giao cho ${isAgentValue(worker) ? agentName(worker) : "người khác"} — không nộp thay.`;
+}
+function requestBlocked(req: IncomingMessage, request: { payload_json: string } | undefined): string {
+  const assignee = request ? (safeParseJson(request.payload_json) as Record<string, unknown>).agentId ?? "Muse" : "Muse";
+  return assignee === callerOf(req) ? "" : "Lệnh này không giao cho agent của bạn.";
+}
+
 async function requireBridgeToken(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const bearer = /^bearer\s+(avs_\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+  if (bearer) {
+    await mergeForPoll(); // a token made, replaced or removed on another machine
+    const agent = getActiveAgentByTokenHash(hashToken(bearer));
+    if (!agent) { sendJson(res, 401, { error: "Token agent không đúng hoặc đã bị thay/xóa." }); return false; }
+    touchAgent(agent);
+    bridgeCallers.set(req, `agent:${agent.id}`);
+    return true;
+  }
+  await mergeForPoll();
   const { token: stored } = await resolveBridgeToken();
   if (!stored) {
     sendJson(res, 503, { error: "bridge token not configured" });
@@ -1710,6 +1891,7 @@ async function requireBridgeToken(req: IncomingMessage, res: ServerResponse): Pr
     sendJson(res, 401, { error: "Invalid bridge token" });
     return false;
   }
+  museLastSeenAt = new Date().toISOString();
   return true;
 }
 
@@ -1734,11 +1916,13 @@ async function handleBridgeInbox(req: IncomingMessage, res: ServerResponse) {
     const threadIds = [...new Set(messages.map((m) => String(m.thread_id ?? "")).filter(Boolean))];
     if (threadIds.length) {
       const inList = threadIds.map((id) => `"${encodeURIComponent(id)}"`).join(",");
-      const threadRows = await supabaseFetch(`chat_threads?select=id,title&id=in.(${inList})`);
-      const titles = new Map(
-        ((Array.isArray(threadRows) ? threadRows : []) as Array<Record<string, unknown>>).map((t) => [String(t.id), t.title ?? null]),
+      const threadRows = await supabaseFetch(`chat_threads?select=id,title,source&id=in.(${inList})`);
+      const threads = new Map(
+        ((Array.isArray(threadRows) ? threadRows : []) as Array<Record<string, unknown>>).map((t) => [String(t.id), t]),
       );
-      for (const m of messages) m.thread_title = titles.get(String(m.thread_id)) ?? null;
+      for (const m of messages) m.thread_title = threads.get(String(m.thread_id))?.title ?? null;
+      sendJson(res, 200, { messages: messages.filter((m) => threadIsFor(threads.get(String(m.thread_id))?.source, callerOf(req))) });
+      return;
     }
     sendJson(res, 200, { messages });
   } catch {
@@ -1754,7 +1938,7 @@ async function handleBridgeThreads(req: IncomingMessage, res: ServerResponse) {
   }
   try {
     const rows = await supabaseFetch("chat_threads?select=id,title,source,created_at,updated_at&order=updated_at.desc");
-    sendJson(res, 200, { threads: Array.isArray(rows) ? rows : [] });
+    sendJson(res, 200, { threads: (Array.isArray(rows) ? rows as Array<Record<string, unknown>> : []).filter((t) => threadIsFor(t.source, callerOf(req))) });
   } catch {
     chatUpstreamError(res);
   }
@@ -1775,6 +1959,7 @@ async function handleBridgeHistory(req: IncomingMessage, res: ServerResponse) {
   const limitRaw = Number(params.get("limit") ?? 200);
   const limit = Number.isFinite(limitRaw) ? Math.min(1000, Math.max(1, Math.floor(limitRaw))) : 200;
   try {
+    if (!(await callerOwnsThread(req, res, threadId))) return;
     const rows = await supabaseFetch(
       `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc&limit=${limit}`,
     );
@@ -1798,6 +1983,7 @@ async function handleBridgeReply(req: IncomingMessage, res: ServerResponse) {
     return;
   }
   try {
+    if (!(await callerOwnsThread(req, res, threadId))) return;
     const rows = await supabaseFetch("chat_messages", {
       method: "POST",
       body: { thread_id: threadId, role: "assistant", content },
@@ -1833,6 +2019,7 @@ async function handleBridgeStatus(req: IncomingMessage, res: ServerResponse) {
     return;
   }
   try {
+    if (!(await callerOwnsThread(req, res, threadId))) return;
     const rows = await supabaseFetch("chat_messages", {
       method: "POST",
       body: { thread_id: threadId, role: "status", status, content },
@@ -1896,6 +2083,7 @@ async function handleChatBridgeTokenRegenerate(req: IncomingMessage, res: Server
   }
   const token = randomBytes(32).toString("hex");
   await setSiteSetting(BRIDGE_TOKEN_KEY, token);
+  cachedBridgeToken = token;
   sendJson(res, 200, { token, source: "settings" as BridgeTokenSource });
 }
 
@@ -2988,7 +3176,8 @@ function sanitizeWorkConfig(input: unknown, mode?: string): Record<string, strin
   const out: Record<string, string> = {};
   for (const key of Object.keys(WORK_CONFIG_DEFAULTS)) {
     const value = typeof src[key] === "string" ? (src[key] as string) : "";
-    out[key] = WORK_CONFIG_ALLOWED[key].includes(value) ? value : defaults[key];
+    const allowed = WORK_CONFIG_ALLOWED[key];
+    out[key] = allowed.includes(value) || (allowed.includes("Muse") && isOtherAgent(value)) ? value : defaults[key];
   }
   // AFF never owes comic illustrations — product media is the visual.
   if (mode === "affiliate") out.illustrations = "off";
@@ -3104,6 +3293,381 @@ async function stampExistingVoices(ownerEmail: string): Promise<void> {
   }
 }
 
+/* ===== Video AFF chia clip nhỏ (chủ chốt 2026-12-18) =====
+ * Kịch bản → Voice → Khung hình (duyệt) → Clip (duyệt từng clip) → máy
+ * tính ghép final. Bật theo từng dự án: parts_json.clipMode. Trạng thái
+ * nằm ở parts_json.clipPlan (src/clip-plan.ts). */
+/** maker: "me", "Muse" or "agent:<id>". */
+interface ClipMode { enabled: boolean; maker: string; setting: string }
+function clipModeOf(parts: Record<string, unknown>): ClipMode {
+  const raw = (parts.clipMode && typeof parts.clipMode === "object" ? parts.clipMode : {}) as Record<string, unknown>;
+  return { enabled: raw.enabled === true, maker: raw.maker === "me" || isOtherAgent(raw.maker) ? raw.maker : "Muse", setting: typeof raw.setting === "string" ? raw.setting : "" };
+}
+function clipPlanOf(parts: Record<string, unknown>): ClipPlan | null {
+  const plan = parts.clipPlan as ClipPlan | undefined;
+  return plan && Array.isArray(plan.items) && plan.items.length ? plan : null;
+}
+function readProjectParts(project: ProjectRecord): Record<string, unknown> {
+  try { return project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { return {}; }
+}
+function planScenesOf(projectId: string): PlanScene[] {
+  return listScenes(projectId).map((s) => ({ voiceText: s.voice_text, visual: s.visual_query })).filter((s) => s.voiceText.trim());
+}
+function newestVoiceover(projectId: string) {
+  return listAssets(projectId)
+    .filter((a) => a.type === "audio" && a.file_name.startsWith("voiceover-") && !a.trashed_at)
+    .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
+}
+
+/** Writes the plan and keeps the project's Video row in step with it. */
+function saveClipPlan(projectId: string, parts: Record<string, unknown>, plan: ClipPlan) {
+  plan.updatedAt = new Date().toISOString();
+  parts.clipPlan = plan;
+  const prev = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+  const agentStage = (plan.status === "frames" || plan.status === "clips") && clipModeOf(parts).maker !== "me";
+  parts.video = { ...prev, ...planPartStatus(plan), approvedAt: null, updatedAt: plan.updatedAt, provider: agentStage ? clipModeOf(parts).maker : "exe" };
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  return updated;
+}
+
+const CLIP_ORDER_KINDS = ["clip_frames", "clip_videos", "clip_revise"];
+function supersedeClipOrders(projectId: string, note: string, match: (payload: Record<string, unknown>) => boolean = () => true) {
+  for (const r of listPendingClaudeRequests()) {
+    if (!CLIP_ORDER_KINDS.includes(r.kind)) continue;
+    const payload = safeParseJson(r.payload_json) as Record<string, unknown>;
+    if (payload.projectId === projectId && match(payload)) updateClaudeRequest(r.id, { status: "failed", result_note: note });
+  }
+}
+
+/** One order = one job: all frames, all clips, or a single redo. */
+function fileClipOrder(project: ProjectRecord, parts: Record<string, unknown>, plan: ClipPlan, slot: ClipSlotName, targets: number[], reason?: string) {
+  const maker = clipModeOf(parts).maker;
+  if (maker === "me" || !targets.length) return;
+  const blocked = assertAgentUsable(project.owner_email, maker) ?? newOrdersBlocked();
+  if (blocked) {
+    // Shown on each item; "Giao lại phần chưa nộp" sends it when possible.
+    for (const item of plan.items) if (targets.includes(item.n)) item[slot] = { ...item[slot], status: "error", note: blocked };
+    saveClipPlan(project.id, parts, plan);
+    return;
+  }
+  supersedeClipOrders(project.id, "Đã thay bằng lệnh mới.", (pl) =>
+    pl.slot === slot && Array.isArray(pl.targets) && (pl.targets as number[]).every((n) => targets.includes(n)));
+  const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
+  const cc = (parts.characterConfig && typeof parts.characterConfig === "object" ? parts.characterConfig : {}) as Record<string, unknown>;
+  const productImages = [product?.image_url ?? "", ...String(product?.media_urls ?? "").split(/[\s,"[\]]+/)].filter((u) => /^https?:/.test(u));
+  createClaudeRequest({
+    ownerEmail: project.owner_email,
+    kind: reason ? "clip_revise" : slot === "frame" ? "clip_frames" : "clip_videos",
+    payload: {
+      ...agentIdOf(maker),
+      projectId: project.id, mode: "affiliate", slot, targets, reason,
+      projectTitle: project.title || project.topic || "", aspectRatio: plan.aspect, totalSec: plan.totalSec,
+      lock: {
+        character: (typeof cc.character === "string" && cc.character.trim()) || "Ômaichi",
+        outfit: (typeof cc.outfit === "string" && cc.outfit.trim()) || "chọn MỘT bộ hợp sản phẩm ở khung 1 rồi giữ nguyên cho mọi khung và clip",
+        setting: clipModeOf(parts).setting || "chọn MỘT bối cảnh + ánh sáng ở khung 1 rồi giữ nguyên",
+        productName: product?.product_name || project.title || "",
+        productImages: [...new Set(productImages)].slice(0, 6),
+      },
+      clips: plan.items.map((item) => ({
+        n: item.n, startSec: item.start, endSec: item.end, durationSec: item.durationSec,
+        voiceText: item.voiceText, visual: item.visual, continuesPrevious: item.continues,
+        frameAssetId: item.frame.status === "done" ? item.frame.file?.assetId : undefined,
+        previousAssetId: targets.includes(item.n) ? item[slot].file?.assetId : undefined,
+      })),
+    },
+  });
+}
+
+/** Starts (or restarts) the plan. Throws a message the owner can act on. */
+function startClipPlan(projectId: string) {
+  const project = getProject(projectId);
+  if (!project || project.mode !== "affiliate") throw new Error("Chia clip chỉ dùng cho dự án AFF.");
+  const parts = readProjectParts(project);
+  const script = (parts.script && typeof parts.script === "object" ? parts.script : {}) as Record<string, unknown>;
+  if (script.status === "review") throw new Error("Kịch bản đang chờ duyệt — duyệt kịch bản trước rồi mới chia clip.");
+  const voice = newestVoiceover(projectId);
+  if (!voice) throw new Error("Chưa có voice — tạo voice trước để biết mỗi clip dài bao nhiêu giây.");
+  const scenes = planScenesOf(projectId);
+  const words = scenes.reduce((n, s) => n + s.voiceText.trim().split(/\s+/).length, 0);
+  const seconds = voice.duration || (words / targetVoiceWords(1000, project.voice_speed, project.voice_id)) * 1000;
+  const aspect = ["16:9", "9:16", "1:1"].includes(project.aspect_ratio) ? project.aspect_ratio : "9:16";
+  const plan = buildClipPlan(scenes, seconds, aspect);
+  supersedeClipOrders(projectId, "Đã chia clip lại từ đầu.");
+  const updated = saveClipPlan(projectId, parts, plan);
+  fileClipOrder(project, parts, plan, "frame", plan.items.map((i) => i.n));
+  return updated;
+}
+
+/** New voice on a clip project: start the plan, or re-time the existing one.
+ *  A plan whose script changed is left alone: restarting would throw away
+ *  approved work, so the card offers "Chia lại" and the owner decides. */
+function clipPlanAfterVoice(projectId: string) {
+  const project = getProject(projectId);
+  if (!project) return;
+  const parts = readProjectParts(project);
+  const plan = clipPlanOf(parts);
+  if (!plan) { startClipPlan(projectId); return; }
+  const voice = newestVoiceover(projectId);
+  if (!voice?.duration || plan.scriptKey !== scriptKeyOf(planScenesOf(projectId))) return;
+  const next = retimePlan(plan, voice.duration);
+  if (next.items.every((i) => i.clip.status === "done")) next.status = "ready";
+  saveClipPlan(projectId, parts, next);
+  assembleClipPlanIfReady(projectId);
+}
+
+const clipAssembliesRunning = new Set<string>();
+/** Runs only where rendering is allowed (the exe). The web leaves the plan
+ *  "ready" and the exe picks it up the next time it lists projects. */
+function assembleClipPlanIfReady(projectId: string) {
+  if (DISABLE_WEB_RENDER || clipAssembliesRunning.has(projectId)) return;
+  const project = getProject(projectId);
+  const parts = project ? readProjectParts(project) : {};
+  const plan = clipPlanOf(parts);
+  if (!project || !plan || partIsCancelled(parts, "video")) return;
+  // "assembling" left behind by this machine means the app was closed mid-way.
+  const interrupted = plan.status === "assembling" && (plan.assemblingBy === os.hostname() || Date.now() - Date.parse(plan.assemblingAt ?? "") > 30 * 60_000);
+  if (plan.status !== "ready" && !interrupted) return;
+  clipAssembliesRunning.add(projectId);
+  const startedAt = new Date().toISOString();
+  plan.status = "assembling";
+  plan.assemblingBy = os.hostname();
+  plan.assemblingAt = startedAt;
+  plan.note = undefined;
+  saveClipPlan(projectId, parts, plan);
+  void (async () => {
+    const workDir = resolve(STORAGE_DIR, projectId, `clip-ghep-${Date.now()}`);
+    /** The plan as it is now, or null when the owner changed it meanwhile. */
+    const current = () => {
+      const fresh = getProject(projectId);
+      const freshParts = fresh ? readProjectParts(fresh) : {};
+      const freshPlan = clipPlanOf(freshParts);
+      return freshPlan?.status === "assembling" && freshPlan.assemblingAt === startedAt ? { freshParts, freshPlan } : null;
+    };
+    try {
+      await mkdir(workDir, { recursive: true });
+      const local = (asset: { file_path: string; file_name: string }) => localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name);
+      const voice = newestVoiceover(projectId);
+      if (!voice) throw new Error("Không còn file voice của dự án.");
+      const music = listAssets(projectId)
+        .filter((a) => a.type === "audio" && !a.file_name.startsWith("voiceover-") && !a.trashed_at && (a.duration ?? 0) >= 15)
+        .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
+      const clips = [];
+      for (const item of plan.items) {
+        if (!item.clip.file) throw new Error(`Thiếu file của clip ${item.n}.`);
+        clips.push({ file: await local({ file_path: item.clip.file.filePath, file_name: item.clip.file.fileName }), start: item.start, end: item.end });
+      }
+      const fileName = `video-final-${timestampForPath()}.mp4`;
+      const outFile = resolve(STORAGE_DIR, projectId, fileName);
+      await assembleClips({ clips, voiceFile: await local(voice), musicFile: music ? await local(music) : null, aspect: plan.aspect, workDir, outFile });
+      const size = (await stat(outFile)).size;
+      if (!current()) { await rm(outFile, { force: true }); return; }
+      const storedPath = isR2Configured() ? await uploadFileToR2(outFile, r2Key(project.owner_email, projectId, "clip-final", fileName), "video/mp4") : outFile;
+      const state = current();
+      if (!state) {
+        if (storedPath !== outFile) await deleteR2Object(storedPath).catch(() => {});
+        await rm(outFile, { force: true });
+        return;
+      }
+      const asset = createAsset({ projectId, type: "video", fileName, mimeType: "video/mp4", filePath: storedPath, localPath: outFile, fileSize: size, duration: plan.totalSec, category: "clip-final", storageClass: "project_asset" });
+      const video = (state.freshParts.video && typeof state.freshParts.video === "object" ? state.freshParts.video : {}) as Record<string, unknown>;
+      const files = Array.isArray(video.files) ? video.files as Array<Record<string, unknown>> : [];
+      const replaced = files.filter((f) => f.clipFinal === true);
+      state.freshParts.video = { ...video, files: [{ assetId: asset.id, fileName, mimeType: "video/mp4", filePath: storedPath, fileSize: size, clipFinal: true, deliveredAt: new Date().toISOString() }, ...files.filter((f) => f.clipFinal !== true)] };
+      state.freshPlan.status = "final";
+      saveClipPlan(projectId, state.freshParts, state.freshPlan);
+      updateProject(projectId, { status: "completed", output_path: storedPath, error_message: null });
+      for (const old of replaced) await removeClipFile(old as unknown as ClipFile);
+      createNotification({
+        ownerEmail: project.owner_email, kind: "claude_clip_final",
+        title: `🎬 Video final đã ghép xong — chờ bạn duyệt: ${project.title || project.topic || "Dự án"}`,
+        body: `${plan.items.length} clip · ${Math.round(plan.totalSec)} giây`, linkPage: "project", linkId: projectId, dedupeKey: `clip-final:${asset.id}`,
+      });
+      emitNotificationsChanged();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[clip-assemble] project=${projectId} failed:`, message);
+      const state = current();
+      if (state) {
+        state.freshPlan.status = "error";
+        state.freshPlan.note = `Ghép video lỗi: ${message}`.slice(0, 300);
+        saveClipPlan(projectId, state.freshParts, state.freshPlan);
+      }
+    } finally {
+      clipAssembliesRunning.delete(projectId);
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+      // A clip may have been redone and approved while this run was going.
+      const after = getProject(projectId);
+      if (after && clipPlanOf(readProjectParts(after))?.status === "ready") assembleClipPlanIfReady(projectId);
+    }
+  })();
+}
+
+async function removeClipFile(file: ClipFile | undefined) {
+  if (!file?.assetId) return;
+  const deleted = deleteAsset(file.assetId);
+  if (!deleted) return;
+  if (deleted.file_path.startsWith("r2://")) await deleteR2Object(deleted.file_path).catch((e) => console.warn("Old clip file R2 delete failed:", e));
+  else await rm(deleted.file_path, { force: true }).catch(() => {});
+}
+
+/** POST /api/bridge/projects/:id/clips/:n/(frame|clip)?fileName= (agent) and
+ *  POST /api/projects/:id/clips/:n/(frame|clip)?fileName= (owner): raw bytes.
+ *  The app measures the file first; a wrong one is refused with the reason. */
+async function handleClipUpload(req: IncomingMessage, res: ServerResponse, projectId: string, n: number, slot: ClipSlotName, url: URL, byAgent: boolean) {
+  if (byAgent) {
+    if (!(await requireBridgeToken(req, res))) return;
+    await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects", "assets", "claude_requests"] }).catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  } else {
+    const user = requireUser(req, res);
+    if (!user) return;
+    if (!getUserProject(user.email, projectId)) { sendJson(res, 404, { error: "Project not found" }); return; }
+  }
+  if (byAgent) {
+    const project = getProject(projectId);
+    const maker = project ? clipModeOf(readProjectParts(project)).maker : "me";
+    if (maker !== callerOf(req)) { sendJson(res, 403, { error: `Clip của dự án này giao cho ${maker === "me" ? "chủ tự làm" : agentName(maker)}.` }); return; }
+  }
+  const label = slot === "frame" ? `Khung hình ${n}` : `Clip ${n}`;
+  /** Reads everything fresh: called again after the slow upload. */
+  const load = () => {
+    const project = getProject(projectId);
+    const parts = project ? readProjectParts(project) : {};
+    const plan = clipPlanOf(parts);
+    const item = plan?.items.find((i) => i.n === n);
+    if (!project || !plan || !item) return { code: 404, error: `Dự án không có ${label}.` };
+    if (partIsCancelled(parts, "video")) return { code: 409, error: "Chủ đã hủy phần video — dừng, không nộp thêm." };
+    if (item[slot].status === "done") return { code: 409, error: `${label} đã được duyệt và khóa — không nộp đè.` };
+    if (item[slot].status === "todo") return { code: 409, error: `${label} chưa tới lượt — khung hình phải được duyệt hết trước.` };
+    return { state: { project, parts, plan, item } };
+  };
+  const first = load();
+  if (!first.state) { sendJson(res, first.code, { error: first.error }); return; }
+  const fileName = sanitizeFileName((url.searchParams.get("fileName") ?? "").trim()) || (slot === "frame" ? `khung-${n}.png` : `clip-${n}.mp4`);
+  const mimeType = String(req.headers["content-type"] ?? "").split(";")[0].trim() || (slot === "frame" ? "image/png" : "video/mp4");
+  let buffer: Buffer;
+  try { buffer = await readRawBody(req, BRIDGE_PART_FILE_MAX_BYTES); }
+  catch { sendJson(res, 413, { error: "File quá lớn (tối đa 64MB)." }); return; }
+  if (!buffer.length) { sendJson(res, 400, { error: "Body file trống" }); return; }
+  const tmp = resolve(STORAGE_DIR, projectId, `kiem-tra-${randomBytes(6).toString("hex")}${extname(fileName)}`);
+  await mkdir(resolve(STORAGE_DIR, projectId), { recursive: true });
+  await writeFile(tmp, buffer);
+  const media = await probeMedia(tmp);
+  await rm(tmp, { force: true });
+  const problems = assetType(mimeType, fileName) === (slot === "frame" ? "image" : "video")
+    ? checkSubmission(slot, first.state.item, first.state.plan.aspect, media)
+    : [`Phải là file ${slot === "frame" ? "ảnh PNG/JPG" : "video MP4"}.`];
+  if (problems.length) { sendJson(res, 422, { error: `${label} chưa đạt: ${problems.join(" ")} Sửa rồi nộp lại.`, problems }); return; }
+  let storedPath: string;
+  if (isR2Configured()) storedPath = await uploadBufferToR2(buffer, r2Key(first.state.project.owner_email, projectId, `clip-${slot}`, `${n}-${fileName}`), mimeType);
+  else {
+    const dir = resolve(STORAGE_DIR, projectId, `clip-${slot}`);
+    await mkdir(dir, { recursive: true });
+    storedPath = join(dir, `${Date.now()}-${n}-${fileName}`);
+    await writeFile(storedPath, buffer);
+  }
+  // Clips may arrive at the same time: re-read, then write without awaiting.
+  const again = load();
+  if (!again.state) {
+    if (storedPath.startsWith("r2://")) await deleteR2Object(storedPath).catch(() => {});
+    else await rm(storedPath, { force: true });
+    sendJson(res, again.code, { error: again.error });
+    return;
+  }
+  const { parts, plan, item } = again.state;
+  const asset = createAsset({
+    projectId, type: slot === "frame" ? "image" : "video", fileName, mimeType, filePath: storedPath,
+    localPath: storedPath.startsWith("r2://") ? null : storedPath, fileSize: buffer.length,
+    duration: slot === "clip" ? media?.durationSec : null, category: `clip-${slot}`, storageClass: "project_asset",
+  });
+  const oldFile = item[slot].file;
+  item[slot] = {
+    ...item[slot], status: "review", note: undefined, round: item[slot].round + 1,
+    file: {
+      assetId: asset.id, fileName, mimeType, filePath: storedPath, fileSize: buffer.length,
+      ...(slot === "clip" && media?.durationSec ? { durationSec: media.durationSec } : {}), deliveredAt: new Date().toISOString(),
+    },
+  };
+  const updated = saveClipPlan(projectId, parts, plan);
+  // An order whose items have all arrived closes itself and rings the bell.
+  for (const r of listPendingClaudeRequests()) {
+    if (CLIP_ORDER_KINDS.includes(r.kind) && (safeParseJson(r.payload_json) as Record<string, unknown>).projectId === projectId && !requestDeliveryEvidence(r)) {
+      updateClaudeRequest(r.id, { status: "done", result_note: "App đã nhận đủ file và đã kiểm tra." });
+    }
+  }
+  emitNotificationsChanged();
+  await removeClipFile(oldFile);
+  sendJson(res, 201, { ok: true, project: updated, n, slot, status: "review", stillMissing: plan.items.filter((i) => i[slot].status === "doing").map((i) => i.n) });
+}
+
+/** POST /api/projects/:id/clips/review { action, slot, n | "all", reason }
+ *  POST /api/projects/:id/clips/plan { action: "start" | "resend" | "assemble" } */
+async function handleClipAction(req: IncomingMessage, res: ServerResponse, projectId: string, what: "review" | "plan") {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects", "assets", "claude_requests"] }).catch((error) => console.error("Clip merge failed:", error instanceof Error ? error.message : String(error)));
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const refuse = (code: number, error: string) => sendJson(res, code, { error });
+  const reply = () => { invalidateStatsCache(user.email); sendJson(res, 200, { ok: true, project: getProject(projectId) }); };
+  if (what === "plan" && body.action === "start") {
+    try { startClipPlan(projectId); } catch (error) { refuse(409, error instanceof Error ? error.message : String(error)); return; }
+    reply();
+    return;
+  }
+  const parts = readProjectParts(project);
+  const plan = clipPlanOf(parts);
+  if (!plan) { refuse(409, "Dự án chưa chia clip."); return; }
+  if (what === "plan" && body.action === "assemble") {
+    if (!plan.items.every((i) => i.clip.status === "done")) { refuse(409, "Còn clip chưa duyệt — duyệt hết rồi mới ghép."); return; }
+    if (clipAssembliesRunning.has(projectId)) { refuse(409, "Đang ghép rồi, chờ một chút."); return; }
+    plan.status = "ready";
+    saveClipPlan(projectId, parts, plan);
+    assembleClipPlanIfReady(projectId);
+    reply();
+    return;
+  }
+  if (what === "plan") {
+    const stage: ClipSlotName = plan.status === "frames" ? "frame" : "clip";
+    const targets = plan.items.filter((i) => i[stage].status === "doing" || i[stage].status === "error");
+    if (body.action !== "resend" || !targets.length) { refuse(409, "Không còn mục nào cần giao lại."); return; }
+    targets.forEach((i) => { i[stage] = { ...i[stage], status: "doing", note: undefined }; });
+    supersedeClipOrders(projectId, "Đã giao lại.", (pl) => pl.slot === stage);
+    saveClipPlan(projectId, parts, plan);
+    fileClipOrder(project, parts, plan, stage, targets.map((i) => i.n));
+    reply();
+    return;
+  }
+  const slot: ClipSlotName = body.slot === "frame" ? "frame" : "clip";
+  const name = slot === "frame" ? "khung hình" : "clip";
+  if (slot === "frame" && plan.status !== "frames") { refuse(409, "Khung hình đã khóa. Muốn đổi hình thì từ chối đúng clip đó."); return; }
+  if (body.action === "reject") {
+    const item = plan.items.find((i) => i.n === Number(body.n));
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 2000) : "";
+    if (!item) { refuse(404, `Không có ${name} này.`); return; }
+    if (!reason) { refuse(400, "Cần ghi lý do từ chối — agent chỉ sửa theo đúng lý do này."); return; }
+    if (item[slot].status !== "review" && item[slot].status !== "done") { refuse(409, `Chỉ từ chối được ${name} đã nộp.`); return; }
+    item[slot] = { ...item[slot], status: "doing", reason };
+    if (slot === "clip") plan.status = "clips";
+    saveClipPlan(projectId, parts, plan);
+    fileClipOrder(project, parts, plan, slot, [item.n], reason);
+    reply();
+    return;
+  }
+  const picked = plan.items.filter((i) => i[slot].status === "review" && (body.n === "all" || i.n === Number(body.n)));
+  if (body.action !== "approve" || !picked.length) { refuse(409, `Không có ${name} nào đang chờ duyệt.`); return; }
+  picked.forEach((i) => { i[slot] = { ...i[slot], status: "done", reason: undefined }; });
+  const allDone = plan.items.every((i) => i[slot].status === "done");
+  if (allDone && slot === "frame") { plan.status = "clips"; plan.items.forEach((i) => { i.clip = { ...i.clip, status: "doing" }; }); }
+  if (allDone && slot === "clip") plan.status = "ready";
+  saveClipPlan(projectId, parts, plan);
+  if (allDone && slot === "frame") fileClipOrder(project, parts, plan, "clip", plan.items.map((i) => i.n));
+  if (allDone && slot === "clip") assembleClipPlanIfReady(projectId);
+  reply();
+}
+
 /** Tự ghép voice + video (chốt 2026-12-10): AFF mặc định bật — exe tạo
  *  voice thành công thì server tự filed lệnh cho Muse ghép voice vào
  *  video (kèm nhạc/SFX), không chờ chủ bấm giao việc lại. Toggle tắt
@@ -3116,6 +3680,7 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
     if (!project || project.mode !== "affiliate") return;
     let parts: Record<string, unknown> = {};
     try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+    if (clipModeOf(parts).enabled) { clipPlanAfterVoice(projectId); return; }
     const aa = parts.autoAssemble;
     const enabled = aa === undefined ? true
       : typeof aa === "boolean" ? aa
@@ -3146,10 +3711,20 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
     const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
     const durationSec = Number(project.target_duration_sec) || 30;
     const voiceSpeed = Number(project.voice_speed) || 1;
+    const worker = isAgentValue(cfg.video) ? cfg.video : "Muse";
+    const blocked = assertAgentUsable(project.owner_email, worker) ?? (isOtherAgent(worker) ? newOrdersBlocked() : null);
+    if (blocked) {
+      const was = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+      parts.video = { ...was, status: "error", note: `Voice xong nhưng chưa giao ghép video được: ${blocked}`, updatedAt: new Date().toISOString() };
+      updateProjectParts(projectId, JSON.stringify(parts));
+      emitDesktopDataChanged();
+      return;
+    }
     const request = createClaudeRequest({
       ownerEmail: project.owner_email,
       kind: "story_production",
       payload: {
+        ...agentIdOf(worker),
         projectId,
         mode: "affiliate",
         title: project.title || project.topic || "",
@@ -3163,7 +3738,7 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
         targetDurationSec: durationSec,
         durationSec,
         voiceSpeed,
-        targetWords: Math.round(durationSec * 2.5 * voiceSpeed),
+        targetWords: targetVoiceWords(durationSec, voiceSpeed, project.voice_id),
         productId: project.product_id || null,
         productName: product?.product_name || project.title || "",
         keyPoints: product?.key_points || "",
@@ -3183,14 +3758,14 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
       },
     });
     const prevVideo = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
-    parts.video = { ...prevVideo, status: "doing", note: "Voice xong — đã tự giao Muse ghép voice + video", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+    parts.video = { ...prevVideo, status: "doing", note: `Voice xong — đã tự giao ${agentName(worker)} ghép voice + video`, provider: worker, requestId: request.id, updatedAt: new Date().toISOString() };
     updateProjectParts(projectId, JSON.stringify(parts));
     try {
       createNotification({
         ownerEmail: project.owner_email,
         kind: "auto_assemble",
-        title: `🎬 Voice xong — đã giao Muse ghép video: ${project.title || project.topic || "Dự án AFF"}`,
-        body: mainVideoRequest ? "Muse làm xong video gốc rồi sẽ ghép voice vào." : "Muse ghép voice + video (nhạc nền, SFX) và giao vào dự án.",
+        title: `🎬 Voice xong — đã giao ${agentName(worker)} ghép video: ${project.title || project.topic || "Dự án AFF"}`,
+        body: mainVideoRequest ? `${agentName(worker)} làm xong video gốc rồi sẽ ghép voice vào.` : "Ghép voice + video (nhạc nền, SFX) và giao vào dự án.",
         linkPage: "project",
         linkId: projectId,
         dedupeKey: `auto-assemble:${request.id}`,
@@ -3721,14 +4296,17 @@ async function handleApproveProjectPart(req: IncomingMessage, res: ServerRespons
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   if (prev.status !== "review") { sendJson(res, 409, { error: "Phần này không ở trạng thái Chờ duyệt" }); return; }
+  const clipPlan = part === "video" && clipModeOf(parts).enabled ? clipPlanOf(parts) : null;
+  if (clipPlan && clipPlan.status !== "final") { sendJson(res, 409, { error: "Dự án đang chia clip — duyệt từng khung hình / clip ở bảng bên dưới." }); return; }
   const now = new Date().toISOString();
-  const byAgent = prev.provider === "Muse";
+  const byAgent = agentExists(prev.provider);
   let requestId: string | null = null;
   if (byAgent) {
     const request = createClaudeRequest({
       ownerEmail: user.email,
       kind: "part_approved",
       payload: {
+        ...agentIdOf(prev.provider),
         projectId,
         part,
         projectTitle: project.title || project.topic || "",
@@ -3770,7 +4348,7 @@ async function handleRejectProjectPart(req: IncomingMessage, res: ServerResponse
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   if (prev.status !== "review" && prev.status !== "done") { sendJson(res, 409, { error: "Chỉ từ chối được phần đang Chờ duyệt hoặc đã Xong" }); return; }
   const now = new Date().toISOString();
-  const byAgent = prev.provider === "Muse";
+  const byAgent = agentExists(prev.provider);
   let requestId: string | null = null;
   if (byAgent) {
     // Lệnh sửa cũ chưa làm của cùng phần → thay bằng lệnh mới (không chồng 2 lệnh).
@@ -3786,6 +4364,7 @@ async function handleRejectProjectPart(req: IncomingMessage, res: ServerResponse
       ownerEmail: user.email,
       kind: "part_revise",
       payload: {
+        ...agentIdOf(prev.provider),
         projectId,
         part,
         projectTitle: project.title || project.topic || "",
@@ -4750,7 +5329,7 @@ async function runChannelAutoFetchTick() {
   if (!IS_PRODUCTION || channelAutoFetchRunning) return;
   channelAutoFetchRunning = true;
   try {
-    await mergeBridgeTablesFromPostgres().catch((e) => console.error("[channel-auto] merge failed:", e instanceof Error ? e.message : String(e)));
+    await mergeForPoll();
     const now = new Date();
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(now);
     const get = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
@@ -5699,23 +6278,42 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
   // must create ONE request, not twins (hit live 2026-12-07: 3 identical
   // channel_reloads, 2 identical product_searches). An identical kind +
   // payload still pending within 60s returns the existing request.
-  const payloadKey = canonicalJsonKey(body.payload ?? {});
+  const requestPayload = (body.payload && typeof body.payload === "object" ? body.payload : {}) as Record<string, unknown>;
+  const targetProject = typeof requestPayload.projectId === "string" ? getUserProject(user.email, requestPayload.projectId) : undefined;
+  // Dự án chia clip: phần Video có lệnh riêng, tự giao sau khi có voice.
+  const splitsClips = kind === "story_production" && Boolean(targetProject && clipModeOf(readProjectParts(targetProject)).enabled);
+  // Mỗi agent một lệnh riêng, chỉ ghi phần của agent đó. Trong lệnh, phần của
+  // người nhận luôn ghi "Muse" = "bạn làm" (mẫu lệnh và chỗ kiểm tra nộp bài
+  // đọc theo nghĩa này); tên thật nằm ở payload.agentId / agentName.
+  const workConfig = kind === "story_production" ? sanitizeWorkConfig(requestPayload.parts ?? (targetProject ? readProjectParts(targetProject).workConfig : undefined), targetProject?.mode) : {};
+  if (splitsClips) workConfig.video = "off";
+  const workers = kind === "story_production"
+    ? [...new Set(Object.values(workConfig).filter(isAgentValue))]
+    : [kind !== "channel_reload" && isOtherAgent(requestPayload.agentId) ? requestPayload.agentId : "Muse"];
+  if (!workers.length) { sendJson(res, 400, { error: "Chưa chọn agent nào cho phần việc nào." }); return; }
+  const unusable = workers.map((w) => assertAgentUsable(user.email, w)).find(Boolean) ?? (workers.some(isOtherAgent) ? newOrdersBlocked() : null);
+  if (unusable) { sendJson(res, 409, { error: unusable }); return; }
   const nowMs = Date.now();
-  const dupe = listClaudeRequests(user.email, kind as typeof CLAUDE_REQUEST_KINDS[number]).find(
-    (r) =>
-      r.status === "pending" &&
-      nowMs - Date.parse(r.created_at) < 60_000 &&
-      canonicalJsonKey((({ order: _o, ...rest }) => rest)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
-  );
-  if (dupe) {
-    sendJson(res, 200, { ok: true, request: dupe, deduped: true });
-    return;
-  }
-  const request = createClaudeRequest({
-    ownerEmail: user.email,
-    kind: kind as typeof CLAUDE_REQUEST_KINDS[number],
-    payload: (body.payload as unknown) ?? {},
+  let deduped = false;
+  const requests = workers.map((worker) => {
+    const { agentId: _a, ...rest } = requestPayload;
+    const payload: Record<string, unknown> = { ...rest, ...agentIdOf(worker) };
+    if (kind === "story_production") {
+      payload.parts = Object.fromEntries(Object.entries(workConfig).map(([part, who]) => [part, who === worker ? "Muse" : isAgentValue(who) ? "off" : who]));
+      if (isAgentValue(workConfig.script) && workConfig.script !== worker) payload.waitForScript = true;
+    }
+    const payloadKey = canonicalJsonKey(payload);
+    const dupe = listClaudeRequests(user.email, kind as typeof CLAUDE_REQUEST_KINDS[number]).find(
+      (r) =>
+        r.status === "pending" &&
+        nowMs - Date.parse(r.created_at) < 60_000 &&
+        canonicalJsonKey((({ order: _o, agentName: _n, ...stored }) => stored)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
+    );
+    if (dupe) { deduped = true; return { worker, request: dupe }; }
+    return { worker, request: createClaudeRequest({ ownerEmail: user.email, kind: kind as typeof CLAUDE_REQUEST_KINDS[number], payload }) };
   });
+  const request = requests[0].request;
+  if (deduped) { sendJson(res, 200, { ok: true, request, deduped: true }); return; }
   // aff_script (Mục 4): the owner picked "Muse" as the script source, so
   // no in-app AI runs — the project waits for Muse instead. The parts
   // mechanism has no "script" part (PROJECT_PART_KEYS is voice/video/
@@ -5731,7 +6329,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     if (project) {
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-      parts.script = { ...(parts.script as object ?? {}), status: "doing", note: "Đã giao Muse viết kịch bản", provider: "Muse", requestId: request.id, updatedAt: new Date().toISOString() };
+      parts.script = { ...(parts.script as object ?? {}), status: "doing", note: `Đã giao ${agentName(workers[0])} viết kịch bản`, provider: workers[0], requestId: request.id, updatedAt: new Date().toISOString() };
       updateProjectParts(project.id, JSON.stringify(parts));
       emitDesktopDataChanged();
     }
@@ -5748,19 +6346,27 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
     if (project) {
       let parts: Record<string, unknown> = {};
       try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-      const cfg = sanitizeWorkConfig(parts.workConfig, project.mode);
-      const waiting = { status: "doing", note: "Đã giao Muse, đang xử lý", provider: "Muse", requestId: request.id, approvedAt: null, updatedAt: new Date().toISOString() };
-      const keep = (k: string) => ({ ...((parts[k] as object) ?? {}), ...waiting });
-      if (cfg.script === "Muse") parts.script = keep("script");
-      if (cfg.illustrations === "Muse") parts.illustrations = keep("illustrations");
-      if (cfg.thumbnail === "Muse") parts.thumbnail = keep("thumbnail");
-      if (cfg.metadata === "Muse") { parts.title = keep("title"); parts.tags = keep("tags"); }
-      if (cfg.video === "Muse") parts.video = keep("video");
+      const give = (configKey: string, keys: string[]) => {
+        const job = requests.find((x) => x.worker === workConfig[configKey]);
+        if (!job) return;
+        const waits = configKey !== "script" && isAgentValue(workConfig.script) && workConfig.script !== job.worker;
+        for (const key of keys) {
+          parts[key] = {
+            ...((parts[key] as object) ?? {}), status: "doing", provider: job.worker, requestId: job.request.id, approvedAt: null,
+            note: waits ? `Giao ${agentName(job.worker)}, chờ kịch bản xong` : `Đã giao ${agentName(job.worker)}, đang xử lý`, updatedAt: new Date().toISOString(),
+          };
+        }
+      };
+      give("script", ["script"]);
+      give("illustrations", ["illustrations"]);
+      give("thumbnail", ["thumbnail"]);
+      give("metadata", ["title", "tags"]);
+      give("video", ["video"]);
       updateProjectParts(project.id, JSON.stringify(parts));
       emitDesktopDataChanged();
     }
   }
-  sendJson(res, 201, { ok: true, request });
+  sendJson(res, 201, { ok: true, request, requests: requests.map((x) => x.request) });
 }
 
 /** The mục 2 approval gate: a pending product may only enter the main
@@ -5877,7 +6483,7 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     // Preserve delivered results (files/text/provider) — a manual status
     // flip must never erase what Muse already delivered into the part.
     const prev = (current[key] && typeof current[key] === "object" ? current[key] : {}) as Record<string, unknown>;
-    if (part.status === "cancelled" && prev.provider === "Muse" && prev.status !== "done" && prev.status !== "cancelled") cancelledAgentParts.push(key);
+    if (part.status === "cancelled" && agentExists(prev.provider) && prev.status !== "done" && prev.status !== "cancelled") cancelledAgentParts.push(key);
     current[key] = {
       ...prev,
       status: part.status,
@@ -5902,6 +6508,7 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
   // làm tiếp/sửa còn treo của đúng phần đó. App cũng chặn agent ghi vào
   // phần đã hủy (bridge trả 409), nên agent có quên cũng không lật lại được.
   for (const key of cancelledAgentParts) {
+    if (key === "video") supersedeClipOrders(projectId, "Chủ đã hủy phần này.");
     for (const r of listPendingClaudeRequests()) {
       if (r.kind !== "part_revise" && r.kind !== "part_approved") continue;
       try {
@@ -5913,6 +6520,7 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
       ownerEmail: user.email,
       kind: "part_cancelled",
       payload: {
+        ...agentIdOf((current[key] as { provider?: unknown }).provider),
         projectId,
         part: key,
         projectTitle: project.title || project.topic || "",
@@ -5929,6 +6537,10 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     current.autoAssemble = { enabled: body.autoAssemble };
   } else if (body.autoAssemble && typeof body.autoAssemble === "object") {
     current.autoAssemble = { enabled: (body.autoAssemble as Record<string, unknown>).enabled !== false };
+  }
+  if (body.clipMode && typeof body.clipMode === "object") {
+    const cm = body.clipMode as Record<string, unknown>;
+    current.clipMode = { enabled: cm.enabled === true && project.mode === "affiliate", maker: cm.maker === "me" || isOtherAgent(cm.maker) ? cm.maker : "Muse", setting: typeof cm.setting === "string" ? cm.setting.trim().slice(0, 500) : "" };
   }
   if (body.characterConfig && typeof body.characterConfig === "object") {
     const cc = body.characterConfig as Record<string, unknown>;
@@ -6221,12 +6833,102 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
 // picks up pending app requests and completes them here.
 async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
   if (!(await requireBridgeToken(req, res))) return;
-  // Requests filed from the desktop exe reach this backend only via the
-  // Postgres mirror — merge first so they are visible without a restart.
-  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  // Orders filed on the desktop exe are here already: requireBridgeToken pulls
+  // the mirror whenever another machine said it wrote something.
   // Mẫu lệnh được đóng gói trước khi có id — điền id thật vào chỗ "<id lệnh>".
-  const requests = listPendingClaudeRequests().map((r) => ({ ...r, payload_json: r.payload_json.split("<id lệnh>").join(r.id) }));
-  sendJson(res, 200, { ok: true, requests });
+  const caller = callerOf(req);
+  const requests = [];
+  for (const r of listPendingClaudeRequests()) {
+    const payload = safeParseJson(r.payload_json) as Record<string, unknown>;
+    if ((payload.agentId ?? "Muse") !== caller) continue;
+    const project = typeof payload.projectId === "string" ? getProject(payload.projectId) : undefined;
+    const script = project ? readProjectParts(project).script as Record<string, unknown> | undefined : undefined;
+    // Someone else writes the script: this order shows up once it is settled.
+    if (payload.waitForScript === true && script?.status !== "done" && !script?.approvedAt) continue;
+    const order = payload.order as { instruction?: string; inputs?: Record<string, unknown> } | undefined;
+    if (project && r.kind === "story_production" && order?.instruction && (payload.parts as Record<string, unknown> | undefined)?.script !== "Muse") {
+      const scenes = listScenes(project.id).map((s, i) => ({ n: i + 1, voiceText: s.voice_text, visual: s.visual_query ?? undefined }));
+      if (scenes.length) {
+        order.inputs = { ...order.inputs, script: scenes };
+        order.instruction += `\n\n6) KỊCH BẢN ĐÃ CHỐT (giữ nguyên văn, làm bám theo):\n${scenes.map((s) => `  Cảnh ${s.n}: ${s.voiceText}${s.visual ? ` [hình: ${s.visual}]` : ""}`).join("\n")}`;
+      }
+    }
+    requests.push({ ...r, payload_json: JSON.stringify(payload).split("<id lệnh>").join(r.id) });
+  }
+  sendJson(res, 200, { ok: true, agent: agentName(caller), requests });
+}
+
+/** What the owner pastes to a new agent. The token is never part of it. */
+function agentGuide(name: string): string {
+  return [
+    `Bạn là "${name}", agent làm việc cho app AI Video Studio.`,
+    "",
+    `Server: ${PRODUCTION_BACKEND_URL}`,
+    "Token: chủ đưa riêng, bắt đầu bằng avs_. Cất trong kho bảo mật của bạn, không in ra chat.",
+    "Mọi lời gọi gửi header: Authorization: Bearer <token>",
+    "",
+    "1. Thử kết nối: GET /api/bridge/hello → phải trả về đúng tên của bạn.",
+    "2. Lập một tác vụ tự chạy lặp mỗi 1 phút để làm bước 3 và 7. Nếu bạn không gọi được địa chỉ web hoặc không tự chạy lặp được thì báo chủ NGAY, đừng nhận việc.",
+    "",
+    "NHẬN VIỆC",
+    "3. GET /api/bridge/requests → các lệnh đang chờ, chỉ gồm việc giao cho bạn.",
+    "4. Với mỗi lệnh: đọc payload_json.order.instruction và làm ĐÚNG như vậy. Lệnh đã ghi đủ việc, quy tắc, dữ liệu và chỗ nộp.",
+    "5. Nộp file/nội dung vào đúng địa chỉ ghi trong lệnh. App báo 409 hoặc 422 thì đọc lỗi, sửa rồi nộp lại.",
+    "6. Đóng lệnh: POST /api/bridge/requests/<id>/complete { \"status\": \"done\" hoặc \"failed\", \"resultNote\": \"...\" }.",
+    "",
+    "CHAT VỚI CHỦ",
+    "7. GET /api/bridge/inbox?since=<thời điểm ISO lần đọc trước> → tin nhắn mới của chủ gửi cho bạn (kèm thread_id).",
+    "8. Trả lời: POST /api/bridge/reply { \"threadId\": \"...\", \"content\": \"...\" }. Cần đọc lại cả đoạn: GET /api/bridge/history?threadId=...",
+    "",
+    "Không làm việc ngoài lệnh: chat chỉ để hỏi đáp, việc sản xuất chỉ nhận ở bước 3. Không làm được thì đóng lệnh failed và ghi rõ lý do.",
+  ].join("\n");
+}
+
+async function handleBridgeHello(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const name = agentName(callerOf(req));
+  sendJson(res, 200, { ok: true, agent: name, guide: callerOf(req) === "Muse" ? undefined : agentGuide(name) });
+}
+
+/** GET/POST /api/agents, POST /api/agents/:id/token, DELETE /api/agents/:id.
+ *  A token is returned once, when it is made. */
+async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?: string, action?: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  await mergeBridgeTablesFromPostgres({ force: true, tables: ["agents"] }).catch(() => {});
+  // Agents call the web server, so it knows best when each was last seen.
+  let seen: { muse?: string | null; agents?: Record<string, string | null> } = {};
+  if (!IS_PRODUCTION && process.env.DEVICE_SYNC_TOKEN) {
+    try {
+      const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/agents-seen`, { headers: { Authorization: `Bearer ${process.env.DEVICE_SYNC_TOKEN}` }, signal: AbortSignal.timeout(5_000) });
+      if (resp.ok) seen = await resp.json() as typeof seen;
+    } catch { /* web asleep or offline: show what is stored here */ }
+  }
+  const latest = (a?: string | null, b?: string | null) => ((a ?? "") > (b ?? "") ? a : b) ?? null;
+  const view = (a: AgentRecord) => ({ value: `agent:${a.id}`, id: a.id, name: a.name, hint: a.token_hint, status: a.status, lastSeenAt: latest(a.last_seen_at, seen.agents?.[a.id]), createdAt: a.created_at });
+  const list = () => ({ ok: true, serverUrl: PRODUCTION_BACKEND_URL, blocked: newOrdersBlocked(), museLastSeenAt: latest(museLastSeenAt, seen.muse), agents: listAgents(user.email).map(view) });
+  if (req.method === "GET") { sendJson(res, 200, list()); return; }
+  const existing = agentId ? getAgent(agentId) : undefined;
+  if (agentId && (!existing || existing.owner_email !== user.email || existing.status !== "active")) { sendJson(res, 404, { error: "Không tìm thấy agent này." }); return; }
+  if (req.method === "DELETE" && existing) {
+    for (const r of listPendingClaudeRequests()) {
+      if ((safeParseJson(r.payload_json) as Record<string, unknown>).agentId === `agent:${existing.id}`) updateClaudeRequest(r.id, { status: "failed", result_note: "Agent này đã bị xóa — chọn agent khác rồi giao lại." });
+    }
+    saveAgent({ ...existing, token_hash: `removed:${existing.id}`, status: "removed" });
+    sendJson(res, 200, list());
+    return;
+  }
+  let name = existing?.name ?? "";
+  if (!existing) {
+    const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+    name = typeof body.name === "string" ? body.name.trim().replace(/\s+/g, " ").slice(0, 40) : "";
+    if (!name) { sendJson(res, 400, { error: "Đặt tên cho agent." }); return; }
+    const taken = ["muse", ...listAgents(user.email).filter((a) => a.status === "active").map((a) => a.name.toLowerCase())];
+    if (taken.includes(name.toLowerCase())) { sendJson(res, 409, { error: `Đã có agent tên "${name}".` }); return; }
+  } else if (action !== "token") { sendJson(res, 404, { error: "Không có thao tác này." }); return; }
+  const token = `avs_${randomBytes(24).toString("hex")}`;
+  const agent = saveAgent({ id: existing?.id, owner_email: user.email, name, token_hash: hashToken(token), token_hint: token.slice(0, 8), status: "active" });
+  sendJson(res, existing ? 200 : 201, { ...list(), created: view(agent), token, guide: agentGuide(agent.name) });
 }
 
 
@@ -6290,6 +6992,17 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
       }
       return missing.length ? `Chưa giao nội dung/file cho phần: ${missing.join(", ")} — giao qua POST /api/bridge/projects/:id/part-files (hoặc script endpoint) trước khi đóng yêu cầu.` : null;
     }
+    case "clip_frames":
+    case "clip_videos":
+    case "clip_revise": {
+      const project = projectId ? getProject(projectId) : undefined;
+      const plan = project ? clipPlanOf(readProjectParts(project)) : null;
+      if (!plan) return "Dự án không còn chia clip.";
+      const slot: ClipSlotName = payload.slot === "frame" ? "frame" : "clip";
+      const targets = Array.isArray(payload.targets) ? payload.targets as number[] : [];
+      const missing = targets.filter((n) => !((plan.items.find((i) => i.n === n)?.[slot].file?.deliveredAt ?? "") >= request.created_at));
+      return missing.length ? `Chưa nộp ${slot === "frame" ? "khung hình" : "clip"}: ${missing.join(", ")}.` : null;
+    }
     case "part_revise": {
       const project = projectId ? getProject(projectId) : undefined;
       if (!project) return "Yêu cầu không gắn dự án hợp lệ.";
@@ -6315,6 +7028,8 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
   const status = body.status === "failed" ? "failed" : "done";
   const existing = getClaudeRequest(requestId);
   if (!existing) { sendJson(res, 404, { error: "Request not found" }); return; }
+  const notMine = requestBlocked(req, existing);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   if (status === "done" && existing.status !== "done") {
     const gap = requestDeliveryEvidence(existing);
     if (gap) { sendJson(res, 409, { error: gap }); return; }
@@ -6327,12 +7042,26 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
     sendJson(res, 404, { error: "Request not found" });
     return;
   }
+  // The agent gave up on a clip order: show which items failed and why.
+  if (status === "failed" && existing.status === "pending" && CLIP_ORDER_KINDS.includes(existing.kind)) {
+    const payload = safeParseJson(existing.payload_json) as Record<string, unknown>;
+    const project = getProject(String(payload.projectId ?? ""));
+    const parts = project ? readProjectParts(project) : {};
+    const plan = clipPlanOf(parts);
+    if (project && plan) {
+      const slot: ClipSlotName = payload.slot === "frame" ? "frame" : "clip";
+      for (const item of plan.items) {
+        if ((payload.targets as number[]).includes(item.n) && item[slot].status === "doing") item[slot] = { ...item[slot], status: "error", note: updated.result_note || "Agent báo không làm được" };
+      }
+      saveClipPlan(project.id, parts, plan);
+    }
+  }
   emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, request: updated });
 }
 
 async function handleBridgeChannelSnapshot(req: IncomingMessage, res: ServerResponse) {
-  if (!(await requireBridgeToken(req, res))) return;
+  if (!(await requireMuseToken(req, res))) return;
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const requestId = typeof body.requestId === "string" ? body.requestId : "";
   const request = requestId ? getClaudeRequest(requestId) : undefined;
@@ -6373,6 +7102,8 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
     sendJson(res, 400, { error: "Cần requestId của một product_search request đang pending" });
     return;
   }
+  const notMine = requestBlocked(req, request);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   const itemId = String(body.itemId ?? "").trim();
   const productName = String(body.productName ?? "").trim();
   if (!itemId || !productName) {
@@ -6420,7 +7151,7 @@ async function handleBridgeCreatePendingProduct(req: IncomingMessage, res: Serve
  *  values and patches them here; the patched row is pushed to the Sheet
  *  immediately so both stores agree. Only fields actually sent are touched. */
 async function handleBridgePatchProduct(req: IncomingMessage, res: ServerResponse) {
-  if (!(await requireBridgeToken(req, res))) return;
+  if (!(await requireMuseToken(req, res))) return;
   // The product may only exist in the Postgres mirror so far (created
   // from the desktop exe) — merge before the itemId lookup.
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
@@ -6478,6 +7209,8 @@ async function handleBridgeCreateStoryRow(req: IncomingMessage, res: ServerRespo
     sendJson(res, 400, { error: "topic và script là bắt buộc" });
     return;
   }
+  const notMine = requestBlocked(req, typeof body.requestId === "string" ? getClaudeRequest(body.requestId) : undefined);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   let row: number;
   try {
     row = await addContentQueueRowToSheet({
@@ -6579,7 +7312,10 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
   }
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const notMine = callerBlocked(req, project, part);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   if (partIsCancelled(parts, part)) { sendJson(res, 409, { error: `Chủ đã hủy phần ${part} — dừng, không nộp thêm.` }); return; }
+  if (part === "video" && clipModeOf(parts).enabled) { sendJson(res, 409, { error: "Dự án này chia clip nhỏ — nộp từng clip theo lệnh clip_frames / clip_videos / clip_revise, không nộp video tổng." }); return; }
   if (status === "done" && !partHasDelivery(projectId, parts, part)) {
     sendJson(res, 409, { error: `Phần ${part} chưa có file/nội dung trong dự án — giao qua POST /api/bridge/projects/:id/part-files trước, không báo Xong suông.` });
     return;
@@ -6590,7 +7326,7 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
     if (body[key] !== undefined) progressFields[key] = typeof body[key] === "string" ? String(body[key]).slice(0, 200) : body[key];
   }
   const gatedStatus = gatePartDone(parts, part, status);
-  parts[part] = { ...prev, ...progressFields, status: gatedStatus, note: gatedStatus === "review" ? (note || "Đã xong — chờ bạn duyệt") : note, provider: "Muse", updatedAt: new Date().toISOString() };
+  parts[part] = { ...prev, ...progressFields, status: gatedStatus, note: gatedStatus === "review" ? (note || "Đã xong — chờ bạn duyệt") : note, provider: callerOf(req), updatedAt: new Date().toISOString() };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
   emitDesktopDataChanged();
   const PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
@@ -6599,7 +7335,7 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
     createNotification({
       ownerEmail: project.owner_email,
       kind: `claude_part_${status}`,
-      title: `🤖 Muse · ${PART_LABELS[part]} ${STATUS_LABELS[status]}: ${project.title || project.topic || "Dự án"}`,
+      title: `🤖 ${agentName(callerOf(req))} · ${PART_LABELS[part]} ${STATUS_LABELS[status]}: ${project.title || project.topic || "Dự án"}`,
       body: note || null,
       linkPage: "project",
       linkId: projectId,
@@ -6701,7 +7437,10 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
 
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
+  const notMine = callerBlocked(req, project, part);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   if (partIsCancelled(parts, part)) { sendJson(res, 409, { error: `Chủ đã hủy phần ${part} — dừng, không nộp thêm.` }); return; }
+  if (part === "video" && clipModeOf(parts).enabled) { sendJson(res, 409, { error: "Dự án này chia clip nhỏ — nộp từng clip theo lệnh clip_frames / clip_videos / clip_revise, không nộp video tổng." }); return; }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   const files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
   let asset: ReturnType<typeof createAsset> | null = null;
@@ -6761,7 +7500,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
     ...prev,
     status: gatedStatus,
     note: note || (gatedStatus === "review" ? "Đã nộp — chờ bạn duyệt" : (typeof prev.note === "string" ? prev.note : "")),
-    provider: "Muse",
+    provider: callerOf(req),
     ...(files.length ? { files } : {}),
     ...(text ? { text } : {}),
     updatedAt: new Date().toISOString(),
@@ -6773,7 +7512,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
     createNotification({
       ownerEmail: project.owner_email,
       kind: `claude_part_${status}`,
-      title: `🤖 Muse đã giao ${BRIDGE_PART_LABELS[part]}: ${project.title || project.topic || "Dự án"}`,
+      title: `🤖 ${agentName(callerOf(req))} đã giao ${BRIDGE_PART_LABELS[part]}: ${project.title || project.topic || "Dự án"}`,
       body: note || (asset ? asset.file_name : text ? text.slice(0, 200) : null),
       linkPage: "project",
       linkId: projectId,
@@ -6792,7 +7531,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
  *  prefix (chat/<threadId>/...) or local storage/chat/<owner>/, then an
  *  assistant message carries the authenticated /api/files link. */
 async function handleBridgeChatFile(req: IncomingMessage, res: ServerResponse, url: URL) {
-  if (!(await requireBridgeToken(req, res))) return;
+  if (!(await requireMuseToken(req, res))) return;
   if (!isSupabaseConfigured()) { chatUpstreamError(res); return; }
   const threadId = url.searchParams.get("threadId") ?? "";
   const ownerEmail = url.searchParams.get("ownerEmail") ?? "";
@@ -6913,6 +7652,8 @@ async function handleBridgeProjectAssets(req: IncomingMessage, res: ServerRespon
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const project = getProject(projectId);
   if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const notMine = callerBlocked(req, project);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   const assets = listAssets(projectId).map((a) => ({
     id: a.id, type: a.type, fileName: a.file_name, mimeType: a.mime_type,
     filePath: a.file_path, fileSize: a.file_size, duration: a.duration,
@@ -6932,6 +7673,8 @@ async function handleBridgeAssetDownload(req: IncomingMessage, res: ServerRespon
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const project = getProject(projectId);
   if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const notMine = callerBlocked(req, project);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   const assets = listAssets(projectId);
   const asset = assetRef === "latest-audio" || assetRef === "latest-video"
     ? assets.filter((a) => a.type === assetRef.slice(7)).sort((x, y) => y.created_at.localeCompare(x.created_at))[0]
@@ -6963,6 +7706,8 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
   {
     let pj: Record<string, unknown> = {};
     try { pj = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { pj = {}; }
+    const notMine = callerBlocked(req, project, "script");
+    if (notMine) { sendJson(res, 403, { error: notMine }); return; }
     if (partIsCancelled(pj, "script")) { sendJson(res, 409, { error: "Chủ đã hủy phần script — dừng, không nộp thêm." }); return; }
   }
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
@@ -7011,7 +7756,7 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
 
   let parts: Record<string, unknown> = {};
   try { parts = project.parts_json ? JSON.parse(project.parts_json) as Record<string, unknown> : {}; } catch { parts = {}; }
-  parts.script = { ...((parts.script as object) ?? {}), status: gatePartDone(parts, "script", "done"), provider: "Muse", text: scenes.map((sc, i) => `Cảnh ${i + 1} (${sc.type}): ${sc.voiceText}`).join("\n\n"), updatedAt: new Date().toISOString() };
+  parts.script = { ...((parts.script as object) ?? {}), status: gatePartDone(parts, "script", "done"), provider: callerOf(req), text: scenes.map((sc, i) => `Cảnh ${i + 1} (${sc.type}): ${sc.voiceText}`).join("\n\n"), updatedAt: new Date().toISOString() };
   updateProjectParts(projectId, JSON.stringify(parts));
 
   const requestId = typeof body.requestId === "string" ? body.requestId : "";
@@ -7026,6 +7771,20 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
     updateClaudeRequest(request.id, { status: "done", result_note: `Đã nhận kịch bản Muse: ${scenes.length} cảnh` });
   }
   emitDesktopDataChanged();
+  try {
+    const review = (parts.script as { status?: string }).status === "review";
+    createNotification({
+      ownerEmail: project.owner_email,
+      kind: "claude_part_script",
+      title: `🤖 Đã nhận Kịch bản${review ? " — chờ bạn duyệt" : ""}: ${title || project.title || project.topic || "Dự án"}`,
+      body: `${scenes.length} cảnh`,
+      linkPage: "project",
+      linkId: projectId,
+      dedupeKey: `claude-part-script:${projectId}:${new Date().toISOString()}`,
+    });
+  } catch (error) {
+    console.error("Notification create failed (script):", error instanceof Error ? error.message : String(error));
+  }
   sendJson(res, 200, { ok: true, project: getProject(projectId), scenes: listScenes(projectId), requestId: request?.id ?? null });
 }
 
@@ -8371,7 +9130,7 @@ function openSseStream(req: IncomingMessage, res: ServerResponse, onClose: () =>
 
 /** Production side of the push channel: a desktop instance subscribes
  *  with its device token and holds the stream open. */
-async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, token: string) {
+async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, token: string, reportsWrites: boolean) {
   const email = await resolveDeviceTokenEmail(token);
   if (!email) {
     sendJson(res, 401, { error: "Invalid or unknown device token" });
@@ -8383,7 +9142,10 @@ async function handleDesktopEvents(req: IncomingMessage, res: ServerResponse, to
     desktopEventClients.set(email, clients);
   }
   clients.add(res);
+  sharedDataChanged = true; // it may have written while the line was down
+  if (!reportsWrites) silentDesktops.add(res);
   openSseStream(req, res, () => {
+    silentDesktops.delete(res);
     clients.delete(res);
     if (!clients.size) desktopEventClients.delete(email);
   });
@@ -8429,8 +9191,8 @@ function startDesktopEventsConsumer() {
     let backoffMs = 5_000;
     for (;;) {
       try {
-        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/events?token=${encodeURIComponent(token)}`, {
-          signal: AbortSignal.timeout(30 * 60 * 1000),
+        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/events?reports=1&token=${encodeURIComponent(token)}`, {
+          signal: AbortSignal.timeout(60 * 60 * 1000),
         });
         if (!resp.ok || !resp.body) throw new Error(`desktop events HTTP ${resp.status}`);
         backoffMs = 5_000; // healthy connection — reset reconnect backoff
@@ -8697,9 +9459,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if ((req.method === "POST" && url.pathname === "/api/desktop/changed") || (req.method === "GET" && url.pathname === "/api/desktop/agents-seen")) {
+      await handleDesktopSignal(req, res);
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/desktop/events") {
       const token = url.searchParams.get("token") ?? "";
-      await handleDesktopEvents(req, res, token);
+      await handleDesktopEvents(req, res, token, url.searchParams.get("reports") === "1");
       return;
     }
 
@@ -9443,6 +10210,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/bridge/hello") {
+      await handleBridgeHello(req, res);
+      return;
+    }
+    const agentsMatch = url.pathname.match(/^\/api\/agents(?:\/(agt_[A-Za-z0-9_]+)(?:\/(token))?)?$/);
+    if (agentsMatch && (agentsMatch[1] ? ["POST", "DELETE"] : ["GET", "POST"]).includes(req.method ?? "")) {
+      await handleAgents(req, res, agentsMatch[1], agentsMatch[2]);
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/bridge/requests") {
       await handleBridgeRequests(req, res);
       return;
@@ -9483,6 +10260,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const bridgePartFilesMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/part-files$/);
     if (req.method === "POST" && bridgePartFilesMatch) {
       await handleBridgePartFiles(req, res, bridgePartFilesMatch[1], url);
+      return;
+    }
+
+    const clipUploadMatch = url.pathname.match(/^\/api\/(bridge\/)?projects\/([^/]+)\/clips\/(\d+)\/(frame|clip)$/);
+    if (req.method === "POST" && clipUploadMatch) {
+      await handleClipUpload(req, res, clipUploadMatch[2], Number(clipUploadMatch[3]), clipUploadMatch[4] as ClipSlotName, url, Boolean(clipUploadMatch[1]));
+      return;
+    }
+    const clipActionMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/clips\/(review|plan)$/);
+    if (req.method === "POST" && clipActionMatch) {
+      await handleClipAction(req, res, clipActionMatch[1], clipActionMatch[2] as "review" | "plan");
       return;
     }
 
@@ -9709,6 +10497,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (!user) return;
       await stampExistingVoices(user.email).catch((error) =>
         console.error("Voice auto-stamp failed:", error instanceof Error ? error.message : String(error)));
+      for (const project of listProjects(user.email)) if (project.parts_json?.includes('"clipPlan"')) assembleClipPlanIfReady(project.id);
       const ownProjects = listProjects(user.email);
       const copyNumbers = projectCopyNumbers(ownProjects);
       sendJson(res, 200, {
@@ -9731,12 +10520,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
               fileSize: voiceAsset.file_size, duration: voiceAsset.duration,
             } : null,
             latestJob: getLatestJobForProject(project.id),
+            // Script edited after the clips were cut: the card offers a re-cut.
+            clipPlanStale: project.parts_json?.includes('"clipPlan"') ? clipPlanOf(readProjectParts(project))?.scriptKey !== scriptKeyOf(planScenesOf(project.id)) : false,
             sceneCount: scenes.length,
             wordCount,
-            // Same 2.5 words/sec Vietnamese-TTS estimate used when planning
-            // script length in prompt-to-script.ts — kept consistent so the
-            // duration shown on a project card matches what generation aims for.
-            estimatedDurationSec: Math.round(wordCount / 2.5),
+            // Same measured reading speed used when planning script length,
+            // so the duration on a card matches what generation aims for.
+            estimatedDurationSec: Math.round(wordCount / targetVoiceWords(1000, project.voice_speed, project.voice_id) * 1000),
           };
         }),
       });

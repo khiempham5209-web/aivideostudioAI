@@ -1,3 +1,4 @@
+import { targetVoiceWords } from "../voice-rate.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GoogleGenAI } from "@google/genai";
@@ -224,8 +225,7 @@ function buildPrompt(
   const effectiveDurationSec = mode === "affiliate"
     ? Math.min(120, Math.max(35, targetDurationSec))
     : targetDurationSec;
-  // Vietnamese TTS at normal speed reads roughly 2.4-2.6 words/sec.
-  const targetWords = Math.round(effectiveDurationSec * 2.5);
+  const targetWords = targetVoiceWords(effectiveDurationSec, voiceSpeed, voiceName);
   // Auto mode: targetDurationSec is just a ceiling for token-budget headroom,
   // not a real target — drop the 0.85 floor so a naturally short topic can
   // stay short instead of being padded out to hit a word count nobody asked for.

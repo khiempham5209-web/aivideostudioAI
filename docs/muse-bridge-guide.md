@@ -72,3 +72,12 @@ Khi mọi phần được giao đã có nội dung/file → `POST /api/bridge/re
 ## Kiểm tra nhanh sau khi reset
 1. Gọi `GET /api/bridge/requests` — phải thấy các việc `pending` (hiện có việc `story_production` đang chờ).
 2. Nhận việc đầu tiên, báo `part-status` = `doing` → trên app thẻ dự án đổi sang "Muse đang làm" là thông.
+
+## Nhiều agent (từ 1.4.12)
+- Muse giữ token cũ, chỉ thấy lệnh và đoạn chat của mình.
+- Agent khác dùng token riêng (`avs_…`), tạo ở Cài đặt ▸ Agent kết nối. Lời dặn gửi agent mới lấy ngay tại đó.
+- Nộp vào phần của agent khác → app trả 403.
+
+## Lệnh làm clip AFF (từ 1.4.12)
+- `clip_frames`, `clip_videos`, `clip_revise`: làm đúng `order.instruction`.
+- Nộp từng file: `POST /api/bridge/projects/{projectId}/clips/{số clip}/frame` hoặc `/clip`, body là file. File sai tỉ lệ/độ dài → 422, sửa rồi nộp lại.

@@ -19,6 +19,8 @@ import {
   getUserSettings,
 } from "./storage/db.js";
 
+import { targetVoiceWords, voiceWordsPerSec } from "./voice-rate.js";
+
 export const ORDER_FORM = "AVS-LENH/v1";
 
 type Dict = Record<string, unknown>;
@@ -64,9 +66,10 @@ const STORY_RULES = [
   "THỨ TỰ: bảng nhịp/kịch bản (lời kể | mô tả tranh | nhân vật) → dàn nhân vật → tranh theo từng phần. Tự kiểm tra, vẽ lại tranh hỏng trước khi nộp. Khoảng 60% tranh vẽ mới, còn lại cắt khung/lia máy từ tranh toàn cảnh + thư viện hình dùng lại.",
 ];
 
-function scriptLengthRule(durationSec: number, voiceSpeed: number): string {
-  const words = Math.round(durationSec * 2.5 * voiceSpeed);
-  return `ĐỘ DÀI KỊCH BẢN: viết theo cặp (độ dài × tốc độ đọc): ${durationSec} giây × 2,5 từ/giây × tốc độ ${voiceSpeed} ≈ ${words} từ lời đọc (sai lệch tối đa ±5%), để voice ra đúng độ dài video.`;
+function scriptLengthRule(durationSec: number, voiceSpeed: number, voice: string): string {
+  const words = targetVoiceWords(durationSec, voiceSpeed, voice);
+  const rate = String(voiceWordsPerSec(voice)).replace(".", ",");
+  return `ĐỘ DÀI KỊCH BẢN: viết theo cặp (độ dài × tốc độ đọc): ${durationSec} giây × ${rate} từ/giây × tốc độ ${voiceSpeed} ≈ ${words} từ lời đọc (sai lệch tối đa ±5%), để voice ra đúng độ dài video.`;
 }
 
 function thumbnailSize(aspect: string): string {
@@ -79,7 +82,7 @@ function parseJson(text: string | null | undefined): Dict {
 
 const PART_LABEL: Record<string, string> = {
   script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video",
-  thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", metadata: "Tiêu đề + Hashtag + Mô tả",
+  frame: "Khung hình", clip: "Clip", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", metadata: "Tiêu đề + Hashtag + Mô tả",
 };
 
 /** Phần nào của workConfig đang giao cho agent (khóa part thật). */
@@ -194,6 +197,11 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
   const aspect = String(payload.aspectRatio || project?.aspect_ratio || (mode === "affiliate" ? "9:16" : "16:9"));
   const durationSec = Number(payload.targetDurationSec || payload.durationSec || project?.target_duration_sec) || (mode === "affiliate" ? 30 : 300);
   const voiceSpeed = Number(payload.voiceSpeed || project?.voice_speed) || 1;
+  // Agent projects are voiced by the exe with the minan clone unless the
+  // project picked another voice.
+  const voice = project?.voice_id || "vieneu-minan-admin";
+  // Older clients still send a count made with the former formula.
+  if (payload.targetWords != null) payload.targetWords = targetVoiceWords(durationSec, voiceSpeed, voice);
   const settings = (() => { try { return getUserSettings(ownerEmail); } catch { return null; } })();
   const productRules = settings?.product_rules?.trim() || DEFAULT_PRODUCT_RULES;
   const productId = (typeof payload.productId === "string" && payload.productId) || project?.product_id || "";
@@ -243,8 +251,8 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
         task: { title: "Viết kịch bản video sản phẩm AFF", projectId: projectId || null, projectTitle, doOnly: ["Kịch bản chia cảnh cho dự án này"], doNot: ["Không làm thumbnail/tiêu đề/video (có lệnh riêng)"] },
-        rules: [...general, ...productRuleList, { source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed) }],
-        inputs: { ...productInputs, platform: payload.platform, aspectRatio: aspect, durationSec, voiceSpeed, targetWords: Math.round(durationSec * 2.5 * voiceSpeed), prompt: payload.prompt },
+        rules: [...general, ...productRuleList, { source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) }],
+        inputs: { ...productInputs, platform: payload.platform, aspectRatio: aspect, durationSec, voiceSpeed, targetWords: targetVoiceWords(durationSec, voiceSpeed, voice), prompt: payload.prompt },
         deliverables: [partDeliverable("script", projectId, aspect, "affiliate")],
         after: { needsApproval: approvalParts(parts, ["script"]), close: CLOSE_GENERIC, closesItself: false, nextOrders: approvalParts(parts, ["script"]).length ? NEXT_AFTER_REVIEW : [], notes: [] },
       }) };
@@ -257,12 +265,12 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       const rules = [...general];
       if (mode === "affiliate") {
         rules.push(...productRuleList);
-        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed) });
+        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
         rules.push({ source: "Nhân vật AFF", text: `Nhân vật: ${payload.character || "Ômaichi"}. Trang phục: ${String(payload.outfit || "").trim() ? `đúng ghi chú "${payload.outfit}"` : "tự chọn hợp sản phẩm/bối cảnh"}.` });
         if (assigned.includes("video")) rules.push({ source: "Video AFF", text: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh. Voice do exe tạo (giọng minan) rồi ghép — không tự tạo giọng khác." });
       } else {
         rules.push(...storyRuleList);
-        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed) });
+        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
       }
       rules.push({ source: "Thứ tự phần việc", text: "Kịch bản trước. Tranh/thumbnail/tiêu đề/video dựa trên kịch bản đã Xong (nếu kịch bản cần duyệt: chờ lệnh part_approved rồi mới làm các phần dựa trên nó)." });
       if (assembleOnly) rules.push({ source: "Ghép", text: String(payload.videoNote || "Ghép voice exe đã tạo vào video, giao video final vào hàng Video.") });
@@ -279,7 +287,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         inputs: {
           ...(mode === "affiliate" ? productInputs : {}),
           aspectRatio: aspect, thumbnailSize: thumbnailSize(aspect), targetDurationSec: durationSec, voiceSpeed,
-          ...(assigned.includes("script") ? { targetWords: Math.round(durationSec * 2.5 * voiceSpeed) } : {}),
+          ...(assigned.includes("script") ? { targetWords: targetVoiceWords(durationSec, voiceSpeed, voice) } : {}),
           ...(mode === "content" ? { estimatedPanels: Math.round(durationSec / 5.5) } : {}),
           style: payload.style || parts.style, prompt: payload.prompt || project?.topic,
           ...(assembleOnly ? { voiceAssetId: payload.voiceAssetId, voiceJobId: payload.voiceJobId, waitForRequestId: payload.waitForRequestId } : {}),
@@ -292,6 +300,55 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
           closesItself: false,
           nextOrders: needs.length ? NEXT_AFTER_REVIEW : ["part_revise / part_cancelled nếu chủ từ chối hoặc hủy một phần"],
           notes: ["Phần không cần duyệt: nộp xong là Xong."],
+        },
+      }) };
+    }
+    case "clip_frames":
+    case "clip_videos":
+    case "clip_revise": {
+      const slot = payload.slot === "frame" ? "frame" : "clip";
+      const targets = (Array.isArray(payload.targets) ? payload.targets : []) as number[];
+      const name = slot === "frame" ? "khung hình mở đầu" : "clip";
+      const lock = (payload.lock && typeof payload.lock === "object" ? payload.lock : {}) as Dict;
+      const clips = (Array.isArray(payload.clips) ? payload.clips : []) as Dict[];
+      const which = targets.join(", ");
+      const rules = [...general, ...productRuleList,
+        { source: "Bộ khóa hình", text: `Dùng CHUNG cho mọi ${name}, không đổi: nhân vật ${lock.character}; trang phục: ${lock.outfit}; bối cảnh + ánh sáng: ${lock.setting}; sản phẩm ${lock.productName} đúng hình dáng, màu, logo như ảnh thật trong inputs.lock.productImages.` },
+        ...(slot === "frame" ? [
+          { source: "Khung hình", text: "Làm khung 1 trước rồi dùng chính khung 1 làm ảnh mẫu cho các khung sau. Mỗi khung là cảnh MỞ ĐẦU của clip cùng số, đúng lời đọc và mô tả hình của clip đó. Không chữ trong ảnh." },
+          { source: "Khung hình", text: "continuesPrevious = true: khung này là điểm KẾT của clip trước (cùng góc máy, hành động đi tiếp). false: đổi góc máy hoặc cảnh, vẫn giữ nguyên bộ khóa hình." },
+        ] : [
+          { source: "Clip", text: "Tạo mỗi clip TỪ khung hình đã duyệt cùng số (image-to-video, frameAssetId). Không tạo clip chỉ từ chữ. Công cụ không nhận ảnh mở đầu thì đóng lệnh status failed và ghi rõ." },
+          { source: "Clip", text: "Nếu clip sau có continuesPrevious = true: khung cuối của clip này phải khớp khung hình đã duyệt của clip sau." },
+          { source: "Clip", text: "Mỗi clip dài ít nhất durationSec, không dài quá mức cần (app tự căn khớp giọng đọc). Chỉ âm thanh môi trường: KHÔNG giọng nói, KHÔNG nhạc, KHÔNG phụ đề." },
+        ])];
+      if (kind === "clip_revise") rules.unshift({ source: "Lệnh sửa", text: `CHỈ làm lại ${name} số ${which} theo đúng lý do của chủ: "${payload.reason}". Bản cũ là previousAssetId: giữ nguyên mọi thứ khác. Không đụng các ${name} khác.` });
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: {
+          title: kind === "clip_revise" ? `Sửa ${name} số ${which}` : `Làm ${targets.length} ${name}`,
+          projectId: projectId || null, projectTitle,
+          doOnly: [`${slot === "frame" ? "Khung hình mở đầu" : "Clip"} số ${which}`],
+          doNot: [slot === "frame" ? "Không làm clip (có lệnh riêng sau khi chủ duyệt khung hình)" : "Không ghép video tổng, không thêm giọng đọc (app tự ghép)", `Không nộp lại ${name} đã duyệt`],
+        },
+        rules,
+        inputs: {
+          ...(kind === "clip_revise" ? { reason: payload.reason } : {}),
+          aspectRatio: aspect, size: aspect === "16:9" ? "1920×1080" : aspect === "1:1" ? "1080×1080" : "1080×1920",
+          lock, totalSec: payload.totalSec, clips,
+          files: `Tải file theo id: GET /api/bridge/projects/${projectId}/assets/<assetId>/download → { url }`,
+        },
+        deliverables: targets.map((n) => ({
+          part: slot, required: true, method: "POST" as const,
+          endpoint: `/api/bridge/projects/${projectId}/clips/${n}/${slot}?fileName=${slot === "frame" ? `khung-${n}.png` : `clip-${n}.mp4`}`,
+          what: slot === "frame" ? `Khung hình mở đầu clip ${n}` : `Clip ${n}, dài ít nhất ${clips.find((c) => c.n === n)?.durationSec ?? "?"} giây`,
+          format: `Body là BYTES THÔ ${slot === "frame" ? "ảnh PNG/JPG" : "MP4 (H.264)"}, kèm đúng Content-Type, tỉ lệ ${aspect}, cạnh ngắn từ 720. App đo file ngay: sai trả 422 kèm lỗi, sửa rồi nộp lại.`,
+          body: "<bytes file>",
+        })),
+        after: {
+          needsApproval: [slot], close: "Lệnh tự đóng khi app nhận đủ file đạt yêu cầu.", closesItself: true,
+          nextOrders: slot === "frame" ? ["clip_videos (chủ duyệt hết khung hình)", "clip_revise (chủ từ chối một khung)"] : ["clip_revise (chủ từ chối một clip)"],
+          notes: ["Chủ duyệt từng cái. Cái đã duyệt bị khóa, nộp đè trả 409."],
         },
       }) };
     }

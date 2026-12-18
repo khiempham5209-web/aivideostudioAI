@@ -814,6 +814,20 @@ db.exec(`
   -- connection survives Render redeploys and every owner machine
   -- sees the same connected state; the client SECRET stays in
   -- Render env only and is never stored here or synced to the exe.
+  -- Agents the owner connected besides Muse (2026-12-18). Only a hash of
+  -- each token is kept; removed agents stay so old work keeps its name.
+  CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL,
+    token_hint TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    last_seen_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS tiktok_connections (
     owner_email TEXT PRIMARY KEY,
     open_id TEXT,
@@ -1161,6 +1175,10 @@ pgPool?.on("connect", (client) => {
   } catch { /* metering must never break the pool */ }
 });
 let wireLastMirrorAt = 0;
+/** Neon bills compute time and sleeps after 5 idle minutes. Bookkeeping
+ *  (meters, "last seen") is only sent while real work has it awake anyway. */
+let neonWorkAt = 0;
+const neonIsAwake = () => Date.now() - neonWorkAt < 4 * 60_000;
 function wireFlushLocal() {
   if (!wireMem.day || (!wireMem.rx && !wireMem.tx && !wireMem.conns)) return;
   try {
@@ -1177,7 +1195,7 @@ function wireFlushLocal() {
  *  at most every 15 min — each mirror write is itself a few hundred bytes. */
 function wireMirrorUp(force = false) {
   wireFlushLocal();
-  if (!pgPool || (!force && Date.now() - wireLastMirrorAt < 15 * 60_000)) return;
+  if (!pgPool || (!force && (!neonIsAwake() || Date.now() - wireLastMirrorAt < 15 * 60_000))) return;
   wireLastMirrorAt = Date.now();
   try {
     const { deviceId } = syncDeviceIdentity();
@@ -1191,7 +1209,7 @@ function wireMirrorUp(force = false) {
 }
 if (pgPool) {
   setInterval(() => wireFlushLocal(), 60_000).unref();
-  setInterval(() => wireMirrorUp(), 5 * 60_000).unref();
+  setInterval(() => wireMirrorUp(), 2 * 60_000).unref();
 }
 // A machine whose local disk was wiped (Server web on every Render
 // redeploy) restarts its counters at 0 while Neon keeps the day's
@@ -1707,6 +1725,20 @@ async function initPostgresMirror() {
     {
       // TikTok OAuth tokens (secrets, server-side only) — mirrored so
       // the connection survives redeploys; never sent to frontend.
+      label: "agents",
+      sql: `CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        owner_email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        token_hint TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        last_seen_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    {
       label: "tiktok_connections",
       sql: `CREATE TABLE IF NOT EXISTS tiktok_connections (
         owner_email TEXT PRIMARY KEY,
@@ -1890,7 +1922,7 @@ async function initPostgresMirror() {
     { label: "idx_timeline_tracks_project_id_order", sql: `CREATE INDEX IF NOT EXISTS idx_timeline_tracks_project_id_order ON timeline_tracks(project_id, track_order)` },
     { label: "idx_timeline_clips_track_id", sql: `CREATE INDEX IF NOT EXISTS idx_timeline_clips_track_id ON timeline_clips(track_id)` },
     { label: "idx_timeline_clips_project_id", sql: `CREATE INDEX IF NOT EXISTS idx_timeline_clips_project_id ON timeline_clips(project_id)` },
-    ...["claude_requests","projects","products","scenes","timeline_tracks","timeline_clips","render_jobs","video_gen_jobs","user_settings","devices","notifications","chat_read_markers","tiktok_connections","assets"].map((t) => ({
+    ...["claude_requests","projects","products","scenes","timeline_tracks","timeline_clips","render_jobs","video_gen_jobs","user_settings","devices","notifications","chat_read_markers","tiktok_connections","agents","assets"].map((t) => ({
       label: `idx_${t}_updated_at`,
       sql: `CREATE INDEX IF NOT EXISTS idx_${t}_updated_at ON ${t}(updated_at)`,
     })),
@@ -1965,6 +1997,15 @@ export function getPgWriteHealth() {
 
 const PG_WRITE_TIMEOUT_MS = 30_000;
 
+let sharedWriteListener: (() => void) | null = null;
+/** Called after a row other machines care about has reached Postgres. */
+export function onSharedWrite(listener: () => void) { sharedWriteListener = listener; }
+function isSharedWrite(sql: string): boolean {
+  if (sql.startsWith("UPDATE agents SET last_seen_at")) return false; // must not keep itself awake
+  const table = /^\s*(?:INSERT INTO|DELETE FROM|UPDATE)\s+"?(\w+)/i.exec(sql)?.[1] ?? "";
+  return table in MERGE_TABLE_STAMPS || table === "sync_tombstones" || table === "site_settings";
+}
+
 async function pgExec(sql: string, params: unknown[] = []): Promise<boolean> {
   const pool = pgPool;
   if (!pool) {
@@ -2023,6 +2064,10 @@ async function pgExec(sql: string, params: unknown[] = []): Promise<boolean> {
       console.warn("Postgres mirror write failed:", pgLastWriteError);
     });
   await pgWriteQueue;
+  if (succeeded && isSharedWrite(sql)) {
+    neonWorkAt = Date.now();
+    sharedWriteListener?.();
+  }
   return succeeded;
 }
 
@@ -2062,6 +2107,7 @@ const MERGE_TABLE_STAMPS: Record<string, string> = {
   notifications: "updated_at",
   chat_read_markers: "updated_at",
   tiktok_connections: "updated_at",
+  agents: "updated_at",
   // Sessions merge too (2026-12-09): a redeploy/reboot must not log
   // everyone out — the cookie survives in the browser, so the session
   // row must be pullable from Neon incrementally, not only via the
@@ -2180,7 +2226,7 @@ export async function loadPostgresIntoSqlite() {
     await mergeBridgeTablesFromPostgres({ force: true });
     return;
   }
-  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections"] as const;
+  const tables = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections", "agents"] as const;
   // Per-table restore results. A table is only replaced locally when its
   // Postgres SELECT actually SUCCEEDED: a failed SELECT (e.g. Neon cold
   // start right after a redeploy) must keep the local rows untouched —
@@ -2214,7 +2260,7 @@ export async function loadPostgresIntoSqlite() {
   // reinserted, and one bad table never takes the others down.
   // (PRAGMA foreign_keys is never enabled in this app, so per-table
   // replace order cannot cascade; parents-first order kept anyway.)
-  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections"] as const;
+  const insertOrder = ["users", "local_auth", "device_tokens", "user_settings", "projects", "render_jobs", "video_gen_jobs", "assets", "scenes", "timeline_tracks", "timeline_clips", "sessions", "products", "channel_snapshots", "claude_requests", "stats_cache", "devices", "notifications", "chat_read_markers", "tiktok_connections", "agents"] as const;
   const failedTables: string[] = [];
   db.exec("BEGIN");
   try {
@@ -2429,6 +2475,7 @@ export async function fetchNeonUsage(force = false): Promise<NeonUsageSnapshot |
       if (p.data_transfer_bytes === undefined) throw new Error("Neon API không trả về số truyền dữ liệu (data_transfer_bytes) cho gói này.");
       const snap: NeonUsageSnapshot = { dataTransferBytes: Number(p.data_transfer_bytes) || 0, writtenDataBytes: Number(p.written_data_bytes) || 0, periodStart: (p.consumption_period_start as string) ?? null, periodEnd: (p.consumption_period_end as string) ?? null, fetchedAt: new Date().toISOString(), deviceLabel: syncDeviceIdentity().deviceLabel, projectId, projectName: String(p.name ?? "") };
       neonUsageCache = snap; neonUsageError = null; invalidateSyncLogReportCache();
+      if (force && !neonIsAwake()) return snap; // background refresh: do not wake it for this
       void pgExec(`INSERT INTO neon_usage_snapshot (id, data_transfer_bytes, written_data_bytes, period_start, period_end, fetched_at, device_label) VALUES ('project',$1,$2,$3,$4,$5,$6)
         ON CONFLICT (id) DO UPDATE SET data_transfer_bytes = EXCLUDED.data_transfer_bytes, written_data_bytes = EXCLUDED.written_data_bytes, period_start = EXCLUDED.period_start, period_end = EXCLUDED.period_end, fetched_at = EXCLUDED.fetched_at, device_label = EXCLUDED.device_label`,
         [snap.dataTransferBytes, snap.writtenDataBytes, snap.periodStart, snap.periodEnd, snap.fetchedAt, snap.deviceLabel]);
@@ -2772,6 +2819,7 @@ const SCENES_REPAIR_KEY = "__scenes_repair_20261216__";
 async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promise<void> {
   const pool = pgPool;
   if (!pool) return;
+  neonWorkAt = Date.now();
   lastMergeAt = new Date().toISOString();
   // devices: machine registry metadata. device_tokens merge so the
   // one fixed token per machine survives redeploys and revoke deletes
@@ -4052,6 +4100,16 @@ export function seedNotificationHistory(ownerEmail: string) {
 
 /** Title + click target for a finished Muse request, by kind. */
 function claudeRequestNotificationMeta(request: ClaudeRequestRecord): { title: string; linkPage: string; linkId: string | null } {
+  const meta = claudeRequestNotificationText(request);
+  // Work of another agent carries that agent's name instead of Muse's.
+  try {
+    const name = (JSON.parse(request.payload_json) as Record<string, unknown>).agentName;
+    if (typeof name === "string" && name) return { ...meta, title: meta.title.split("Muse").join(name) };
+  } catch { /* payload lỗi — giữ tiêu đề gốc */ }
+  return meta;
+}
+
+function claudeRequestNotificationText(request: ClaudeRequestRecord): { title: string; linkPage: string; linkId: string | null } {
   const failed = request.status === "failed";
   let projectId: string | null = null;
   try {
@@ -4071,6 +4129,12 @@ function claudeRequestNotificationMeta(request: ClaudeRequestRecord): { title: s
       return { title: failed ? "Muse sản xuất Story thất bại" : "Muse đã làm xong phần Story được giao", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
     case "story_key":
       return { title: failed ? "Muse viết kịch bản Story thất bại" : "Muse đã viết xong kịch bản Story", linkPage: "products", linkId: null };
+    case "clip_frames":
+      return { title: failed ? "Lệnh làm khung hình đã dừng" : "Đã nhận đủ khung hình — chờ bạn duyệt", linkPage: "project", linkId: projectId };
+    case "clip_videos":
+      return { title: failed ? "Lệnh làm clip đã dừng" : "Đã nhận đủ clip — chờ bạn duyệt", linkPage: "project", linkId: projectId };
+    case "clip_revise":
+      return { title: failed ? "Lệnh sửa clip đã dừng" : "Đã nhận bản sửa — chờ bạn duyệt lại", linkPage: "project", linkId: projectId };
     case "part_approved":
       return { title: failed ? "Muse làm tiếp phần đã duyệt thất bại" : "Muse đã hoàn thiện phần bạn duyệt", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
     case "part_revise":
@@ -4151,7 +4215,64 @@ export function invalidateStatsCache(ownerEmail: string) {
   void pgExec("DELETE FROM stats_cache WHERE owner_email = $1", [ownerEmail]);
 }
 
-export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script" | "story_production" | "part_approved" | "part_revise" | "part_cancelled";
+export interface AgentRecord {
+  id: string;
+  owner_email: string;
+  name: string;
+  token_hash: string;
+  token_hint: string;
+  status: "active" | "removed";
+  last_seen_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function listAgents(ownerEmail: string): AgentRecord[] {
+  return db.prepare("SELECT * FROM agents WHERE owner_email = ? ORDER BY created_at").all(ownerEmail) as AgentRecord[];
+}
+
+export function getAgent(agentId: string): AgentRecord | undefined {
+  return db.prepare("SELECT * FROM agents WHERE id = ?").get(agentId) as AgentRecord | undefined;
+}
+
+export function getActiveAgentByTokenHash(tokenHash: string): AgentRecord | undefined {
+  return db.prepare("SELECT * FROM agents WHERE token_hash = ? AND status = 'active'").get(tokenHash) as AgentRecord | undefined;
+}
+
+export function saveAgent(data: { id?: string; owner_email: string; name: string; token_hash: string; token_hint: string; status: "active" | "removed" }): AgentRecord {
+  const current = data.id ? getAgent(data.id) : undefined;
+  const now = nowIso();
+  const agent: AgentRecord = {
+    id: current?.id ?? id("agt"), owner_email: data.owner_email, name: data.name,
+    token_hash: data.token_hash, token_hint: data.token_hint, status: data.status,
+    last_seen_at: current?.token_hash === data.token_hash ? current.last_seen_at : null,
+    created_at: current?.created_at ?? now, updated_at: now,
+  };
+  db.prepare(`
+    INSERT OR REPLACE INTO agents (id, owner_email, name, token_hash, token_hint, status, last_seen_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(agent.id, agent.owner_email, agent.name, agent.token_hash, agent.token_hint, agent.status, agent.last_seen_at, agent.created_at, agent.updated_at);
+  mirrorUpsert("agents", agent as unknown as DbRow, "id");
+  return agent;
+}
+
+/** Stamps "last seen". Other machines ask the web server for the live value;
+ *  Postgres gets it only on the first call or while it is awake anyway, and
+ *  only that column (the whole row could bring back a replaced token). */
+export function touchAgent(agent: AgentRecord) {
+  const now = nowIso();
+  if (agent.last_seen_at && Date.parse(now) - Date.parse(agent.last_seen_at) < 60_000) return;
+  db.prepare("UPDATE agents SET last_seen_at = ? WHERE id = ?").run(now, agent.id);
+  if (!agent.last_seen_at || neonIsAwake()) void pgExec("UPDATE agents SET last_seen_at = $1, updated_at = $1 WHERE id = $2", [now, agent.id]);
+}
+
+/** True when this agent was ever given work on the project. */
+export function agentHasProject(agentValue: string, ownerEmail: string, projectId: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM claude_requests WHERE owner_email = ? AND instr(payload_json, ?) > 0 AND instr(payload_json, ?) > 0 LIMIT 1")
+    .get(ownerEmail, `"projectId":${JSON.stringify(projectId)}`, `"agentId":${JSON.stringify(agentValue)}`));
+}
+
+export type ClaudeRequestKind = "channel_reload" | "product_search" | "story_key" | "aff_script" | "story_production" | "part_approved" | "part_revise" | "part_cancelled" | "clip_frames" | "clip_videos" | "clip_revise";
 export type ClaudeRequestStatus = "pending" | "done" | "failed";
 
 export interface ClaudeRequestRecord {
