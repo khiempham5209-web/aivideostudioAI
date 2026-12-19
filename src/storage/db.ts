@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import os from "node:os";
 import { Pool } from "pg";
+import { friendlyJobError, noticeBody, noticeTitle, orderNotice } from "../notice-text.js";
 import { classifyStorage, computeExpiresAt, type StorageClass } from "../cloud/storage-classes.js";
 
 const require = createRequire(import.meta.url);
@@ -3351,6 +3352,16 @@ export async function getSiteSetting(key: string): Promise<string | null> {
   return row?.value ?? null;
 }
 
+/** Mọi mục có tên bắt đầu bằng prefix; hỏi máy chủ dữ liệu trước, mất mạng thì đọc bản trên máy. */
+export async function listSiteSettings(prefix: string): Promise<Array<{ key: string; value: string }>> {
+  const own = (rows: Array<{ key: string; value: string }>) => rows.filter((r) => r.key.startsWith(prefix));
+  if (pgPool) {
+    try { return own((await pgPool.query("SELECT key, value FROM site_settings WHERE key LIKE $1", [`${prefix}%`])).rows as Array<{ key: string; value: string }>); }
+    catch (error) { console.warn("Live Postgres settings list failed, using the local copy:", error instanceof Error ? error.message : String(error)); }
+  }
+  return own(db.prepare("SELECT key, value FROM site_settings WHERE key LIKE ?").all(`${prefix}%`) as Array<{ key: string; value: string }>);
+}
+
 export async function setSiteSetting(key: string, value: string): Promise<boolean> {
   const updatedAt = nowIso();
   db.prepare(
@@ -3746,7 +3757,7 @@ export async function claimSheetImport(ownerEmail: string, row: number, topic: s
     "INSERT INTO site_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at WHERE site_settings.updated_at < $4 RETURNING key",
     [sheetImportKey(ownerEmail, row), "claimed", now, new Date(Date.now() - SHEET_IMPORT_CLAIM_MS).toISOString()],
   );
-  const found = (await pool.query("SELECT id, title, topic, content_queue_row FROM projects WHERE owner_email = $1 AND content_queue_row IS NOT NULL ORDER BY created_at", [ownerEmail])).rows as Array<{ id: string; title: string; topic: string; content_queue_row: number }>;
+  const found = (await pool.query("SELECT id, title, topic, content_queue_row FROM projects WHERE owner_email = $1 AND content_queue_row IS NOT NULL AND COALESCE(parts_json, '') NOT LIKE '%\"trash\":{\"id\"%' ORDER BY created_at", [ownerEmail])).rows as Array<{ id: string; title: string; topic: string; content_queue_row: number }>;
   const match = found.find((p) => Number(p.content_queue_row) === row || sameProjectName(p.topic, topic) || sameProjectName(p.title, topic));
   if (match) return { status: "exists", projectId: match.id };
   return { status: claim.rows.length ? "ok" : "busy" };
@@ -4037,6 +4048,13 @@ function pruneNotifications(ownerEmail: string) {
   }
 }
 
+/** Voice and video share one job table; a voice job leaves a "voice-started"
+ *  entry when it begins, which tells the two apart. */
+function renderNoticeTitle(jobId: string, status: string) {
+  const voice = db.prepare("SELECT 1 FROM notifications WHERE dedupe_key = ?").get(`voice-started:${jobId}`);
+  return noticeTitle("Exe", voice ? "Tạo voice" : "Xuất video", status === "completed" ? "Xong" : status === "failed" ? "Bị lỗi" : "Đã hủy");
+}
+
 /** Unread first, then read; newest first inside each group. */
 export function listNotifications(ownerEmail: string, limit = NOTIFICATION_HISTORY_CAP): NotificationRecord[] {
   return db.prepare(`
@@ -4099,8 +4117,8 @@ export function seedNotificationHistory(ownerEmail: string) {
     createNotification({
       ownerEmail,
       kind: `render_${job.status}`,
-      title: job.status === "completed" ? `Render xong: ${job.project_title}` : job.status === "failed" ? `Render lỗi: ${job.project_title}` : `Render đã hủy: ${job.project_title}`,
-      body: job.status === "failed" ? job.error_message : null,
+      title: renderNoticeTitle(job.id, job.status),
+      body: noticeBody(job.project_title, job.status === "failed" ? friendlyJobError(job.error_message) : null),
       linkPage: "project",
       linkId: job.project_id,
       dedupeKey: `render:${job.id}:${job.status}`,
@@ -4115,11 +4133,11 @@ export function seedNotificationHistory(ownerEmail: string) {
   `).all(ownerEmail) as ClaudeRequestRecord[];
   for (const request of requests) {
     const meta = claudeRequestNotificationMeta(request);
-    createNotification({
+    if (meta.title) createNotification({
       ownerEmail,
       kind: `claude_${request.kind}`,
       title: meta.title,
-      body: request.result_note,
+      body: noticeBody(meta.project, request.result_note),
       linkPage: meta.linkPage,
       linkId: meta.linkId,
       dedupeKey: `claude:${request.id}:${request.status}`,
@@ -4129,51 +4147,32 @@ export function seedNotificationHistory(ownerEmail: string) {
   }
 }
 
-/** Title + click target for a finished Muse request, by kind. */
-function claudeRequestNotificationMeta(request: ClaudeRequestRecord): { title: string; linkPage: string; linkId: string | null } {
-  const meta = claudeRequestNotificationText(request);
-  // Work of another agent carries that agent's name instead of Muse's.
-  try {
-    const name = (JSON.parse(request.payload_json) as Record<string, unknown>).agentName;
-    if (typeof name === "string" && name) return { ...meta, title: meta.title.split("Muse").join(name) };
-  } catch { /* payload lỗi — giữ tiêu đề gốc */ }
-  return meta;
+/** Bell entry + click target of a finished order; title null = nothing to
+ *  report (its parts already were, or the owner closed it). */
+function claudeRequestNotificationMeta(request: ClaudeRequestRecord): { title: string | null; project: string | null; linkPage: string; linkId: string | null } {
+  let payload: Record<string, unknown> = {};
+  try { payload = JSON.parse(request.payload_json) as Record<string, unknown>; } catch { /* payload lỗi: vẫn báo, chỉ không gắn dự án */ }
+  const projectId = typeof payload.projectId === "string" && payload.projectId ? payload.projectId : null;
+  const project = projectId ? getProject(projectId) : undefined;
+  const page: Record<string, string> = { channel_reload: "channels", product_search: "products", story_key: "products" };
+  return {
+    title: orderNotice(request.kind, request.status === "failed", payload, request.result_note)?.title ?? null,
+    project: project ? project.title || project.topic || "Dự án" : null,
+    linkPage: page[request.kind] ?? (projectId ? "project" : "dashboard"),
+    linkId: projectId,
+  };
 }
 
-function claudeRequestNotificationText(request: ClaudeRequestRecord): { title: string; linkPage: string; linkId: string | null } {
-  const failed = request.status === "failed";
-  let projectId: string | null = null;
-  try {
-    const payload = JSON.parse(request.payload_json) as Record<string, unknown>;
-    if (typeof payload.projectId === "string" && payload.projectId) projectId = payload.projectId;
-  } catch {
-    // Payload không phải JSON — thông báo vẫn tạo, chỉ không gắn dự án.
-  }
-  switch (request.kind) {
-    case "channel_reload":
-      return { title: failed ? "Muse check kênh thất bại" : "Muse đã cập nhật số liệu kênh", linkPage: "channels", linkId: null };
-    case "product_search":
-      return { title: failed ? "Muse tìm sản phẩm thất bại" : "Muse đã tìm xong sản phẩm — chờ duyệt vào kho", linkPage: "products", linkId: null };
-    case "aff_script":
-      return { title: failed ? "Muse viết kịch bản AFF thất bại" : "Muse đã viết xong kịch bản AFF", linkPage: projectId ? "project" : "aff-projects", linkId: projectId };
-    case "story_production":
-      return { title: failed ? "Muse sản xuất Story thất bại" : "Muse đã làm xong phần Story được giao", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
-    case "story_key":
-      return { title: failed ? "Muse viết kịch bản Story thất bại" : "Muse đã viết xong kịch bản Story", linkPage: "products", linkId: null };
-    case "clip_frames":
-      return { title: failed ? "Lệnh làm khung hình đã dừng" : "Đã nhận đủ khung hình — chờ bạn duyệt", linkPage: "project", linkId: projectId };
-    case "clip_videos":
-      return { title: failed ? "Lệnh làm clip đã dừng" : "Đã nhận đủ clip — chờ bạn duyệt", linkPage: "project", linkId: projectId };
-    case "clip_revise":
-      return { title: failed ? "Lệnh sửa clip đã dừng" : "Đã nhận bản sửa — chờ bạn duyệt lại", linkPage: "project", linkId: projectId };
-    case "part_approved":
-      return { title: failed ? "Muse làm tiếp phần đã duyệt thất bại" : "Muse đã hoàn thiện phần bạn duyệt", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
-    case "part_revise":
-      return { title: failed ? "Muse sửa theo góp ý thất bại" : "Muse đã sửa xong theo góp ý — chờ bạn duyệt lại", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
-    case "part_cancelled":
-      return { title: failed ? "Muse chưa xác nhận dừng phần đã hủy" : "Muse đã dừng phần bạn hủy", linkPage: projectId ? "project" : "story-projects", linkId: projectId };
-    default:
-      return { title: failed ? "Yêu cầu gửi Muse thất bại" : "Muse đã trả kết quả", linkPage: "dashboard", linkId: null };
+/** The owner approved, rejected or redid this part: its "chờ duyệt" bell
+ *  entries no longer need attention. part "clip" = frames and clips. */
+export function clearPartNotices(ownerEmail: string, projectId: string, part: string) {
+  const rows = db.prepare("SELECT id, kind, dedupe_key FROM notifications WHERE owner_email = ? AND link_id = ? AND read_at IS NULL").all(ownerEmail, projectId) as Array<{ id: string; kind: string; dedupe_key: string | null }>;
+  for (const row of rows) {
+    const key = row.dedupe_key ?? "";
+    const about = part === "clip" ? /^claude_clip_(frames|videos|revise)$/.test(row.kind)
+      : key.startsWith(`claude-part-file:${projectId}:${part}:`) || key.startsWith(`claude-part:${projectId}:${part}:`)
+        || (part === "script" && row.kind === "claude_part_script") || (part === "video" && row.kind === "claude_clip_final");
+    if (about) markNotificationRead(ownerEmail, row.id);
   }
 }
 
@@ -4372,11 +4371,11 @@ export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRe
   if (current.status === "pending" && (updated.status === "done" || updated.status === "failed")) {
     try {
       const meta = claudeRequestNotificationMeta(updated);
-      createNotification({
+      if (meta.title) createNotification({
         ownerEmail: updated.owner_email,
         kind: `claude_${updated.kind}`,
         title: meta.title,
-        body: updated.result_note,
+        body: noticeBody(meta.project, updated.result_note),
         linkPage: meta.linkPage,
         linkId: meta.linkId,
         dedupeKey: `claude:${updated.id}:${updated.status}`,
@@ -4431,6 +4430,9 @@ function keepScriptAuthor(projectId: string, partsJson: string): string {
 
 export function updateProjectParts(projectId: string, partsJson: string): ProjectRecord | undefined {
   partsJson = keepScriptAuthor(projectId, partsJson);
+  // Việc đang chạy dở ghi đè bằng bản cũ: dự án đã xóa vẫn ở thùng rác.
+  const trash = projectTrashOf(getProject(projectId));
+  if (trash && !partsJson.includes('"trash":{"id"')) partsJson = JSON.stringify({ ...(JSON.parse(partsJson || "{}") as object), trash });
   db.prepare("UPDATE projects SET parts_json = ?, updated_at = ? WHERE id = ?").run(partsJson, nowIso(), projectId);
   const updated = getProject(projectId);
   if (updated) mirrorUpsert("projects", updated as unknown as DbRow, "id");
@@ -4487,19 +4489,123 @@ export function createRenderJob(projectId: string): RenderJobRecord {
   return job;
 }
 
-export function listProjects(ownerEmail: string): ProjectRecord[] {
-  return db.prepare("SELECT * FROM projects WHERE owner_email = ? ORDER BY created_at DESC LIMIT 500").all(ownerEmail) as ProjectRecord[];
+/** Dự án trong thùng rác mang dấu "trash" ở gốc parts_json. */
+const NOT_TRASHED = `COALESCE(projects.parts_json, '') NOT LIKE '%"trash":{"id"%'`;
+
+export function listProjects(ownerEmail: string, withTrash = false): ProjectRecord[] {
+  return db.prepare(`SELECT * FROM projects WHERE owner_email = ? ${withTrash ? "" : `AND ${NOT_TRASHED}`} ORDER BY created_at DESC LIMIT 500`).all(ownerEmail) as ProjectRecord[];
+}
+
+export function projectTrashOf(project: Pick<ProjectRecord, "parts_json"> | undefined): { id: string; at: string } | null {
+  if (!project?.parts_json?.includes('"trash":{"id"')) return null;
+  try { return (JSON.parse(project.parts_json) as { trash?: { id: string; at: string } }).trash ?? null; } catch { return null; }
+}
+
+/** Đưa vào / lấy khỏi thùng rác. Lấy ra thì phần đang chạy dở được mở lại:
+ *  lệnh của nó đã hủy lúc xóa nên không còn ai làm tiếp. */
+export function setProjectTrash(projectId: string, mark: { id: string; at: string } | null): void {
+  const project = getProject(projectId);
+  if (!project) return;
+  let parts: Record<string, unknown> = {};
+  try { parts = JSON.parse(project.parts_json || "{}") as Record<string, unknown>; } catch { parts = {}; }
+  if (mark) parts.trash = mark;
+  else {
+    delete parts.trash;
+    for (const key of ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"]) {
+      const part = parts[key] as Record<string, unknown> | undefined;
+      if (!part || !["doing", "waiting"].includes(String(part.status))) continue;
+      const has = Boolean(part.text) || (Array.isArray(part.files) && part.files.length > 0);
+      parts[key] = { ...part, status: has ? "review" : "todo", note: "Đã dừng khi xóa dự án", progress: null };
+    }
+    const plan = parts.clipPlan as { items?: Array<Record<string, unknown>> } | undefined;
+    for (const item of plan?.items ?? []) for (const slot of ["frame", "clip"]) {
+      const unit = item[slot] as { status?: string } | undefined;
+      if (unit?.status === "doing") item[slot] = { ...unit, status: "error", note: "Đã dừng khi xóa dự án, bấm làm lại" };
+    }
+  }
+  db.prepare("UPDATE projects SET parts_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(parts), nowIso(), projectId);
+  mirrorUpsert("projects", getProject(projectId) as unknown as DbRow, "id");
+}
+
+export function setProjectQueueRow(projectId: string, row: number | null): void {
+  db.prepare("UPDATE projects SET content_queue_row = ?, updated_at = ? WHERE id = ?").run(row, nowIso(), projectId);
+  const updated = getProject(projectId);
+  if (updated) mirrorUpsert("projects", updated as unknown as DbRow, "id");
+}
+
+/** Lệnh còn mở của các dự án / sản phẩm sắp xóa. note = null: chỉ đếm. */
+export function closeProjectOrders(ownerEmail: string, target: { projectIds: string[]; productId?: string }, note: string | null) {
+  const out: Array<{ id: string; agentId: string; worker: string; projectId: string; title: string; picked: boolean }> = [];
+  for (const request of listPendingClaudeRequests()) {
+    if (request.owner_email !== ownerEmail) continue;
+    let payload: Record<string, unknown> = {};
+    try { payload = JSON.parse(request.payload_json) as Record<string, unknown>; } catch { continue; }
+    const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
+    if (!(projectId ? target.projectIds.includes(projectId) : target.productId && payload.productId === target.productId)) continue;
+    const agentId = typeof payload.agentId === "string" ? payload.agentId : "Muse";
+    const worker = agentId === "Muse" ? "Muse" : typeof payload.agentName === "string" && payload.agentName ? payload.agentName : getAgent(agentId.replace(/^agent:/, ""))?.name ?? "Agent";
+    const project = projectId ? getProject(projectId) : undefined;
+    out.push({ id: request.id, agentId, worker, projectId, title: project?.title || project?.topic || "", picked: Boolean(payload.pickedAt) });
+    if (note) updateClaudeRequest(request.id, { status: "failed", result_note: note });
+  }
+  return out;
+}
+
+export function deleteProjectNotifications(ownerEmail: string, projectIds: string[]): void {
+  for (const projectId of projectIds) {
+    db.prepare("DELETE FROM notifications WHERE owner_email = ? AND link_id = ?").run(ownerEmail, projectId);
+    mirrorDelete("notifications", { owner_email: ownerEmail, link_id: projectId });
+  }
+}
+
+/** Chủ xóa thông báo ở chuông: mất trên mọi máy. */
+export function deleteNotifications(ownerEmail: string, ids: string[]): number {
+  let removed = 0;
+  for (const noticeId of ids) {
+    if (!db.prepare("DELETE FROM notifications WHERE id = ? AND owner_email = ?").run(noticeId, ownerEmail).changes) continue;
+    mirrorDelete("notifications", { id: noticeId });
+    removed += 1;
+  }
+  return removed;
+}
+
+/** Lệnh đã đóng của dự án đã xóa hẳn. Lệnh dừng còn chờ agent lấy thì giữ. */
+export function deleteProjectHistory(ownerEmail: string, projectId: string): void {
+  const rows = db.prepare("SELECT id, payload_json FROM claude_requests WHERE owner_email = ? AND status != 'pending' AND instr(payload_json, ?) > 0").all(ownerEmail, projectId) as Array<{ id: string; payload_json: string }>;
+  for (const row of rows) {
+    try { if ((JSON.parse(row.payload_json) as { projectId?: string }).projectId !== projectId) continue; } catch { continue; }
+    db.prepare("DELETE FROM claude_requests WHERE id = ?").run(row.id);
+    mirrorDelete("claude_requests", { id: row.id });
+  }
+}
+
+export function listRenderJobsOfProject(projectId: string): RenderJobRecord[] {
+  return db.prepare("SELECT * FROM render_jobs WHERE project_id = ?").all(projectId) as RenderJobRecord[];
+}
+
+/** Trả nguyên bản ghi sản phẩm (cùng id) về kho; updated_at mới để thắng dấu xóa. */
+export function restoreProductRow(product: ProductRecord): void {
+  const columns = (db.prepare("PRAGMA table_info(products)").all() as Array<{ name: string }>).map((c) => c.name);
+  const row = { ...product, updated_at: nowIso() } as unknown as DbRow;
+  const used = columns.filter((c) => row[c] !== undefined);
+  db.prepare(`INSERT OR REPLACE INTO products (${used.join(", ")}) VALUES (${used.map(() => "?").join(", ")})`).run(...used.map((c) => row[c]));
+  mirrorUpsert("products", row, "id");
+}
+
+/** Chủ tài khoản có trên máy này, để dọn thùng rác định kỳ. */
+export function listTrashOwners(): string[] {
+  return (db.prepare("SELECT email FROM users").all() as Array<{ email: string }>).map((r) => r.email);
 }
 
 /** Dự án AFF có hàng Video mà sản phẩm trong kho vẫn ghi "Chưa tạo". */
 export function listProjectsOfUnmadeProducts(): ProjectRecord[] {
   return db.prepare(`SELECT projects.* FROM projects JOIN products ON products.id = projects.product_id
-    WHERE COALESCE(TRIM(products.status), '') IN ('', 'Chưa tạo') AND projects.parts_json LIKE '%"video":{%'`).all() as ProjectRecord[];
+    WHERE ${NOT_TRASHED} AND COALESCE(TRIM(products.status), '') IN ('', 'Chưa tạo') AND projects.parts_json LIKE '%"video":{%'`).all() as ProjectRecord[];
 }
 
 /** Dự án còn phần nào đó mang trạng thái "Đang xử lý" — để dò phần bị treo. */
 export function listProjectsWithPartsDoing(): ProjectRecord[] {
-  return db.prepare(`SELECT * FROM projects WHERE parts_json LIKE '%"status":"doing"%'`).all() as ProjectRecord[];
+  return db.prepare(`SELECT * FROM projects WHERE ${NOT_TRASHED} AND parts_json LIKE '%"status":"doing"%'`).all() as ProjectRecord[];
 }
 
 export function getProject(projectId: string): ProjectRecord | undefined {
@@ -4507,7 +4613,7 @@ export function getProject(projectId: string): ProjectRecord | undefined {
 }
 
 export function getUserProject(ownerEmail: string, projectId: string): ProjectRecord | undefined {
-  return db.prepare("SELECT * FROM projects WHERE id = ? AND owner_email = ?").get(projectId, ownerEmail) as ProjectRecord | undefined;
+  return db.prepare(`SELECT * FROM projects WHERE id = ? AND owner_email = ? AND ${NOT_TRASHED}`).get(projectId, ownerEmail) as ProjectRecord | undefined;
 }
 
 export function getLatestJobForProject(projectId: string): RenderJobRecord | undefined {
@@ -5315,8 +5421,8 @@ export function updateRenderJob(jobId: string, data: Partial<Omit<RenderJobRecor
         createNotification({
           ownerEmail: project.owner_email,
           kind: `render_${updated.status}`,
-          title: updated.status === "completed" ? `Render xong: ${project.title}` : updated.status === "failed" ? `Render lỗi: ${project.title}` : `Render đã hủy: ${project.title}`,
-          body: updated.status === "failed" ? updated.error_message : null,
+          title: renderNoticeTitle(updated.id, updated.status),
+          body: noticeBody(project.title, updated.status === "failed" ? friendlyJobError(updated.error_message) : null),
           linkPage: "project",
           linkId: updated.project_id,
           dedupeKey: `render:${updated.id}:${updated.status}`,
@@ -5728,19 +5834,19 @@ export function getStats(ownerEmail: string) {
       SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
       SUM(CASE WHEN status IN ('generating_script', 'rendering') THEN 1 ELSE 0 END) AS rendering
     FROM projects
-    WHERE owner_email = ?
+    WHERE ${NOT_TRASHED} AND owner_email = ?
   `).get(ownerEmail) as { total: number; completed: number | null; rendering: number | null };
   const exportRows = db.prepare(`
     SELECT COUNT(*) AS exports
     FROM render_jobs
     JOIN projects ON projects.id = render_jobs.project_id
-    WHERE projects.owner_email = ? AND render_jobs.status = 'completed'
+    WHERE ${NOT_TRASHED} AND projects.owner_email = ? AND render_jobs.status = 'completed'
   `).get(ownerEmail) as { exports: number };
   const assetRows = db.prepare(`
     SELECT COALESCE(SUM(file_size), 0) AS asset_bytes
     FROM assets
     JOIN projects ON projects.id = assets.project_id
-    WHERE projects.owner_email = ?
+    WHERE ${NOT_TRASHED} AND projects.owner_email = ?
   `).get(ownerEmail) as { asset_bytes: number };
 
   const now = Date.now();
@@ -5756,7 +5862,7 @@ export function getStats(ownerEmail: string) {
       SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS this_week,
       SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS last_week
     FROM projects
-    WHERE owner_email = ?
+    WHERE ${NOT_TRASHED} AND owner_email = ?
   `).get(thisMonday, lastMonday, thisMonday, ownerEmail) as { this_week: number | null; last_week: number | null };
   const thisWeek = trendRows.this_week ?? 0;
   const lastWeek = trendRows.last_week ?? 0;
@@ -5772,7 +5878,7 @@ export function getStats(ownerEmail: string) {
       SUM(CASE WHEN render_jobs.status IN ('completed', 'failed', 'cancelled') THEN 1 ELSE 0 END) AS finished
     FROM render_jobs
     JOIN projects ON projects.id = render_jobs.project_id
-    WHERE projects.owner_email = ?
+    WHERE ${NOT_TRASHED} AND projects.owner_email = ?
   `).get(ownerEmail) as { completed: number | null; finished: number | null };
   const finishedJobs = jobOutcomeRows.finished ?? 0;
   const completionRate = finishedJobs > 0 ? Math.round(((jobOutcomeRows.completed ?? 0) / finishedJobs) * 1000) / 10 : null;
@@ -5780,7 +5886,7 @@ export function getStats(ownerEmail: string) {
   const dailyRows = db.prepare(`
     SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
     FROM projects
-    WHERE owner_email = ? AND created_at >= ?
+    WHERE ${NOT_TRASHED} AND owner_email = ? AND created_at >= ?
     GROUP BY day
   `).all(ownerEmail, new Date(now - 6 * oneDayMs).toISOString()) as Array<{ day: string; count: number }>;
   const dailyMap = new Map(dailyRows.map((row) => [row.day, row.count]));

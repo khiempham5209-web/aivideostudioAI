@@ -375,7 +375,8 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
     case "part_revise":
     case "part_cancelled": {
       const part = String(payload.part || "");
-      const label = PART_LABEL[part] || part;
+      const gone = payload.projectDeleted === true;
+      const label = gone ? "cả dự án (chủ đã xóa)" : PART_LABEL[part] || part;
       const rules = [...general, ...(mode === "affiliate" ? [...productRuleList, ...photoRules] : storyRuleList)];
       const photoInputs = photoOrder && kind !== "part_cancelled" ? { productPhotos: photoOrder.photos } : {};
       if (mode === "content" && part === "illustrations") rules.push(visualRule);
@@ -394,7 +395,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         task: {
           title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : redo ? `Làm lại ${label}` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : `Chủ HỦY ${label} — dừng ngay`,
           projectId: projectId || null, projectTitle,
-          doOnly: kind === "part_cancelled" ? [`Dừng mọi việc của phần ${label}`] : [label],
+          doOnly: kind === "part_cancelled" ? [gone ? `Dừng mọi việc của dự án "${payload.projectTitle}"` : `Dừng mọi việc của phần ${label}`] : [label],
           doNot: kind === "part_cancelled" ? ["Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
         },
         rules,

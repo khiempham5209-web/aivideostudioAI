@@ -2236,24 +2236,158 @@
         }
       }
 
-      .toast {
+      /* Thông báo nổi ở giữa phía trên app (chủ chốt 2026-12-18). */
+      .notice-host {
         position: fixed;
-        right: 18px;
-        bottom: 18px;
-        z-index: 120;
-        display: none;
-        max-width: min(420px, calc(100vw - 36px));
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        background: color-mix(in srgb, var(--panel) 98%, transparent);
-        box-shadow: var(--shadow);
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 100001;
+        display: grid;
+        justify-items: center;
+        gap: 8px;
+        width: min(560px, calc(100% - 24px));
+        pointer-events: none;
+      }
+      .toast, .notice-card {
+        border: 1px solid rgba(148, 163, 184, .45);
+        border-radius: 12px;
+        background: var(--panel);
+        box-shadow: 0 18px 50px rgba(0, 0, 0, .45);
         color: var(--text);
-        padding: 12px 14px;
+        font-size: 15px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
       }
+      .toast { display: none; padding: 12px 18px; text-align: center; }
+      .toast.show { display: block; }
+      .notice-card {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+        align-items: start;
+        padding: 14px 14px 14px 18px;
+        cursor: pointer;
+        pointer-events: auto;
+        animation: notice-in .22s ease-out;
+      }
+      .notice-card.need { border-color: #f59e0b; }
+      .notice-card.error { border-color: #ef4444; }
+      @keyframes notice-in { from { opacity: 0; transform: translateY(-14px); } }
+      @media (prefers-reduced-motion: reduce) { .notice-card { animation: none; } }
+      .notice-close, .notif-close {
+        min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 8px;
+        background: transparent; color: var(--muted); font-size: 18px; cursor: pointer;
+      }
+      .notice-close:hover, .notif-close:hover { background: rgba(148, 163, 184, .16); color: var(--text); }
 
-      .toast.show {
-        display: block;
+      /* Bảng thông báo: trượt ra cạnh phải, cao hết màn; điện thoại phủ kín. */
+      #notifDropdown {
+        position: fixed;
+        top: 0;
+        right: 0;
+        z-index: 100000;
+        width: min(480px, 100%);
+        height: calc(100vh / var(--avs-scale, 1));
+        display: none;
+        flex-direction: column;
+        background: var(--panel);
+        border-left: 1px solid rgba(148, 163, 184, .3);
+        box-shadow: -24px 0 60px rgba(0, 0, 0, .45);
+        color: var(--text);
       }
+      @supports (height: 100dvh) { #notifDropdown { height: calc(100dvh / var(--avs-scale, 1)); } }
+      #notifDropdown.open { display: flex; }
+      .notif-head { padding: 16px 18px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
+      .notif-head-row { display: flex; align-items: center; gap: 10px; }
+      .notif-head-row strong { font-size: 20px; margin-right: auto; }
+      .notif-filters { display: flex; gap: 8px; }
+      .notif-filter {
+        flex: 1; min-height: 40px; border: 1px solid var(--line); border-radius: 10px;
+        background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+      }
+      .notif-filter[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+      .notif-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 10px 24px; }
+      .notif-day { padding: 14px 8px 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+      .notif-row {
+        display: grid; grid-template-columns: 10px 1fr auto; gap: 4px 12px; align-items: baseline;
+        padding: 12px 8px; border-radius: 10px; cursor: pointer;
+      }
+      .notif-row:hover, .notif-row:focus-visible { background: rgba(148, 163, 184, .12); }
+      .notif-row.read > :not(.notif-dot):not(.btn) { opacity: .62; }
+      .notif-dot { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; align-self: center; }
+      .need > .notif-dot { background: #f59e0b; }
+      .error > .notif-dot { background: #ef4444; }
+      .notif-row.read > .notif-dot { background: transparent; border: 2px solid #94a3b8; }
+      .notif-row.read.need > .notif-dot { border-color: #f59e0b; }
+      .notif-row.read.error > .notif-dot { border-color: #ef4444; }
+      .notif-row.done > .notif-dot { background: #16a34a; }
+      .notif-row.read.done > .notif-dot { background: transparent; border-color: #16a34a; }
+      .notif-title { font-size: 15.5px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+      .notif-time { font-size: 13px; color: var(--muted); white-space: nowrap; }
+      .notif-project, .notif-detail { grid-column: 2 / -1; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+      .notif-detail { color: var(--muted); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      .notif-row .btn { grid-column: 2 / -1; justify-self: start; margin-top: 6px; }
+      .notif-row.open { background: rgba(148, 163, 184, .12); }
+      .notif-row.open > * { opacity: 1 !important; }
+      .notif-row.open .notif-detail { display: block; -webkit-line-clamp: none; color: var(--text); }
+      .notif-row.open.error .notif-detail { border-left: 3px solid #ef4444; padding-left: 10px; }
+      .notif-facts { grid-column: 2 / -1; font-size: 13px; line-height: 1.6; color: var(--muted); }
+      .notif-content { grid-column: 2 / -1; display: grid; gap: 8px; padding: 10px 12px; margin: 4px 0; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .notif-content img { max-width: 100%; max-height: 220px; border-radius: 8px; justify-self: start; }
+      .notif-content-label { font-size: 12.5px; color: var(--muted); }
+      .notif-actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+      .notif-row .btn { min-height: 28px; padding: 3px 10px; margin: 0; border-radius: 8px; font-size: 12.5px; line-height: 1.3; box-shadow: none; }
+      .notif-row .btn.notif-del { margin-left: auto; }
+      .btn.notif-del { color: #f87171; border-color: rgba(248, 113, 113, .5); }
+      body.light .btn.notif-del { color: #b91c1c; }
+      .notif-check { width: 18px; height: 18px; margin: 0 -4px; align-self: center; accent-color: var(--accent); pointer-events: none; }
+      .notif-row.picking { grid-template-columns: 18px 1fr auto; }
+      .notif-pickbar { display: flex; gap: 8px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--line); }
+      .notif-pickbar .btn { min-height: 38px; }
+      .notif-pickbar .btn:last-child { margin-left: auto; }
+      .chat-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+      .chat-quick .btn { min-height: 32px; padding: 4px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap; }
+      .chat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+      .chat-chips:empty { display: none; }
+      .chat-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 4px 4px 4px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); font-size: 13px; }
+      .chat-chip img { width: 30px; height: 30px; object-fit: cover; border-radius: 6px; }
+      .chat-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .chat-chip button { width: 28px; height: 28px; flex: 0 0 auto; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; cursor: pointer; }
+      .chat-files { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+      .chat-files > button { padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0; }
+      .chat-files img { max-width: min(240px, 60vw); max-height: 220px; min-width: 60px; min-height: 40px; border-radius: 10px; background: rgba(127, 127, 127, .15); }
+      .chat-file { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; font-size: 14px; }
+      .chat-file small { display: block; color: var(--muted); }
+      .chat-file.gone { color: var(--muted); font-style: italic; }
+      #chat-ai .panel.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
+      .chat-quick-row { display: grid; grid-template-columns: 1fr 2fr auto auto; gap: 8px; align-items: center; }
+      .chat-quick-row label { display: flex; align-items: center; gap: 6px; width: auto; margin: 0; font-size: 12.5px; white-space: nowrap; }
+      .chat-quick-row input[type=checkbox] { width: 17px; height: 17px; }
+      @media (max-width: 860px) {
+        .chat-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+        .chat-quick .btn { flex: 0 0 auto; min-height: 38px; }
+        .chat-quick-row { grid-template-columns: 1fr auto; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+        .chat-quick-row input[data-k=text] { grid-column: 1 / -1; grid-row: 2; }
+        .chat-quick-row label { grid-row: 3; }
+      }
+      .trash-line { display: flex; align-items: flex-start; gap: 10px; width: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.45; }
+      .trash-line > input { width: 18px; height: 18px; flex: 0 0 auto; margin: 1px 0 0; }
+      .trash-line small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
+      .product-head { display: flex; align-items: center; justify-content: flex-start; flex-wrap: nowrap; gap: 5px; padding-left: 12px; padding-right: 12px; }
+      .product-head .pill { flex: 0 0 auto; padding: 3px 7px; font-size: 12px; white-space: nowrap; }
+      .product-head .pill:first-child:not(:has(~ .shrink)), .product-head .pill.shrink { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .product-head .card-del { flex: 0 0 auto; width: 28px; min-height: 28px; margin: 0 0 0 auto; padding: 0; display: grid; place-items: center; border-radius: 8px; font-size: 13px; }
+      .product-head .head-act { flex: 0 0 auto; min-height: 28px; margin: 0; padding: 2px 9px; border-radius: 8px; font-size: 12px; white-space: nowrap; }
+      .product-head .head-status { margin-left: auto; }
+      .product-head .head-status + .card-del { margin-left: 0; }
+      .pill.product-new { justify-self: start; align-self: flex-start; width: fit-content; padding: 2px 8px; font-size: 12px; background: #22c55e; color: #052e16; border-color: transparent; }
+      .trash-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+      .trash-item > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+      @media (max-width: 860px) { .notif-row .btn { min-height: 34px; padding: 5px 12px; font-size: 13px; } }
+      @keyframes part-focus { 0%, 60% { background-color: rgba(245, 158, 11, .32); } 100% { background-color: transparent; } }
+      .part-focus, .part-focus > td { animation: part-focus 2.4s ease-out; }
 
       .scene-editor textarea {
         min-height: 190px;
@@ -2340,9 +2474,6 @@
         #notifBellButton {
           min-width: 44px;
           min-height: 44px;
-        }
-        #notifDropdown {
-          width: min(320px, 86vw) !important;
         }
         /* Mobile bottom navigation (<=860px only): fixed 5-slot grid,
            no horizontal scrolling. 4 primary pages + a "Thêm" button that
@@ -3013,6 +3144,115 @@
         animation: avsBootSpin .8s linear infinite;
       }
       @keyframes avsBootSpin { to { transform: rotate(360deg); } }
+      /* ===== Điện thoại (chủ chốt 2026-12-18) =====
+         Đặt cuối file style để thắng các cỡ máy tính ở trên. Bảng rộng
+         thành thẻ xếp dọc, hàng nút đủ chỗ cho chữ, không phải kéo ngang. */
+      @media (max-width: 860px) {
+        /* Cỡ chữ của tài khoản chỉnh theo màn PC; trên điện thoại dùng cỡ chuẩn. */
+        html { --ui-scale: 1 !important; }
+        body { font-size: 15px; }
+
+        /* Thanh đầu trang: ô tìm kiếm + chuông + chat. Chọn dự án đã có
+           sẵn trong từng trang nên không lặp lại ở đây. */
+        .topbar > select, .topbar .top-actions > select, #syncStatusText { display: none; }
+        .topbar .top-actions { flex: 0 0 auto; }
+        #headerSearchInput { text-overflow: ellipsis; }
+        #chatAiTopButton { min-width: 44px; min-height: 44px; padding: 0; gap: 0 !important; justify-content: center; font-size: 0; }
+        #chatAiTopButton svg { width: 21px; height: 21px; }
+
+        /* Đầu khung: tiêu đề một dòng riêng khi nút không đủ chỗ. */
+        .panel-head { flex-wrap: wrap; }
+        .panel-head > div:first-child:not(:last-child) { flex: 1 1 220px; min-width: 0; }
+        .panel-head .btn, .page-head .btn { white-space: nowrap; }
+        .panel-head .pill { white-space: normal; }
+        .page-head .top-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .page-head .top-actions .btn { white-space: normal; padding: 6px 10px; }
+        .segmented button { min-height: 42px; }
+        #modePicker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .project-picker-row, .project-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        .pager-bar, .pager-bar-end { justify-content: center; }
+        .page-head p.muted { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        #opsPanel > .panel-head > div:last-child { justify-content: flex-start !important; width: 100%; }
+        #opsRangePicker { flex: 1 1 100%; }
+        #quickOverviewPanel .panel-body > .grid, #opsSummary { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        #shopViewBar { flex-wrap: wrap; }
+        #shopViewPicker { flex: 1 1 100%; }
+        #opsFromDate, #opsToDate { flex: 1 1 130px; min-width: 0; }
+
+        /* Bảng dự án AFF / Story: mỗi dự án một thẻ. */
+        .prod-table-wrap { overflow: visible; }
+        .table.prod-table, .history-table, .snap-table { min-width: 0; width: 100%; display: block; }
+        .prod-table thead, .history-table thead, .parts-table thead { display: none; }
+        .prod-table tbody, .history-table tbody, .parts-table tbody { display: grid; gap: 10px; }
+        .prod-table tbody tr {
+          display: grid; grid-template-columns: auto auto 1fr; gap: 8px 12px; align-items: center;
+          padding: 12px; border: 1px solid var(--line); border-radius: 12px;
+        }
+        .prod-table tbody tr.selected { border-color: var(--accent-light); }
+        .table.prod-table td { display: block; width: auto; max-width: none; padding: 0; border: 0; text-align: left; white-space: normal; background: none !important; box-shadow: none; }
+        .table.prod-table td:first-child { grid-column: 1 / -1; border: 0; padding-left: 10px; border-left: 4px solid var(--row-accent); }
+        .prod-table .prod-title { display: block; font-size: 16px; line-height: 1.4; max-height: none; -webkit-line-clamp: 3; }
+        .table.prod-table td:nth-child(2)::before { content: "Số dự án: "; color: var(--muted); }
+        .table.prod-table td:nth-child(3)::before { content: "Scene: "; color: var(--muted); }
+        .table.prod-table .prod-product, .table.prod-table .prod-status { grid-column: 1 / -1; }
+        .table.prod-table .prod-product-name { max-width: none; white-space: normal; color: var(--muted); }
+        .table.prod-table .prod-created { grid-column: 1 / 3; }
+        .table.prod-table .prod-status, .table.prod-table .prod-created, .table.prod-table .prod-num, .table.prod-table .prod-meta { text-align: left; }
+        .table.prod-table .prod-action { text-align: right; }
+        .prod-table .prod-action .btn { min-height: 42px; padding: 0 18px; }
+
+        /* Bảng phần việc của một dự án: mỗi phần một thẻ. */
+        .parts-table { display: block; min-width: 0 !important; font-size: 14px !important; }
+        .parts-table tr[data-part-row] {
+          display: grid; grid-template-columns: 1fr auto auto; gap: 8px 12px; align-items: center;
+          padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(127, 127, 127, .06);
+        }
+        .parts-table tr[data-part-row] > td { display: block; padding: 0 !important; border: 0; overflow-wrap: anywhere; }
+        .parts-table tr[data-part-row] > td:nth-child(1) { grid-area: 1 / 1 / 2 / 2; font-size: 15px; white-space: normal !important; }
+        .parts-table tr[data-part-row] > td:nth-child(5) { grid-area: 1 / 2 / 2 / 4; text-align: right !important; max-width: 52vw; }
+        .parts-table tr[data-part-row] > td:nth-child(2) { grid-area: 2 / 1 / 3 / 4; }
+        .parts-table tr[data-part-row] > td:nth-child(4) { grid-area: 3 / 1 / 4 / 2; text-align: left !important; }
+        .parts-table tr[data-part-row] > td:nth-child(3) { grid-area: 3 / 2 / 4 / 3; }
+        .parts-table tr[data-part-row] > td:nth-child(6) { grid-area: 3 / 3 / 4 / 4; }
+        .parts-table tr[data-part-row] > td:nth-child(7), .parts-table tr[data-part-row] > td.cell-none { display: none; }
+        .parts-table tr[data-part-row] .btn { min-height: 40px; min-width: 44px !important; }
+        .parts-table tr[data-part-detail], .parts-table tr[data-part-detail] > td { display: block; }
+
+        /* Lịch sử yêu cầu. */
+        .history-table tbody tr { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+        .history-table td { display: block; padding: 0 !important; border: 0; white-space: normal !important; text-align: left; }
+        .history-table td:nth-child(2) { grid-area: 1 / 1; font-weight: 700; }
+        .history-table td:nth-child(4) { grid-area: 1 / 2; }
+        .history-table td:nth-child(3), .history-table td:nth-child(5) { grid-column: 1 / -1; }
+        .history-table td:nth-child(1) { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+
+        /* Các mốc đã ghi: 4 số cùng một hàng. */
+        .snap-table thead { display: none; }
+        .snap-table tbody { display: grid; gap: 10px; }
+        .snap-table tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+        .snap-table td { display: block; padding: 0; border: 0; text-align: left; }
+        .snap-table td:nth-child(1), .snap-table td:nth-child(2) { grid-column: span 2; }
+        .snap-table td:nth-child(2) { text-align: right; color: var(--muted); }
+        .snap-table td:nth-child(n+3)::before { display: block; font-size: 12px; color: var(--muted); }
+        .snap-table td:nth-child(3)::before { content: "Follow"; }
+        .snap-table td:nth-child(4)::before { content: "View"; }
+        .snap-table td:nth-child(5)::before { content: "Like"; }
+        .snap-table td:nth-child(6)::before { content: "Video"; }
+
+        /* Dự án của tôi. */
+        .project-table, .project-table tbody { display: block; width: 100%; }
+        .project-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: relative; padding: 12px 44px 12px 0; border-bottom: 1px solid var(--line); }
+        .project-table td { display: block; padding: 0; border: 0; }
+        .project-table td:first-child { flex: 1 0 100%; max-width: none; overflow-wrap: break-word; }
+        .project-table td:last-child { position: absolute; right: 0; top: 10px; }
+        .project-table .delete-project-btn { width: 36px !important; height: 36px !important; }
+
+        /* Cửa sổ nổi phủ gần kín màn, nút đóng luôn thấy. */
+        .modal .panel-head { flex-wrap: nowrap; }
+        .sdash-ov { padding: 8px !important; }
+        .sdash { max-height: calc(100dvh - 16px) !important; padding: 0 14px 14px !important; }
+      }
+
 </style>
   </head>
   <body>
@@ -3256,7 +3496,7 @@
         </footer>
       </section>
     </div>
-    <div class="toast" id="toast"></div>
+    <div class="notice-host"><div id="noticeSlot" style="width:100%;" aria-live="polite"></div><div class="toast" id="toast" role="status"></div></div>
     <div class="app">
       <aside class="sidebar">
         <div class="brand">
@@ -3320,7 +3560,7 @@
             </div>
             <div style="position:relative;display:inline-block;">
               <button class="btn" id="notifBellButton" type="button" title="Thông báo">🔔<span id="notifBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
-              <div id="notifDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:320px;max-height:380px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);"></div>
+              <div id="notifDropdown" role="dialog" aria-label="Thông báo"></div>
             </div>
             <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="position:relative;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span><span id="chatAiUnreadBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
             <div style="position:relative;display:inline-block;">
@@ -3736,14 +3976,14 @@
           </div>
 
           <div id="productsTabPanel">
-            <div class="top-actions" style="margin-bottom:12px;align-items:center;"><button class="btn" id="syncProductsButton" type="button">🔄 Đồng bộ Google Sheet</button><button class="btn" id="autoFetchImagesButton" type="button">🖼️ Tự động lấy thông tin</button><button class="btn primary" id="addProductButton" type="button">+ Thêm sản phẩm</button>
+            <div class="top-actions" style="margin-bottom:12px;align-items:center;"><button class="btn" id="syncProductsButton" type="button" title="Đồng bộ với Google Sheet">🔄 Đồng bộ</button><button class="btn" data-open-trash="icon" type="button" title="Thùng rác" aria-label="Thùng rác">🗑</button><button class="btn" id="autoFetchImagesButton" type="button">🖼️ Tự động lấy thông tin</button><button class="btn primary" id="addProductButton" type="button">+ Thêm sản phẩm</button>
             <div id="shopViewBar">
               <span class="tiny" style="font-weight:600;">🌐 Giao diện web hukiai258.com:</span>
               <div class="segmented" id="shopViewPicker" style="margin:0;">
                 <button type="button" data-view="catalog">🗂️ Danh mục</button>
                 <button type="button" data-view="bio">🔗 Rút gọn</button>
               </div>
-              <button class="btn" id="openBioEditorButton" type="button">⚙️ Tùy chỉnh trang Rút gọn</button>
+              <button class="btn" id="openBioEditorButton" type="button" title="Tùy chỉnh trang Rút gọn">⚙️ Tùy chỉnh</button>
               <span class="tiny" id="shopViewStatus" style="opacity:0.8;"></span>
             </div></div>
             <div class="empty" id="productSyncStatus" style="text-align:left;margin-bottom:12px;display:none;"></div>
@@ -3759,7 +3999,7 @@
               </select>
             </div>
             <div class="grid" id="productList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
-              <div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ Google Sheet" hoặc "+ Thêm sản phẩm".</div>
+              <div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ" hoặc "+ Thêm sản phẩm".</div>
             </div>
           </div>
 
@@ -3805,10 +4045,10 @@
             </div>
 
             <h3 style="margin:0 0 10px;">📚 Quản lý nội dung</h3>
-            <p class="tiny" style="margin-bottom:8px;">Toàn bộ nội dung trong tab <b>KichBanYTB</b> trên Sheet, đủ mọi trạng thái: <b>Chờ viết · Đã viết · Đã tạo dự án · Đã xong</b>. Dòng <b>Đã viết</b>: bấm "🎬 Tạo dự án từ kịch bản này" để nạp <b>nguyên văn</b> kịch bản trong Sheet thành dự án ở tab Dự án Story (không cho AI viết lại). Dòng <b>Chờ viết</b>: bấm "Tạo" để qua màn Tạo dự án, tự chọn độ dài/phong cách rồi mới cho AI viết kịch bản.</p>
-            <div class="top-actions" style="margin-bottom:12px;"><button class="btn" id="syncContentQueueButton" type="button">🔄 Đồng bộ Google Sheet</button><span class="tiny" id="contentQueueStatus" style="display:none;"></span></div>
+            <p class="tiny" style="margin-bottom:8px;">Toàn bộ nội dung trong tab <b>KichBanYTB</b> trên Sheet, đủ mọi trạng thái: <b>Chờ viết · Đã viết · Đã tạo dự án · Đã xong</b>. Dòng <b>Đã viết</b>: bấm "🎬 Tạo dự án" để nạp <b>nguyên văn</b> kịch bản trong Sheet thành dự án ở tab Dự án Story (không cho AI viết lại). Dòng <b>Chờ viết</b>: bấm "Tạo" để qua màn Tạo dự án, tự chọn độ dài/phong cách rồi mới cho AI viết kịch bản.</p>
+            <div class="top-actions" style="margin-bottom:12px;"><button class="btn" id="syncContentQueueButton" type="button" title="Đồng bộ với Google Sheet">🔄 Đồng bộ</button><button class="btn" data-open-trash="icon" type="button" title="Thùng rác" aria-label="Thùng rác">🗑</button><span class="tiny" id="contentQueueStatus" style="display:none;"></span></div>
             <div class="grid" id="contentQueueList" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
-              <div class="empty">Chưa đồng bộ — bấm "Đồng bộ Google Sheet" để lấy toàn bộ nội dung từ tab KichBanYTB.</div>
+              <div class="empty">Chưa đồng bộ — bấm "Đồng bộ" để lấy toàn bộ nội dung từ tab KichBanYTB.</div>
             </div>
           </div>
           <div id="requestHistoryTabPanel" style="display:none;">
@@ -3986,7 +4226,7 @@
         <section class="page" id="aff-projects">
           <div class="page-head">
             <div><h2>Quản lý AFF</h2><p class="muted">Chỉ dự án sản phẩm (tách riêng với Story cho đỡ loạn). Mỗi dự án = 1 sản phẩm. Màu thẻ: xám chưa làm · xanh dương đang làm · vàng chờ bạn duyệt · xanh lá xong · đỏ lỗi. Lọc nhanh bằng thanh trạng thái phía trên; bấm vào 1 dự án trong danh sách để mở khu xử lý của nó ngay bên dưới.</p></div>
-            <button class="btn" id="affProjectsRefresh" type="button">Làm mới</button>
+            <span style="display:flex;gap:8px;flex:0 0 auto;white-space:nowrap;"><button class="btn" data-open-trash type="button">🗑 Thùng rác</button><button class="btn" id="affProjectsRefresh" type="button">Làm mới</button></span>
           </div>
           <div id="affProjectList" class="field-stack" style="gap:12px;"><div class="empty">Đang tải…</div></div>
         </section>
@@ -3994,7 +4234,7 @@
         <section class="page" id="story-projects">
           <div class="page-head">
             <div><h2>Dự án Story / YouTube</h2><p class="muted">Chỉ dự án nội dung Story (tách riêng với AFF). Sản xuất chia phần: Voice · Video · Thumbnail · Tiêu đề · Hashtag + Mô tả — mỗi phần có trạng thái và nút làm lại riêng. Final lưu ở máy của bạn là chính, KHÔNG mặc định đẩy lên R2. Lọc nhanh bằng thanh trạng thái phía trên; bấm vào 1 dự án trong danh sách để mở khu xử lý của nó ngay bên dưới.</p></div>
-            <button class="btn" id="storyProjectsRefresh" type="button">Làm mới</button>
+            <span style="display:flex;gap:8px;flex:0 0 auto;white-space:nowrap;"><button class="btn" data-open-trash type="button">🗑 Thùng rác</button><button class="btn" id="storyProjectsRefresh" type="button">Làm mới</button></span>
           </div>
           <div id="storyProjectList" class="field-stack" style="gap:12px;"><div class="empty">Đang tải…</div></div>
         </section>
@@ -4177,7 +4417,7 @@
           </div>
           <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
             <button class="btn primary" id="storageTabLog" type="button">📜 Log lịch sử truyền</button>
-            <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button>
+            <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button><button class="btn" data-open-trash type="button">🗑 Thùng rác</button>
           </div>
           <div id="storagePaneLog">
             <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><span style="display:flex;gap:8px;"><button class="btn primary" id="syncDashboardBtn" type="button">📊 Dashboard</button><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></span></div><div class="panel-body">
@@ -4283,6 +4523,7 @@
                 <h3 id="chatAiThreadTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Đoạn chat</h3>
                 <div class="tiny" style="display:flex;align-items:center;gap:6px;color:var(--muted);margin-top:3px;"><span id="chatAiPresenceDot" style="width:9px;height:9px;border-radius:50%;background:#9aa0a6;display:inline-block;flex:0 0 auto;"></span><span><span id="chatAiCurrentSource">Muse</span> · <span id="chatAiPresenceLabel">Muse kiểm tra tin mới mỗi ~1 phút</span></span></div>
               </div>
+              <button class="btn" id="chatAiFilesButton" type="button" style="display:none;flex:0 0 auto;white-space:nowrap;"></button>
             </div>
             <div class="panel-body field-stack">
               <div class="empty" id="chatAiEmptyState" style="text-align:left;">Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây.</div>
@@ -4292,9 +4533,15 @@
                 <span class="tiny" style="flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Đang trả lời: <span id="chatAiReplyExcerpt" style="color:var(--text);"></span></span>
                 <button class="btn" id="chatAiReplyCancel" type="button" title="Hủy trả lời" aria-label="Hủy trả lời" style="flex:0 0 auto;padding:2px 8px;line-height:1;">✕</button>
               </div>
+              <div>
+              <div class="chat-quick" id="chatAiQuick"></div>
+              <div class="chat-chips" id="chatAiChips"></div>
               <div style="display:flex;gap:8px;align-items:flex-end;">
+                <button class="btn" id="chatAiAttachButton" type="button" title="Gửi ảnh hoặc file" aria-label="Gửi ảnh hoặc file" style="flex:0 0 auto;font-size:19px;line-height:1;padding:8px 13px;" disabled>+</button>
+                <input type="file" id="chatAiFileInput" multiple hidden />
                 <textarea id="chatAiInput" rows="2" placeholder="Chat sẽ mở khi cầu nối hoàn thành…" disabled style="flex:1;min-width:0;resize:vertical;"></textarea>
                 <button class="btn primary" id="chatAiSendButton" type="button" disabled>Gửi</button>
+              </div>
               </div>
               <p class="tiny" id="chatAiNote">Đây là bản xem trước giao diện (UI shell) — chưa gửi/nhận tin nhắn thật. Nguồn xử lý mặc định đổi ở Cài đặt ▸ Nguồn xử lý, hoặc đổi nhanh ngay tại ô “Nguồn” phía trên; hai chỗ luôn đồng bộ với nhau.</p>
               <div style="display:flex;justify-content:flex-end;">
@@ -5319,7 +5566,7 @@
         // note + disabled input. When the backend reports connected:false
         // (SUPABASE_* env missing, or Supabase unreachable) the page keeps
         // the exact shell state above — nothing is faked.
-        const chatAiState = { live: false, threads: [], threadId: "", messages: [], pollTimer: 0, sending: false, replyTo: null, menuFor: "", lastHeartbeatAt: 0 };
+        const chatAiState = { attach: [], stored: null, live: false, threads: [], threadId: "", messages: [], pollTimer: 0, sending: false, replyTo: null, menuFor: "", lastHeartbeatAt: 0 };
         const chatAiEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
         // Message timestamp: always "HH:MM • DD/MM" (viewer-local) — Khieme
@@ -5402,6 +5649,9 @@
             input.placeholder = live ? `Nhắn cho ${chatAiWho()}…` : "Chưa chat được…";
           }
           if (send) send.disabled = !live;
+          const attach = $("#chatAiAttachButton");
+          if (attach) attach.disabled = !live;
+          chatAiRenderQuick();
           const renameBtn = $("#chatAiRenameThreadButton");
           if (renameBtn) renameBtn.disabled = !live || !chatAiState.threadId;
           if (!live) chatAiUpdatePresence();
@@ -5444,7 +5694,7 @@
           return { quote: raw.slice(2, idx).trim(), body: raw.slice(idx + 2) };
         }
         function chatAiExcerptOf(content) {
-          const body = chatAiSplitQuote(content).body.replace(/\s+/g, " ").trim();
+          const body = chatAiSplitQuote(content).body.replace(/: \/api\/files\?path=\S+/g, "").replace(/\s+/g, " ").trim();
           return body.length > 140 ? body.slice(0, 140) + "…" : body;
         }
         function chatAiRenderReplyBar() {
@@ -5476,7 +5726,7 @@
           // Anti-stutter (Khieme's report): the 3s poll re-renders only
           // when something actually changed — rebuilding the whole list
           // every cycle made the chat feel laggy and flickery on phones.
-          const sig = chatAiState.threadId + "|" + chatAiState.menuFor + "|" + (chatAiState.replyTo ? chatAiState.replyTo.excerpt : "") + "|" + chatAiState.messages.map((m) => m.id + ":" + (m.status || "")).join(",");
+          const sig = (chatAiState.stored ? [...chatAiState.stored.keys()].join() : "?") + "|" + chatAiState.threadId + "|" + chatAiState.menuFor + "|" + (chatAiState.replyTo ? chatAiState.replyTo.excerpt : "") + "|" + chatAiState.messages.map((m) => m.id + ":" + (m.status || "")).join(",");
           if (sig === chatAiState.lastRenderSig) return;
           chatAiState.lastRenderSig = sig;
           chatAiUpdatePresence();
@@ -5499,13 +5749,156 @@
             const timeHtml = time ? `<div class="tiny" style="color:var(--muted);margin-top:2px;">${time}</div>` : "";
             const parts = chatAiSplitQuote(m.content);
             const quoteHtml = parts.quote ? `<div style="border-left:3px solid var(--accent, #6ea8fe);background:rgba(127,127,127,.12);border-radius:6px;padding:5px 8px;margin-bottom:6px;font-size:.92em;opacity:.85;white-space:pre-wrap;">${chatAiEsc(parts.quote)}</div>` : "";
-            const bodyHtml = `<div style="white-space:pre-wrap;">${chatAiEsc(parts.body).replace(/(\/api\/files\?path=[^\s<]+)/g, '<a href="$1&download=1">⬇ Tải file</a>')}</div>`;
+const bodyHtml = chatAiBodyHtml(parts.body);
             const menuBtn = `<button type="button" data-chat-menu="${chatAiEsc(m.id)}" title="Tùy chọn" aria-label="Tùy chọn tin nhắn" style="flex:0 0 auto;background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:2px 4px;">⋯</button>`;
             const menuHtml = chatAiState.menuFor === m.id ? `<div style="position:absolute;top:22px;${m.role === "user" ? "left:0;" : "right:0;"}z-index:5;background:var(--panel);border:1px solid var(--line-2);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.25);padding:4px;min-width:110px;"><button type="button" data-chat-reply="${chatAiEsc(m.id)}" style="display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);cursor:pointer;padding:6px 8px;border-radius:6px;">Trả lời</button></div>` : "";
             if (m.role === "user") return `<div style="align-self:flex-end;max-width:82%;display:flex;flex-direction:column;align-items:flex-end;"><div style="position:relative;display:flex;align-items:flex-start;gap:2px;">${menuBtn}<div style="background:var(--panel-3);border:1px solid var(--line-2);border-radius:14px 14px 4px 14px;padding:8px 12px;">${quoteHtml}${bodyHtml}</div>${menuHtml}</div>${timeHtml}</div>`;
             return `<div style="align-self:flex-start;max-width:82%;display:flex;flex-direction:column;align-items:flex-start;"><div style="position:relative;display:flex;align-items:flex-start;gap:2px;"><div style="background:var(--panel-2);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 12px;">${quoteHtml}${bodyHtml}</div>${menuBtn}${menuHtml}</div>${timeHtml}</div>`;
           }).join("");
           list.scrollTop = list.scrollHeight;
+          // Ảnh tải xong mới có chiều cao: kéo tiếp xuống cuối nếu đang ở cuối.
+          list.querySelectorAll("img").forEach((img) => img.addEventListener("load", () => { if (list.scrollHeight - list.scrollTop - list.clientHeight < img.height + 60) list.scrollTop = list.scrollHeight; }));
+        }
+
+        /* ===== Ảnh và file trong chat ===== */
+        const CHAT_MAX_FILES = 10, CHAT_MAX_BYTES = 64 * 1024 * 1024;
+        const chatAiIsImage = (name) => /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(name);
+        function chatAiBodyHtml(body) {
+          const files = [];
+          const text = String(body).replace(/^📎 (.+?): \/api\/files\?path=(\S+)$/gm, (_, name, path) => { files.push({ name, path }); return ""; }).trim();
+          const textHtml = text ? `<div style="white-space:pre-wrap;overflow-wrap:anywhere;">${chatAiEsc(text).replace(/(\/api\/files\?path=[^\s<]+)/g, '<a href="$1&download=1">⬇ Tải file</a>')}</div>` : "";
+          if (!files.length) return textHtml;
+          return `${textHtml}<div class="chat-files"${text ? ' style="margin-top:8px;"' : ""}>${files.map(({ name, path }) => {
+            let real = ""; try { real = decodeURIComponent(path); } catch { /* link hỏng: coi như file ngoài */ }
+            const info = chatAiState.stored?.get(real), href = `/api/files?path=${chatAiEsc(path)}`;
+            // Chỉ kết luận "đã xóa" với file của chính đoạn chat này.
+            if (chatAiState.stored && !info && real.replace(/\\/g, "/").includes(`/${chatAiState.threadId}/`)) return `<div class="chat-file gone">Đã xóa file: ${chatAiEsc(name)}</div>`;
+            if (chatAiIsImage(name)) return `<button type="button" data-chat-image="${href}" data-name="${chatAiEsc(name)}" aria-label="Phóng to ${chatAiEsc(name)}"><img src="${href}" alt="${chatAiEsc(name)}" /></button>`;
+            return `<a class="chat-file" href="${href}&download=1&name=${encodeURIComponent(name)}">📄<span>${chatAiEsc(name)}<small>${info ? sizeText(info.size) + " · " : ""}Tải xuống</small></span></a>`;
+          }).join("")}</div>`;
+        }
+        async function chatAiLoadStored() {
+          const tid = chatAiState.threadId;
+          if (!tid) { chatAiState.stored = null; chatAiRenderFilesButton(); return; }
+          const data = await api(`/api/chat/files?threadId=${encodeURIComponent(tid)}`);
+          if (chatAiState.threadId !== tid) return;
+          chatAiState.stored = new Map(data.files.map((f) => [f.path, f]));
+          chatAiRenderFilesButton();
+          chatAiRenderMessages();
+        }
+        function chatAiRenderFilesButton() {
+          const btn = $("#chatAiFilesButton"), files = [...(chatAiState.stored?.values() || [])];
+          if (!btn) return;
+          btn.style.display = files.length ? "" : "none";
+          btn.textContent = `File (${files.length} · ${sizeText(files.reduce((sum, f) => sum + f.size, 0))})`;
+        }
+        function chatAiOpenFiles() {
+          const { box, form, close } = openBox("", 560);
+          const tid = chatAiState.threadId;
+          const picked = new Set();
+          const paint = () => {
+            const files = [...(chatAiState.stored?.values() || [])].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+            const old = files.filter((f) => f.at && Date.now() - Date.parse(f.at) > 30 * 86400000);
+            const bytes = files.filter((f) => picked.has(f.path)).reduce((sum, f) => sum + f.size, 0);
+            form.innerHTML = `<div style="display:flex;align-items:center;gap:10px;"><strong style="font-size:17px;margin-right:auto;">File trong đoạn chat</strong><button class="notif-close" type="button" data-close aria-label="Đóng">✕</button></div>
+              ${files.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" type="button" data-all>${picked.size === files.length ? "Bỏ chọn hết" : "Chọn hết"}</button><button class="btn" type="button" data-old ${old.length ? "" : "disabled"}>Chọn file cũ hơn 30 ngày (${old.length})</button></div>` : ""}
+              ${files.map((f) => `<label class="trash-line" style="align-items:center;"><input type="checkbox" value="${chatAiEsc(f.path)}" ${picked.has(f.path) ? "checked" : ""} />${chatAiIsImage(f.name) ? `<img src="/api/files?path=${encodeURIComponent(f.path)}" alt="" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:8px;" />` : "📄"}<span style="min-width:0;overflow-wrap:anywhere;">${chatAiEsc(f.name)}<small>${sizeText(f.size)}${f.at ? " · " + formatDateTime(f.at) : ""}</small></span></label>`).join("") || '<div class="empty">Đoạn chat này không còn file nào.</div>'}
+              ${files.length ? `<p class="tiny" style="margin:0;">Tin nhắn vẫn giữ và ghi "Đã xóa file". File đã xóa không lấy lại được.</p><button class="btn notif-del" type="submit" ${picked.size ? "" : "disabled"}>Xóa ${picked.size} file${bytes ? " · " + sizeText(bytes) : ""}</button>` : ""}`;
+            const pick = (list) => { picked.clear(); list.forEach((f) => picked.add(f.path)); paint(); };
+            form.querySelector("[data-all]")?.addEventListener("click", () => pick(picked.size === files.length ? [] : files));
+            form.querySelector("[data-old]")?.addEventListener("click", () => pick(old));
+          };
+          form.addEventListener("change", (e) => { if (e.target.checked) picked.add(e.target.value); else picked.delete(e.target.value); paint(); });
+          form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const submit = form.querySelector("button[type=submit]");
+            submit.disabled = true; submit.textContent = "Đang xóa…";
+            try {
+              const done = await api("/api/chat/files/delete", { method: "POST", body: JSON.stringify({ threadId: tid, paths: [...picked] }) });
+              picked.clear();
+              toast(`Đã xóa ${done.count} file · ${sizeText(done.bytes)}.`);
+            } catch (error) { showError(error); }
+            if (chatAiState.threadId !== tid) { close(); return; }
+            await chatAiLoadStored().catch(() => {});
+            if (box.isConnected) paint();
+          });
+          paint();
+        }
+        function chatAiRenderChips() {
+          const row = $("#chatAiChips");
+          if (!row) return;
+          row.querySelectorAll("img").forEach((img) => URL.revokeObjectURL(img.src));
+          row.innerHTML = chatAiState.attach.map((a, i) => `<span class="chat-chip">${a.file.type.startsWith("image/") ? `<img src="${URL.createObjectURL(a.file)}" alt="" />` : "📄"}<span title="${chatAiEsc(a.file.name)}">${chatAiEsc(a.file.name)}</span><button type="button" data-chip="${i}" aria-label="Bỏ ${chatAiEsc(a.file.name)}">✕</button></span>`).join("");
+        }
+        function chatAiAddFiles(files) {
+          if (!chatAiState.live) return;
+          for (const file of files) {
+            if (chatAiState.attach.length >= CHAT_MAX_FILES) { toast(`Mỗi tin tối đa ${CHAT_MAX_FILES} file.`); break; }
+            if (file.size > CHAT_MAX_BYTES) { toast(`${file.name}: quá 64 MB, không gửi được.`); continue; }
+            if (file.size) chatAiState.attach.push({ file, up: null });
+          }
+          chatAiRenderChips();
+        }
+
+        /* ===== Trả lời nhanh: chỉ là tin nhắn, không phải lệnh duyệt ===== */
+        const CHAT_QUICK_DEFAULT = [
+          { label: "OK, làm tiếp", text: "OK, làm tiếp đi.", send: true },
+          { label: "Làm lại…", text: "Chưa được, làm lại giúp mình. Lý do: ", send: false },
+          { label: "Tạm dừng", text: "Tạm dừng việc này, chờ mình nhắn tiếp.", send: true },
+          { label: "Báo tiến độ", text: "Báo tiến độ hiện tại giúp mình.", send: true },
+        ];
+        const chatAiQuickList = () => { const own = prefGet("chatQuick", null); return Array.isArray(own) ? own : CHAT_QUICK_DEFAULT; };
+        function chatAiRenderQuick() {
+          const row = $("#chatAiQuick");
+          if (!row) return;
+          row.style.display = chatAiState.live ? "" : "none";
+          row.innerHTML = chatAiQuickList().map((q, i) => `<button class="btn" type="button" data-quick="${i}" title="${chatAiEsc(q.text)}">${chatAiEsc(q.label)}</button>`).join("")
+            + '<button class="btn" type="button" data-quick-open>Mở màn duyệt</button><button class="btn" type="button" data-quick-edit title="Sửa câu trả lời nhanh" aria-label="Sửa câu trả lời nhanh">✏️</button>';
+        }
+        function chatAiEditQuick() {
+          let list = chatAiQuickList().map((q) => ({ ...q }));
+          const { form, close } = openBox("", 640);
+          const paint = () => {
+            form.innerHTML = `<strong style="font-size:17px;">Câu trả lời nhanh</strong>
+              ${list.map((q, i) => `<div class="chat-quick-row" data-i="${i}"><input data-k="label" maxlength="30" placeholder="Tên nút" aria-label="Tên nút" value="${chatAiEsc(q.label)}" /><input data-k="text" maxlength="500" placeholder="Nội dung gửi đi" aria-label="Nội dung" value="${chatAiEsc(q.text)}" /><label title="Bỏ chọn: chỉ điền vào ô để bạn viết tiếp"><input type="checkbox" data-k="send" ${q.send ? "checked" : ""} />Gửi luôn</label><button class="btn" type="button" data-remove aria-label="Xóa câu này">✕</button></div>`).join("")}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" type="button" data-add ${list.length >= 12 ? "disabled" : ""}>+ Thêm câu</button><button class="btn" type="button" data-default>Về mặc định</button><span style="flex:1;"></span><button class="btn" type="button" data-close>Hủy</button><button class="btn primary" type="submit">Lưu</button></div>`;
+          };
+          const read = () => { list = [...form.querySelectorAll("[data-i]")].map((row) => ({ label: row.querySelector("[data-k=label]").value.trim(), text: row.querySelector("[data-k=text]").value.trimStart(), send: row.querySelector("[data-k=send]").checked })); };
+          form.addEventListener("click", (e) => {
+            if (e.target.closest("[data-remove]")) { read(); list.splice(Number(e.target.closest("[data-i]").dataset.i), 1); paint(); }
+            else if (e.target.closest("[data-add]")) { read(); list.push({ label: "", text: "", send: true }); paint(); form.querySelector("[data-i]:last-of-type [data-k=label]")?.focus(); }
+            else if (e.target.closest("[data-default]")) { list = CHAT_QUICK_DEFAULT.map((q) => ({ ...q })); paint(); }
+          });
+          form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            read();
+            list = list.filter((q) => q.text.trim()).map((q) => ({ ...q, label: q.label || q.text.trim().slice(0, 30) }));
+            prefSet("chatQuick", list);
+            close();
+            chatAiRenderQuick();
+          });
+          paint();
+        }
+        /** Chat đang nói rõ về đúng một dự án thì mở thẳng dự án đó. */
+        async function chatAiOpenReview() {
+          if (!(state.projects || []).length) await loadProjects().catch(() => {});
+          const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+          const titles = (state.projects || []).map((p) => ({ p, t: norm(p.title || p.topic) })).filter((x) => x.t.length >= 6);
+          let found = null;
+          for (const m of chatAiState.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-12).reverse()) {
+            const text = norm(m.content);
+            let hits = titles.filter((x) => text.includes(x.t));
+            hits = hits.filter((x) => !hits.some((y) => y !== x && y.t !== x.t && y.t.includes(x.t)));
+            if (hits.length === 1) found = hits[0].p;
+            if (hits.length) break;
+          }
+          const story = found ? found.mode !== "affiliate" : false;
+          if (found) {
+            selectProject(found);
+            Object.assign(productionUi[story ? "content" : "affiliate"], { selectedId: found.id, filter: "all", search: "" });
+          }
+          switchPage(story ? "story-projects" : "aff-projects");
+          if (found) paintProductionList(story ? "content" : "affiliate");
         }
 
         async function chatAiLoadMessages() {
@@ -5515,6 +5908,8 @@
           // away instead of leaving the previous thread's messages frozen
           // on screen while the (free-tier) server responds.
           chatAiState.messages = [];
+          chatAiState.stored = null;
+          chatAiRenderFilesButton();
           chatAiRenderMessages();
           const list = $("#chatAiMessages");
           if (list) list.innerHTML = `<div class="tiny" style="text-align:center;color:var(--muted);padding:12px 4px;">Đang tải đoạn chat…</div>`;
@@ -5522,6 +5917,7 @@
           if (chatAiState.threadId !== tid) return; // switched again meanwhile
           chatAiState.messages = Array.isArray(data.messages) ? data.messages : [];
           chatAiRenderMessages();
+          chatAiLoadStored().catch(() => {});
           // Đang mở đọc đoạn này = đã đọc: xóa badge chưa đọc (đồng bộ mọi máy).
           markChatThreadRead(tid);
         }
@@ -5562,7 +5958,7 @@
           if (!chatAiState.live || !chatAiState.threadId) return;
           const current = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
           const name = current ? (current.title || "Đoạn chat mới") : "đoạn chat này";
-          if (!window.confirm(`Xóa hẳn đoạn chat "${name}"?\nToàn bộ tin nhắn trong đoạn sẽ bị xóa và không khôi phục được.`)) return;
+          if (!window.confirm(`Xóa hẳn đoạn chat "${name}"?\nToàn bộ tin nhắn${chatAiState.stored?.size ? ` và ${chatAiState.stored.size} file` : ""} trong đoạn sẽ bị xóa và không khôi phục được.`)) return;
           const deletedId = chatAiState.threadId;
           await api("/api/chat/threads/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: deletedId }) });
           chatAiState.threads = chatAiState.threads.filter((t) => t.id !== deletedId);
@@ -5598,7 +5994,10 @@
             const lastKnown = chatAiState.messages[chatAiState.messages.length - 1];
             const lastNew = msgs[msgs.length - 1];
             if (msgs.length !== chatAiState.messages.length || (lastNew && (!lastKnown || lastNew.id !== lastKnown.id))) {
+              const known = new Set(chatAiState.messages.map((m) => m.id));
               chatAiState.messages = msgs;
+              // File mới đến: lấy danh sách trước, khỏi nháy "Đã xóa file".
+              if (msgs.some((m) => !known.has(m.id) && /^📎 /m.test(m.content || ""))) await chatAiLoadStored().catch(() => { chatAiState.stored = null; });
               chatAiRenderMessages();
               // Muse vừa trả lời trong lúc đang mở chat: coi như đã đọc ngay.
               if (lastNew && lastNew.role === "assistant") markChatThreadRead(chatAiState.threadId);
@@ -5656,11 +6055,14 @@
         window.initChatAi = chatAiApplySource;
         window.chatAiApplySource = chatAiApplySource;
 
-        async function chatAiSend() {
+        async function chatAiSend(quickText) {
           const input = $("#chatAiInput");
           if (!input || chatAiState.sending || !chatAiState.live) return;
-          const content = input.value.trim();
-          if (!content) return;
+          // Câu trả lời nhanh đi riêng: chữ đang gõ và file đang chọn vẫn nằm đó.
+          const quick = typeof quickText === "string";
+          const draft = input.value, attach = quick ? [] : chatAiState.attach;
+          const content = (quick ? quickText : draft).trim();
+          if (!content && !attach.length) return;
           const replyTo = chatAiState.replyTo;
           const outgoing = replyTo ? `> ${replyTo.excerpt}\n\n${content}` : content;
           // Optimistic clear (Khieme's bug report): empty the composer the
@@ -5669,12 +6071,24 @@
           chatAiState.sending = true;
           const sendBtn = $("#chatAiSendButton");
           if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Đang gửi…"; }
-          input.value = "";
+          if (!quick) input.value = "";
           chatAiState.replyTo = null;
           chatAiRenderReplyBar();
           try {
             if (!chatAiState.threadId) await chatAiCreateThread();
-            const data = await api("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: chatAiState.threadId, content: outgoing }) });
+            const threadId = chatAiState.threadId;
+            for (const [i, item] of attach.entries()) {
+              if (item.up?.threadId === threadId) continue; // lần gửi trước đã tải xong file này
+              if (sendBtn) sendBtn.textContent = `Đang tải ${i + 1}/${attach.length}…`;
+              const saved = await api(`/api/chat/files?threadId=${encodeURIComponent(threadId)}&fileName=${encodeURIComponent(item.file.name || "anh-dan.png")}`, { method: "POST", headers: { "Content-Type": item.file.type || "application/octet-stream" }, body: item.file });
+              item.up = { threadId, path: saved.file.path, name: item.file.name || saved.file.name };
+            }
+            const data = await api("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId, content: outgoing, ...(attach.length ? { files: attach.map((a) => a.up) } : {}) }) });
+            if (attach.length) {
+              chatAiState.attach = chatAiState.attach.filter((a) => !attach.includes(a));
+              chatAiRenderChips();
+              await chatAiLoadStored().catch(() => { chatAiState.stored = null; });
+            }
             // Dedupe by id (Khieme's "double message" report): on a slow
             // server the 3s poll can surface the just-sent rows BEFORE this
             // POST response returns; pushing them again showed the message
@@ -5689,7 +6103,7 @@
             } catch { /* title refresh is cosmetic */ }
             chatAiStartPolling();
           } catch (err) {
-            input.value = content;
+            if (!quick) input.value = draft;
             chatAiState.replyTo = replyTo;
             chatAiRenderReplyBar();
             showError(err);
@@ -5728,6 +6142,39 @@
             chatAiSend().catch(showError);
           });
         }
+        const chatAiPanel = $("#chat-ai .panel");
+        if (chatAiPanel && !chatAiPanel.dataset.bound) {
+          chatAiPanel.dataset.bound = "1";
+          const picker = $("#chatAiFileInput");
+          $("#chatAiAttachButton").addEventListener("click", () => picker.click());
+          picker.addEventListener("change", () => { chatAiAddFiles([...picker.files]); picker.value = ""; });
+          $("#chatAiChips").addEventListener("click", (e) => {
+            const chip = e.target.closest("[data-chip]");
+            if (!chip || chatAiState.sending) return;
+            chatAiState.attach.splice(Number(chip.dataset.chip), 1);
+            chatAiRenderChips();
+          });
+          chatAiInputEl.addEventListener("paste", (e) => {
+            const files = [...(e.clipboardData?.files || [])];
+            if (files.length) { e.preventDefault(); chatAiAddFiles(files); }
+          });
+          const dragging = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+          chatAiPanel.addEventListener("dragover", (e) => { if (dragging(e)) { e.preventDefault(); chatAiPanel.classList.add("dropping"); } });
+          chatAiPanel.addEventListener("dragleave", (e) => { if (!chatAiPanel.contains(e.relatedTarget)) chatAiPanel.classList.remove("dropping"); });
+          chatAiPanel.addEventListener("drop", (e) => { if (!dragging(e)) return; e.preventDefault(); chatAiPanel.classList.remove("dropping"); chatAiAddFiles([...e.dataTransfer.files]); });
+          $("#chatAiFilesButton").addEventListener("click", chatAiOpenFiles);
+          $("#chatAiQuick").addEventListener("click", (e) => {
+            if (e.target.closest("[data-quick-edit]")) { chatAiEditQuick(); return; }
+            if (e.target.closest("[data-quick-open]")) { chatAiOpenReview().catch(showError); return; }
+            const item = chatAiQuickList()[Number(e.target.closest("[data-quick]")?.dataset.quick ?? -1)];
+            if (!item) return;
+            if (item.send) { chatAiSend(item.text).catch(showError); return; }
+            const typed = chatAiInputEl.value.trim();
+            chatAiInputEl.value = item.text + typed;
+            chatAiInputEl.focus();
+            chatAiInputEl.setSelectionRange(chatAiInputEl.value.length, chatAiInputEl.value.length);
+          });
+        }
         const chatAiThreadSel = $("#chatAiThreadSelect");
         if (chatAiThreadSel && !chatAiThreadSel.dataset.bound) {
           chatAiThreadSel.dataset.bound = "1";
@@ -5761,6 +6208,12 @@
         if (chatAiListEl && !chatAiListEl.dataset.bound) {
           chatAiListEl.dataset.bound = "1";
           chatAiListEl.addEventListener("click", (e) => {
+            const image = e.target.closest("[data-chat-image]");
+            if (image) {
+              const name = chatAiEsc(image.dataset.name), src = chatAiEsc(image.dataset.chatImage);
+              openBox(`<div style="display:flex;align-items:center;gap:10px;"><strong style="margin-right:auto;min-width:0;overflow-wrap:anywhere;">${name}</strong><a class="btn" href="${src}&download=1&name=${encodeURIComponent(image.dataset.name)}">Tải xuống</a><button class="notif-close" type="button" data-close aria-label="Đóng">✕</button></div><img src="${src}" alt="${name}" style="max-width:100%;max-height:74vh;justify-self:center;border-radius:8px;" />`, 1100).form.querySelector("[data-close]").focus();
+              return;
+            }
             const menuBtn = e.target.closest("[data-chat-menu]");
             if (menuBtn) {
               const id = menuBtn.getAttribute("data-chat-menu");
@@ -5993,6 +6446,7 @@
         if (page === "products") { loadProducts().catch(showError); loadContentQueue().catch(() => {}); renderRequestPendingLine("product_search").catch(() => {}); renderRequestPendingLine("story_key").catch(() => {}); }
         if (page === "channels") loadChannels().catch(showError);
         if (page === "aff-projects" || page === "story-projects") { loadProducts().catch(() => {}); loadProductionProjects().catch(showError); }
+        if (["products", "aff-projects", "story-projects", "storage-manager"].includes(page)) refreshTrashCount().catch(() => {});
         if (page === "dashboard") loadQuickOverview().catch(() => {});
         if (page === "timeline") {
           // Timeline first renders while page hidden (clientWidth=0) so it
@@ -6117,6 +6571,11 @@
         }
       }
       window.setInterval(updateSyncStatus, 60_000);
+      function syncErrorText(err) {
+        const names = { claude_requests: "lệnh giao agent", projects: "dự án", products: "sản phẩm", assets: "file", scenes: "cảnh", notifications: "thông báo", channel_snapshots: "số liệu kênh" };
+        const hit = [...new Set(String(err).match(/[a-z_]+/g) || [])].map((w) => names[w]).filter(Boolean);
+        return `App sẽ tự thử lại sau ít phút.${hit.length ? ` Phần chưa đồng bộ được: ${hit.join(", ")}.` : ""}`;
+      }
       const reportedSyncErrors = new Set();
       function reportSyncErrorNotification(err) {
         const key = String(err).slice(0, 120);
@@ -6128,8 +6587,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             kind: "sync_error",
-            title: "Đồng bộ dữ liệu đang lỗi",
-            body: String(err).slice(0, 500),
+            title: "App · Đồng bộ dữ liệu · Bị lỗi",
+            body: syncErrorText(err),
             dedupeKey: `sync_error:${day}:${key}`,
           }),
         }).then(() => loadNotifications().catch(() => {})).catch(() => {});
@@ -6959,7 +7418,7 @@
         fillNicheCategoryOptions(allProducts);
         const mainProducts = allProducts.filter((p) => (p.approval_state || "main") !== "pending");
         if (!mainProducts.length) {
-          list.innerHTML = '<div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ Google Sheet" hoặc "+ Thêm sản phẩm".</div>';
+          list.innerHTML = '<div class="empty">Chưa có sản phẩm nào — bấm "Đồng bộ" hoặc "+ Thêm sản phẩm".</div>';
           return;
         }
         // Phone-only filter bar (hidden on desktop): search by name/code +
@@ -6979,10 +7438,11 @@
         const isNew = (p) => p.created_at && (Date.now() - new Date(p.created_at).getTime()) < NEW_BADGE_MS;
         list.innerHTML = products.map((p) => `
           <div class="panel"${p.pinned ? ' style="border-color:var(--accent);"' : ""}>
-            <div class="panel-head"><span class="pill">${p.item_id}</span><span class="pill ${statusClass(p.status)}">${p.status}</span>${p.pinned ? '<span class="pill" style="background:var(--accent);color:var(--on-accent);">📌 Đã ghim</span>' : ""}${isNew(p) ? '<span class="pill" style="background:#22c55e;color:#052e12;">🆕 Mới</span>' : ""}</div>
+            <div class="panel-head product-head"><span class="pill" title="${p.item_id}">${p.item_id}</span><span class="pill ${statusClass(p.status)}">${p.status}</span>${p.pinned ? '<span class="pill" style="background:var(--accent);color:var(--on-accent);">📌 Đã ghim</span>' : ""}<button class="btn notif-del card-del" data-delete-product="${p.id}" type="button" title="Xóa" aria-label="Xóa sản phẩm">🗑</button></div>
             ${p.image_url ? `<img src="${p.image_url}" alt="" style="width:100%;height:130px;object-fit:cover;" onerror="this.style.display='none';" />` : ""}
             <div class="panel-body field-stack">
               <strong style="overflow-wrap:anywhere;">${p.product_name}</strong>
+              ${isNew(p) ? '<span class="pill product-new">🆕 Mới</span>' : ""}
               ${p.niche ? `<p class="tiny">Ngách: ${escapeHtml(p.niche)}</p>` : ""}
               ${p.price_reference ? `<p class="tiny">Giá tham khảo: ${formatPrice(p.price_reference)}</p>` : ""}
               ${productEvidenceHtml(p)}
@@ -6998,6 +7458,7 @@
         list.querySelectorAll("[data-edit-product]").forEach((btn) => {
           btn.addEventListener("click", () => openProductEditor(products.find((p) => p.id === btn.dataset.editProduct)));
         });
+        list.querySelectorAll("[data-delete-product]").forEach((btn) => btn.addEventListener("click", () => openDeleteBox({ productId: btn.dataset.deleteProduct }).catch(showError)));
         list.querySelectorAll("[data-toggle-pin]").forEach((btn) => {
           btn.addEventListener("click", async () => {
             const product = products.find((p) => p.id === btn.dataset.togglePin);
@@ -8523,19 +8984,120 @@
         }
       }
 
-      async function deleteProjectRemote(project) {
-        const ok = confirm(`Xóa hẳn dự án "${projectDisplayLabel(project)}"? Toàn bộ kịch bản, media, video đã xuất của dự án này sẽ mất — không thể hoàn tác.`);
-        if (!ok) return;
-        try {
-          await api(`/api/projects/${project.id}`, { method: "DELETE" });
-          if (state.activeProjectId === project.id) { state.activeProjectId = ""; prefSet("activeProjectId", ""); }
-          await loadProjects();
-          await loadStats();
-          toast("Đã xóa dự án.");
-        } catch (error) {
-          showError(error);
-        }
+      /* ===== Xóa một lần cho sạch + Thùng rác ===== */
+      const sizeText = (bytes) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : bytes > 0 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : "";
+      function openBox(inner, maxWidth = 500) {
+        const box = document.createElement("div");
+        box.className = "modal-backdrop show";
+        box.style.zIndex = "100000";
+        box.innerHTML = `<form class="modal" role="dialog" aria-modal="true" style="align-self:center;max-width:${maxWidth}px;max-height:88vh;overflow-y:auto;padding:18px;display:grid;gap:12px;">${inner}</form>`;
+        const close = () => box.remove();
+        box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") close(); });
+        box.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) close(); });
+        document.body.appendChild(box);
+        return { box, form: box.querySelector("form"), close };
       }
+
+      /** target: {projectId} | {productId} | {contentRow, topic} */
+      async function openDeleteBox(target, done) {
+        const { form, close } = openBox('<p class="tiny" style="margin:0;">Đang xem những gì liên quan…</p><button class="btn" type="button" data-close>Hủy</button>');
+        form.addEventListener("submit", (e) => e.preventDefault());
+        let info;
+        try { info = await api(`/api/trash/preview?${new URLSearchParams(Object.entries(target).map(([k, v]) => [k, String(v)]))}`); }
+        catch (error) { close(); showError(error); return; }
+        const fromStock = info.from === "stock";
+        const size = sizeText(info.serverBytes + info.localBytes);
+        const orders = info.orders.length ? `<small>Hủy ${info.orders.length} lệnh đang giao cho ${escapeHtml([...new Set(info.orders)].join(", "))}</small>` : "";
+        const sheetText = info.sheet ? " và Google Sheet" : "";
+        const lines = [];
+        if (info.projects.length) lines.push(`<label class="trash-line"><input type="checkbox" name="projects" checked /><span>${info.projects.length > 1 ? `${info.projects.length} dự án đã tạo` : "Dự án"}: kịch bản, voice, clip, video, ảnh${size ? ` (${size})` : ""}${fromStock ? `<small>${info.projects.map((p) => escapeHtml(p.title)).join("<br>")}</small>` : ""}${orders}</span></label>`);
+        if (info.product) lines.push(`<label class="trash-line"><input type="checkbox" name="product" ${fromStock ? "checked" : ""} /><span>Sản phẩm: xóa khỏi ${info.product.pending ? "danh sách chờ duyệt" : `kho${sheetText}`}<small>${escapeHtml(info.product.name)}</small>${info.otherProjects ? `<small>Còn ${info.otherProjects} dự án khác của sản phẩm này, vẫn giữ.</small>` : ""}</span></label>`);
+        if (info.content) lines.push(`<label class="trash-line"><input type="checkbox" name="content" ${fromStock ? "checked" : ""} /><span>Nội dung: xóa khỏi kho${sheetText}<small>${escapeHtml(info.content.topic)}</small>${info.otherProjects ? `<small>Còn ${info.otherProjects} dự án khác của nội dung này, vẫn giữ.</small>` : ""}</span></label>`);
+        form.innerHTML = `<strong style="font-size:17px;overflow-wrap:anywhere;">Xóa "${escapeHtml(info.label)}"</strong>
+          ${lines.join("")}
+          <label class="trash-line"><input type="checkbox" name="permanent" /><span>Xóa hẳn ngay<small>Trống dung lượng luôn, không khôi phục được. Không chọn: giữ trong Thùng rác ${info.days} ngày.</small></span></label>
+          <p class="tiny" style="margin:0;">Video đã đăng trên TikTok và số liệu kênh không bị ảnh hưởng.</p>
+          <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" type="button" data-close>Hủy</button><button class="btn notif-del" type="submit">Xóa</button></div>`;
+        const submit = form.querySelector("button[type=submit]");
+        const sync = () => {
+          submit.disabled = !["projects", "product", "content"].some((n) => form.elements[n]?.checked);
+          submit.textContent = form.elements.permanent.checked ? "Xóa hẳn" : "Cho vào Thùng rác";
+        };
+        form.addEventListener("change", sync); sync();
+        form.querySelector("[data-close]").focus();
+        form.addEventListener("submit", async () => {
+          if (submit.disabled) return;
+          submit.disabled = true; submit.textContent = "Đang xóa…";
+          const permanent = form.elements.permanent.checked;
+          const projectIds = form.elements.projects?.checked ? info.projects.map((p) => p.id) : [];
+          try {
+            const result = await api("/api/trash", { method: "POST", body: JSON.stringify({
+              projectIds, label: info.label, permanent,
+              ...(form.elements.product?.checked ? { productId: info.product.id } : {}),
+              ...(form.elements.content?.checked ? { content: info.content } : {}),
+            }) });
+            close();
+            if (projectIds.includes(state.activeProjectId)) { state.activeProjectId = ""; prefSet("activeProjectId", ""); }
+            await done?.();
+            toast(`${permanent ? "Đã xóa hẳn" : `Đã cho vào Thùng rác, giữ ${info.days} ngày`}.${result.sheetOwed ? " Dòng trên Google Sheet chưa xóa được, xem trong Thùng rác." : ""}`);
+          } catch (error) { showError(error); sync(); }
+          await refreshAfterTrash();
+        });
+      }
+
+      async function refreshAfterTrash() {
+        const page = document.querySelector(".page.active")?.id || "";
+        await Promise.all([loadProjects(), loadStats(), loadProducts(), refreshTrashCount(),
+          page === "products" ? loadContentQueue() : null, page.endsWith("-projects") ? loadProductionProjects() : null].filter(Boolean).map((p) => p.catch(() => {})));
+      }
+
+      function paintTrashCount(n) {
+        document.querySelectorAll("[data-open-trash]").forEach((btn) => {
+          const label = n ? `Thùng rác (${n})` : "Thùng rác";
+          if (btn.dataset.openTrash === "icon") { btn.title = label; btn.setAttribute("aria-label", label); } else btn.textContent = `🗑 ${label}`;
+        });
+      }
+      async function refreshTrashCount() {
+        const data = await api("/api/trash");
+        paintTrashCount(data.items.length);
+        return data;
+      }
+
+      async function openTrashBox() {
+        const { box, form } = openBox('<p class="tiny" style="margin:0;">Đang tải…</p>', 620);
+        form.addEventListener("submit", (e) => e.preventDefault());
+        const paint = async () => {
+          const data = await refreshTrashCount();
+          const left = (at) => Math.max(0, Math.ceil(data.days - (Date.now() - Date.parse(at)) / 86400000));
+          const what = (i) => [i.projects ? `${i.projects} dự án` : "", i.product ? "sản phẩm" : "", i.content ? "nội dung" : "", sizeText(i.bytes), `còn ${left(i.at)} ngày`].filter(Boolean).join(" · ");
+          const old = data.sheetOwed.some((o) => /chưa có lệnh xóa dòng/.test(o.reason));
+          form.innerHTML = `<div style="display:flex;align-items:center;gap:10px;"><strong style="font-size:17px;margin-right:auto;">Thùng rác</strong><button class="notif-close" type="button" data-close aria-label="Đóng">✕</button></div>
+            <p class="tiny" style="margin:0;">Giữ ${data.days} ngày rồi tự xóa hẳn khỏi app và máy chủ.</p>
+            ${data.items.map((i) => `<div class="trash-item" data-trash="${escapeHtml(i.id)}"><div><strong>${escapeHtml(i.label)}</strong><div class="tiny">${escapeHtml(what(i))}</div></div><button class="btn" type="button" data-trash-restore>Khôi phục</button><button class="btn notif-del" type="button" data-trash-purge>Xóa hẳn</button></div>`).join("") || '<div class="empty">Thùng rác đang trống.</div>'}
+            ${data.sheetOwed.length ? `<div class="trash-line" style="border-color:#f59e0b;"><span>Dòng trên Google Sheet chưa xóa được: ${escapeHtml(data.sheetOwed.map((o) => o.label).join(", "))}<small>${old ? "Cần dán Apps Script mới vào Sheet rồi Deploy lại một lần." : escapeHtml(data.sheetOwed.find((o) => o.reason)?.reason || "")} Các mục này không quay lại kho, app tự xóa dòng ở lần đồng bộ sau.</small></span></div>` : ""}`;
+        };
+        const run = async (button, id, options, text) => {
+          form.querySelectorAll("button").forEach((b) => { if (!b.hasAttribute("data-close")) b.disabled = true; });
+          button.textContent = "Đang làm…";
+          try { await api(`/api/trash/${id}${options.path || ""}`, { method: options.method }); toast(text); } catch (error) { showError(error); }
+          await refreshAfterTrash();
+          if (box.isConnected) await paint().catch(showError);
+        };
+        form.addEventListener("click", (e) => {
+          const id = e.target.closest("[data-trash]")?.dataset.trash;
+          const restore = e.target.closest("[data-trash-restore]"), purge = e.target.closest("[data-trash-purge]");
+          if (restore) run(restore, id, { method: "POST", path: "/restore" }, "Đã khôi phục.");
+          if (purge) {
+            // Bấm lần hai mới xóa: thao tác này không lấy lại được.
+            if (purge.dataset.sure) run(purge, id, { method: "DELETE" }, "Đã xóa hẳn.");
+            else { purge.dataset.sure = "1"; purge.textContent = "Chắc chắn xóa?"; setTimeout(() => { if (purge.isConnected && !purge.disabled) { delete purge.dataset.sure; purge.textContent = "Xóa hẳn"; } }, 4000); }
+          }
+        });
+        await paint().catch((error) => { box.remove(); showError(error); });
+      }
+      document.addEventListener("click", (event) => { if (event.target.closest?.("[data-open-trash]")) openTrashBox(); });
+
+      function deleteProjectRemote(project) { return openDeleteBox({ projectId: project.id }); }
 
       // Deselect entirely (owner's request): the project pickers may stay
       // empty — no project is auto-selected on boot, and choosing the
@@ -11816,9 +12378,11 @@
       }
 
       function notifyJobDone(project, job) {
-        const title = job.status === "completed" ? "Render xong" : job.status === "failed" ? "Render lỗi" : "Render đã hủy";
-        const body = `${project?.title || "Dự án"} — ${job.status === "completed" ? "video đã sẵn sàng." : job.error_message || "đã dừng."}`;
-        toast(`${title}: ${body}`);
+        // Trong app: thẻ thông báo lấy từ chuông. Ở đây chỉ thêm thông báo của Windows.
+        loadNotifications().catch(() => {});
+        loadJobs().catch(() => {});
+        const title = job.status === "completed" ? "Tạo xong" : job.status === "failed" ? "Tạo bị lỗi" : "Đã hủy";
+        const body = `${project?.title || "Dự án"} — ${job.status === "completed" ? "đã sẵn sàng." : job.error_message || "đã dừng."}`;
         if (typeof Notification === "undefined") return;
         if (Notification.permission === "granted") {
           new Notification(title, { body });
@@ -11827,8 +12391,6 @@
             if (perm === "granted") new Notification(title, { body });
           });
         }
-        loadJobs().catch(() => {});
-        loadNotifications().catch(() => {});
       }
 
       // ---- Chuông thông báo hợp nhất (2026-12-07) ----
@@ -11837,7 +12399,7 @@
       // trên server theo tài khoản — đọc ở máy này, máy kia hết số
       // chưa đọc. Số trên chuông CHỈ đếm chưa đọc; danh sách chưa đọc
       // trước, đã đọc sau, mỗi nhóm mới nhất lên đầu.
-      const notifState = { items: [], unread: 0, loadedOnce: false };
+      const notifState = { items: [], unread: 0, known: null, filter: "all" };
       const chatUnreadState = { count: 0, loadedOnce: false };
 
       // Tiếng "ding" nhẹ bằng WebAudio (không file ngoài). Trình duyệt
@@ -11884,40 +12446,179 @@
         } catch { /* audio lỗi không được làm hỏng luồng thông báo */ }
       }
 
-      function notifKindIcon(kind) {
-        if (kind === "render_completed") return "✅";
-        if (kind === "render_failed") return "❌";
-        if (kind === "render_cancelled") return "⏹";
-        if (kind === "update_available") return "⬆️";
-        if (kind === "sync_error") return "⚠️";
-        if (kind === "order_unpicked") return "⏰";
-        if (String(kind).startsWith("claude_")) return "🤖";
-        return "🔔";
+      // Tên thông báo: "ai làm · việc gì · kết quả"; dòng đầu của body là
+      // tên dự án. Thông báo từ bản cũ được đọc lại theo cùng kiểu đó.
+      const OLD_NOTICES = [
+        [/^Voice xong — đã giao (.+?) ghép video: (.*)$/, (m) => [m[1], "Ghép voice + video", "Đã giao việc", m[2]]],
+        [/^(.+?) đã giao ([^:]+): (.*)$/, (m) => [m[1], m[2], "Đã nộp", m[3]]],
+        [/^([^·:]+) · ([^·:]+?) (xong|đang làm|chưa làm|chờ duyệt|lỗi): (.*)$/, (m) => [m[1], m[2], { xong: "Xong", "đang làm": "Đang làm", "chưa làm": "Chưa làm", "chờ duyệt": "Chờ bạn duyệt", "lỗi": "Bị lỗi" }[m[3]], m[4]]],
+        [/^Đã nhận Kịch bản( — chờ bạn duyệt)?: (.*)$/, (m) => ["Agent", "Kịch bản", m[1] ? "Chờ bạn duyệt" : "Xong", m[2]]],
+        [/^Render (xong|lỗi|đã hủy): (.*)$/, (m) => ["Exe", "Xuất video", { xong: "Xong", "lỗi": "Bị lỗi", "đã hủy": "Đã hủy" }[m[1]], m[2]]],
+        [/^Đang tạo voice: (.*)$/, (m) => ["Exe", "Tạo voice", "Đang làm", m[1]]],
+        [/^Video final đã ghép xong — chờ bạn duyệt: (.*)$/, (m) => ["Exe", "Ghép video final", "Chờ bạn duyệt", m[1]]],
+        [/^(.+?) chưa nhận việc: (.*)$/, (m) => [m[1], "Việc được giao", "Chưa nhận việc", m[2]]],
+        [/^Đã cập nhật số liệu kênh qua TikTok API$/, () => ["TikTok API", "Số liệu kênh", "Đã cập nhật"]],
+        [/^Có bản cập nhật mới: (.*)$/, (m) => ["App", `Bản mới ${m[1]}`, "Bấm để cập nhật"]],
+        [/^Đồng bộ dữ liệu đang lỗi$/, () => ["App", "Đồng bộ dữ liệu", "Bị lỗi"]],
+        [/^Đã nhận đủ (khung hình|clip) — chờ bạn duyệt$/, (m) => ["Agent", m[1] === "clip" ? "Clip" : "Khung hình", "Chờ bạn duyệt"]],
+        [/^Đã nhận bản sửa — chờ bạn duyệt lại$/, () => ["Agent", "Bản sửa", "Chờ bạn duyệt"]],
+        [/^(.+?) đã sửa xong theo góp ý — chờ bạn duyệt lại$/, (m) => [m[1], "Bản sửa", "Chờ bạn duyệt"]],
+        [/^(.+?) đã hoàn thiện phần bạn duyệt$/, (m) => [m[1], "Phần bạn đã duyệt", "Xong"]],
+        [/^(.+?) đã làm xong phần Story được giao$/, (m) => [m[1], "Sản xuất dự án", "Xong"]],
+        [/^(.+?) đã cập nhật số liệu kênh$/, (m) => [m[1], "Số liệu kênh", "Đã cập nhật"]],
+        [/^(.+?) đã tìm xong sản phẩm — chờ duyệt vào kho$/, (m) => [m[1], "Tìm sản phẩm", "Chờ bạn duyệt vào kho"]],
+        [/^(.+?) đã viết xong kịch bản (AFF|Story)$/, (m) => [m[1], `Kịch bản ${m[2]}`, "Xong"]],
+      ];
+      // Việc trong tên thông báo → dòng phần việc của dự án.
+      const NOTICE_PARTS = {
+        "Kịch bản": "script", "Tranh minh họa": "illustrations", "Voice": "voice", "Tạo voice": "voice", "Video": "video", "Xuất video": "video",
+        "Ghép voice + video": "video", "Ghép video final": "video", "Clip": "video", "Clip sửa lại": "video", "Khung hình": "video", "Khung hình sửa lại": "video",
+        "Thumbnail": "thumbnail", "Tiêu đề": "title", "Hashtag + Mô tả": "tags",
+      };
+      /** Bấm mở thì tới đâu: { label, page } hoặc phần việc của dự án. */
+      function notifTarget(n, v = notifView(n)) {
+        if (n.kind === "sync_error") return { label: "Mở nhật ký đồng bộ", page: "storage-manager" };
+        if (n.link_page === "update") return { label: "Mở bản cập nhật", page: "update" };
+        if (n.link_page === "project" && n.link_id) {
+          if (n.kind === "voice_started" || (String(n.kind).startsWith("render_") && v.part === "voice")) return { label: "Mở Giọng đọc", page: "voice", project: true };
+          if (String(n.kind).startsWith("render_")) return { label: "Mở Xuất video", page: "export", project: true };
+          const part = PART_DEFS.find((d) => d.key === v.part)?.label.replace(/^\S+ /, "") || { script: "Kịch bản", illustrations: "Tranh minh họa" }[v.part];
+          return { label: part ? `Mở phần ${part}` : "Mở dự án", project: true, part: v.part };
+        }
+        const page = n.link_page || "dashboard";
+        return { label: { channels: "Mở Quản lý kênh", products: "Mở Kho sản phẩm" }[page] || "Mở", page };
+      }
+      /** Phần mở rộng của một tin: nội dung đã nộp, trạng thái lúc này, gợi ý việc cần làm. */
+      function notifMoreHtml(n, v) {
+        const project = v.part && n.link_page === "project" ? (state.projects || []).find((p) => p.id === n.link_id) : null;
+        const part = project ? partForView(parseProjectParts(project), v.part) : null;
+        const result = v.title.split(" · ").pop();
+        const files = Array.isArray(part?.files) ? part.files : [];
+        const image = files.find((f) => String(f.mimeType || "").startsWith("image/") && f.filePath);
+        const text = String(part?.text || "").trim();
+        let content = "";
+        if (part && v.level !== "error" && (text || files.length)) {
+          content = `<div class="notif-content"><span class="notif-content-label">Nội dung đang có trong app</span>${image ? `<img src="${escapeHtml(fileUrl(image.filePath))}" alt="" loading="lazy">` : ""}${text ? `<span>${escapeHtml(text.length > 700 ? `${text.slice(0, 700)}…` : text)}</span>` : ""}${files.length && !image ? `<span>${escapeHtml(files.map((f) => f.fileName || "file").slice(0, 6).join("\n"))}</span>` : ""}</div>`;
+        }
+        const now = part ? PART_STATUS[part.status]?.label || "" : "";
+        // Biết phần việc thì gợi ý theo trạng thái lúc này, không theo lúc báo.
+        const byPart = part && !/^Chưa nhận việc/.test(result) ? {
+          review: "Mở phần này rồi bấm Duyệt, hoặc Từ chối kèm lý do.",
+          error: "Mở phần này, xem lý do rồi bấm ↻ để làm lại.",
+          doing: "Đang chạy, app sẽ báo khi có kết quả.", waiting: "Đang chạy, app sẽ báo khi có kết quả.",
+          done: "Phần này đã xong, bạn không cần làm gì thêm.",
+        }[part.status] : "";
+        const hint = byPart ? byPart
+          : n.kind === "sync_error" ? "Xem nhật ký đồng bộ để biết bảng nào lỗi. App tự thử lại ở lượt sau."
+          : v.level === "error" ? "Mở ra xem rồi tạo lại."
+          : /^Chờ bạn duyệt vào kho/.test(result) ? "Mở Kho sản phẩm để chọn sản phẩm giữ lại."
+          : /^Chờ bạn/.test(result) ? "Mở phần này rồi bấm Duyệt, hoặc Từ chối kèm lý do."
+          : /^Chưa nhận việc/.test(result) ? "Kiểm tra agent đã bật chưa, hoặc giao cho agent khác."
+          : /^Bấm để/.test(result) ? "Bấm nút bên dưới để cập nhật."
+          : /^(Đang làm|Đã giao việc)/.test(result) ? "Đang chạy, app sẽ báo khi có kết quả."
+          : "Tin để biết, bạn không cần làm gì thêm.";
+        return `${content}<span class="notif-facts">${now ? `Hiện tại: <strong>${escapeHtml(now)}</strong><br>` : ""}${hint}</span>`;
+      }
+      function notifView(n) {
+        const raw = String(n.title || "").replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, "");
+        let title = raw, project = "", detail = String(n.body || "");
+        for (const [pattern, read] of OLD_NOTICES) {
+          const m = raw.match(pattern);
+          if (!m) continue;
+          const [who, what, result, name] = read(m);
+          title = [who, what, result].join(" · ");
+          project = name || (state.projects || []).find((p) => p.id === n.link_id)?.title || "";
+          break;
+        }
+        if (title === raw && n.link_page === "project" && detail) {
+          const [first, ...rest] = detail.split("\n");
+          project = first; detail = rest.join("\n");
+        }
+        if (n.kind === "sync_error" && /failed|error|timeout/i.test(detail)) detail = syncErrorText(detail);
+        const result = title.split(" · ").pop();
+        const level = /^(Chờ bạn|Chưa nhận việc|Bấm để)/.test(result) ? "need" : /lỗi|thất bại|đã dừng$/i.test(result) ? "error" : "info";
+        return { title, project, detail, level, part: NOTICE_PARTS[title.split(" · ")[1]] || "" };
+      }
+
+      const NOTIF_FILTERS = [["all", "Tất cả"], ["need", "Cần bạn"], ["error", "Lỗi"]];
+      function notifDayLabel(iso) {
+        const day = (d) => d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
+        const at = new Date(iso), today = new Date(), yesterday = new Date();
+        yesterday.setDate(today.getDate() - 1);
+        return day(at) === day(today) ? "Hôm nay" : day(at) === day(yesterday) ? "Hôm qua" : day(at);
+      }
+      function notifRowHtml(n) {
+        const v = notifView(n), unread = !n.read_at, opened = notifState.openId === n.id;
+        const at = new Date(n.created_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+        const detail = v.detail || (opened && v.level === "error" ? "Không có lý do kèm theo." : "");
+        const reassign = n.kind === "order_unpicked" && (unread || opened) && n.link_page !== "channels"
+          ? `<button class="btn" type="button" data-notif-reassign="${escapeHtml(n.id)}">Giao cho agent khác</button>` : "";
+        if (notifState.picked) {
+          const on = notifState.picked.has(n.id);
+          return `<div class="notif-row picking ${v.level}${unread ? "" : " read"}" data-notif-id="${escapeHtml(n.id)}" tabindex="0" role="checkbox" aria-checked="${on}">
+          <input type="checkbox" class="notif-check" tabindex="-1" aria-hidden="true" ${on ? "checked" : ""} /><span class="notif-title">${escapeHtml(v.title)}</span><span class="notif-time">${at}</span>
+          ${v.project ? `<span class="notif-project">${escapeHtml(v.project)}</span>` : ""}
+        </div>`;
+        }
+        return `<div class="notif-row ${v.level}${/(Xong|Đã nộp|Đã cập nhật|Đã ghi vào Sheet)$/.test(v.title) ? " done" : ""}${unread ? "" : " read"}${opened ? " open" : ""}" data-notif-id="${escapeHtml(n.id)}" tabindex="0" role="button" aria-expanded="${opened}">
+          <span class="notif-dot"></span><span class="notif-title">${escapeHtml(v.title)}</span><span class="notif-time">${at}</span>
+          ${v.project ? `<span class="notif-project">${escapeHtml(v.project)}</span>` : ""}
+          ${detail ? `<span class="notif-detail">${escapeHtml(opened ? detail : detail.slice(0, 400))}</span>` : ""}
+          ${opened ? `${notifMoreHtml(n, v)}
+          <div class="notif-actions"><button class="btn primary" type="button" data-notif-go="${escapeHtml(n.id)}">${escapeHtml(notifTarget(n, v).label)} →</button>${reassign}<button class="btn notif-del" type="button" data-notif-del="${escapeHtml(n.id)}">Xóa</button></div>` : reassign}
+        </div>`;
       }
 
       function renderNotifBell() {
+        const unreadOf = (level) => notifState.items.filter((n) => !n.read_at && notifView(n).level === level).length;
+        const count = { need: unreadOf("need"), error: unreadOf("error") };
         const badge = $("#notifBadge");
         if (badge) {
-          if (notifState.unread > 0) { badge.textContent = notifState.unread > 99 ? "99+" : String(notifState.unread); badge.style.display = "block"; }
-          else badge.style.display = "none";
+          badge.textContent = notifState.unread > 99 ? "99+" : String(notifState.unread);
+          badge.style.display = notifState.unread > 0 ? "block" : "none";
+          // Xám: chỉ có tin để biết. Cam: có việc cần bạn. Đỏ: có lỗi.
+          badge.style.background = count.error ? "#ef4444" : count.need ? "#f59e0b" : "#94a3b8";
+          badge.style.color = count.error ? "#fff" : "#000";
         }
         const dropdown = $("#notifDropdown");
-        if (!dropdown) return;
-        const header = `<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;"><strong>Thông báo</strong>${notifState.unread > 0 ? `<button type="button" class="btn" id="notifReadAllButton" style="padding:3px 9px;font-size:12px;">Đánh dấu tất cả đã đọc</button>` : ""}</div>`;
-        if (!notifState.items.length) {
-          dropdown.innerHTML = header + '<div class="empty" style="padding:12px;">Chưa có thông báo nào.</div>';
-        } else {
-          dropdown.innerHTML = header + notifState.items.map((n) => {
-            const unread = !n.read_at;
-            const body = n.body ? `<p class="tiny" style="margin-top:2px;white-space:pre-wrap;word-break:break-word;">${escapeHtml(String(n.body).slice(0, 220))}</p>` : "";
-            return `<div class="notif-row" data-notif-id="${escapeHtml(n.id)}" style="padding:8px;border-top:1px solid rgba(148,163,184,.15);cursor:pointer;${unread ? "background:rgba(251,113,133,.08);" : "opacity:.72;"}">
-              <strong>${notifKindIcon(n.kind)} ${escapeHtml(n.title)}${unread ? ' <span class="pill warn" style="font-size:10px;">chưa đọc</span>' : ""}</strong>
-              ${body}
-              ${n.kind === "order_unpicked" && unread && n.link_page !== "channels" ? `<button class="btn" type="button" data-notif-reassign="${escapeHtml(n.id)}" style="margin-top:6px;min-height:32px;padding:3px 12px;font-size:12.5px;">Giao cho agent khác</button>` : ""}
-              <p class="tiny" style="margin-top:2px;">${formatDateTime(n.created_at)}</p>
-            </div>`;
-          }).join("");
+        if (!dropdown || !dropdown.classList.contains("open")) return;
+        const filter = notifState.filter || "all";
+        const shown = notifState.items.filter((n) => filter === "all" || notifView(n).level === filter);
+        // Chỉ đếm và xóa những tin đang hiện ở mục lọc này.
+        const picked = notifState.picked && new Set(shown.filter((n) => notifState.picked.has(n.id)).map((n) => n.id));
+        // Tin đang mở xem giữ nguyên chỗ dù vừa thành đã đọc.
+        const urgent = filter === "all" ? shown.filter((n) => (!n.read_at || (n.id === notifState.openId && notifState.openUrgent)) && notifView(n).level === "need") : [];
+        const rest = shown.filter((n) => !urgent.includes(n)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+        let list = urgent.length ? `<div class="notif-day">Cần bạn xử lý</div>${urgent.map(notifRowHtml).join("")}` : "";
+        let lastDay = "";
+        for (const n of rest) {
+          const day = notifDayLabel(n.created_at);
+          if (day !== lastDay) { list += `<div class="notif-day">${day}</div>`; lastDay = day; }
+          list += notifRowHtml(n);
         }
+        const empty = { all: "Chưa có thông báo nào.", need: "Không có việc nào đang chờ bạn.", error: "Không có lỗi nào." }[filter];
+        const scrollTop = dropdown.querySelector(".notif-list")?.scrollTop || 0;
+        dropdown.innerHTML = `<div class="notif-head">
+            <div class="notif-head-row"><strong>Thông báo</strong>${shown.length && !picked ? `<button type="button" class="btn" id="notifPickButton">Chọn</button>` : ""}${notifState.unread > 0 && !picked ? `<button type="button" class="btn" id="notifReadAllButton">Đọc hết</button>` : ""}<button type="button" class="notif-close" aria-label="Đóng">✕</button></div>
+            <div class="notif-filters">${NOTIF_FILTERS.map(([key, label]) => `<button type="button" class="notif-filter" data-notif-filter="${key}" aria-pressed="${filter === key}">${label}${count[key] ? ` (${count[key]})` : ""}</button>`).join("")}</div>
+          </div>
+          <div class="notif-list">${list || `<div class="empty" style="margin:16px 8px;">${empty}</div>`}</div>
+          ${picked ? `<div class="notif-pickbar"><button type="button" class="btn" id="notifPickAll">${picked.size === shown.length && shown.length ? "Bỏ chọn hết" : "Chọn hết"}</button><button type="button" class="btn" id="notifPickCancel">Hủy</button><button type="button" class="btn notif-del" id="notifPickDelete" ${picked.size ? "" : "disabled"}>Xóa ${picked.size} tin</button></div>` : ""}`;
+        dropdown.querySelector(".notif-list").scrollTop = scrollTop;
+        const on = (selector, run) => dropdown.querySelector(selector)?.addEventListener("click", (event) => { event.stopPropagation(); run(); });
+        const setPicked = (value) => { notifState.picked = value; notifState.openId = null; renderNotifBell(); };
+        on("#notifPickButton", () => setPicked(new Set()));
+        on("#notifPickCancel", () => setPicked(null));
+        on("#notifPickAll", () => setPicked(new Set(picked.size === shown.length ? [] : shown.map((n) => n.id))));
+        on("#notifPickDelete", () => deleteNotices([...picked]));
+        dropdown.querySelectorAll("[data-notif-del]").forEach((btn) => btn.addEventListener("click", (event) => { event.stopPropagation(); deleteNotices([btn.dataset.notifDel]); }));
+        dropdown.querySelector(".notif-close").addEventListener("click", (event) => { event.stopPropagation(); toggleNotifDropdown(false); });
+        dropdown.querySelectorAll("[data-notif-filter]").forEach((btn) => btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          notifState.filter = btn.dataset.notifFilter;
+          dropdown.querySelector(".notif-list").scrollTop = 0;
+          renderNotifBell();
+        }));
         dropdown.querySelector("#notifReadAllButton")?.addEventListener("click", async (event) => {
           event.stopPropagation();
           try {
@@ -11927,16 +12628,109 @@
         });
         dropdown.querySelectorAll("[data-notif-reassign]").forEach((btn) => btn.addEventListener("click", (event) => {
           event.stopPropagation();
+          if (event.detail >= 2) return;
           const item = notifState.items.find((n) => n.id === btn.dataset.notifReassign);
           toggleNotifDropdown(false);
           if (item) reassignOrder(item).catch(showError);
         }));
+        const itemOf = (id) => notifState.items.find((n) => n.id === id);
+        dropdown.querySelectorAll("[data-notif-go]").forEach((btn) => btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const item = itemOf(btn.dataset.notifGo);
+          if (item) openNotification(item).catch(showError);
+        }));
+        // Bấm 1 lần: mở chi tiết ngay trong bảng. Bấm 2 lần: tới đúng phần đó.
         dropdown.querySelectorAll(".notif-row[data-notif-id]").forEach((row) => {
-          row.addEventListener("click", () => {
-            const item = notifState.items.find((n) => n.id === row.dataset.notifId);
-            if (item) openNotification(item).catch(showError);
+          const item = itemOf(row.dataset.notifId);
+          if (picked) {
+            const flip = (event) => { event.stopPropagation(); const next = new Set(picked); if (!next.delete(item.id)) next.add(item.id); setPicked(next); };
+            row.addEventListener("click", flip);
+            row.addEventListener("keydown", (event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault(); flip(event);
+              dropdown.querySelector(`[data-notif-id="${item.id}"]`)?.focus();
+            });
+            return;
+          }
+          row.addEventListener("click", (event) => {
+            event.stopPropagation();
+            // Lần bấm thứ hai luôn thuộc về tin của lần bấm đầu.
+            if (event.detail >= 2) { openNotification(itemOf(notifState.clickedId) || item).catch(showError); return; }
+            notifState.clickedId = item.id;
+            if (!window.getSelection()?.toString()) expandNotification(notifState.openId === item.id ? null : item);
+          });
+          row.addEventListener("mousedown", (event) => { if (event.detail >= 2) event.preventDefault(); });
+          row.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && event.target === row) { event.stopPropagation(); expandNotification(notifState.openId === item.id ? null : item); }
           });
         });
+      }
+
+      async function deleteNotices(ids) {
+        if (!ids.length) return;
+        const before = { items: notifState.items, unread: notifState.unread };
+        const gone = new Set(ids);
+        notifState.items = before.items.filter((n) => !gone.has(n.id));
+        notifState.unread = Math.max(0, before.unread - before.items.filter((n) => gone.has(n.id) && !n.read_at).length);
+        notifState.picked = null; notifState.openId = null;
+        renderNotifBell();
+        try { await api("/api/notifications/delete", { method: "POST", body: JSON.stringify({ ids }) }); }
+        catch (error) { Object.assign(notifState, before); renderNotifBell(); showError(error); }
+      }
+
+      async function markNotificationRead(item) {
+        if (item.read_at) return;
+        item.read_at = new Date().toISOString();
+        notifState.unread = Math.max(0, notifState.unread - 1);
+        renderNotifBell();
+        try { await api(`/api/notifications/${encodeURIComponent(item.id)}/read`, { method: "POST" }); }
+        catch (error) { console.warn("Đánh dấu thông báo đã đọc thất bại:", error?.error || error?.message || error); }
+      }
+      function expandNotification(item) {
+        const rowOf = () => item && $(`#notifDropdown [data-notif-id="${item.id}"]`);
+        const before = rowOf()?.getBoundingClientRect().top;
+        notifState.openId = item?.id || null;
+        notifState.openUrgent = Boolean(item && !item.read_at);
+        renderNotifBell();
+        if (!item) return;
+        // Tin khác thu gọn lại thì tin vừa bấm vẫn đứng yên dưới con trỏ.
+        if (before !== undefined && rowOf()) $("#notifDropdown .notif-list").scrollTop += rowOf().getBoundingClientRect().top - before;
+        window.setTimeout(() => { if (notifState.openId === item.id) rowOf()?.scrollIntoView({ block: "nearest" }); }, 500);
+        markNotificationRead(item);
+      }
+
+      // Tin mới hiện ở đầu app với đúng tên của nó. Nhiều tin cùng lúc thì
+      // gộp thành một; tin cần bạn hoặc tin lỗi đứng lâu hơn.
+      const noticeState = { items: [], timer: 0 };
+      function hideNotice() {
+        window.clearTimeout(noticeState.timer);
+        noticeState.items = [];
+        $("#noticeSlot").innerHTML = "";
+      }
+      function showNotices(fresh) {
+        noticeState.items = [...fresh, ...noticeState.items];
+        const items = noticeState.items, views = items.map(notifView);
+        const level = views.some((v) => v.level === "error") ? "error" : views.some((v) => v.level === "need") ? "need" : "info";
+        const one = views[0];
+        const title = items.length === 1 ? one.title : `Có ${items.length} thông báo mới`;
+        const line = items.length === 1 ? one.project || one.detail : [...new Set([...views.filter((v) => v.level !== "info"), ...views].map((v) => v.title))].slice(0, 3).join("\n");
+        $("#noticeSlot").innerHTML = `<div class="notice-card ${level}" role="button" tabindex="0"><div style="min-width:0;"><div class="notif-title">${escapeHtml(title)}</div>${line ? `<div class="notif-detail" style="margin-top:2px;">${escapeHtml(line)}</div>` : ""}</div><button type="button" class="notice-close" aria-label="Đóng">✕</button></div>`;
+        const card = $("#noticeSlot .notice-card");
+        const arm = () => { window.clearTimeout(noticeState.timer); noticeState.timer = window.setTimeout(hideNotice, level === "info" ? 6000 : 15000); };
+        card.addEventListener("mouseenter", () => window.clearTimeout(noticeState.timer));
+        card.addEventListener("mouseleave", arm);
+        const open = (event) => {
+          event.stopPropagation();
+          hideNotice();
+          // Một tin: mở bảng với chi tiết của tin đó. Bấm 2 lần: đi thẳng.
+          if (items.length === 1 && event.detail >= 2) { openNotification(items[0]).catch(showError); return; }
+          toggleNotifDropdown(true);
+          if (items.length === 1) expandNotification(notifState.items.find((n) => n.id === items[0].id) || items[0]);
+        };
+        card.addEventListener("click", open);
+        card.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target === card) open(event); });
+        card.querySelector(".notice-close").addEventListener("click", (event) => { event.stopPropagation(); hideNotice(); });
+        arm();
       }
 
       /** Lệnh chưa ai nhận: chọn agent khác, kèm trạng thái kết nối của từng agent. */
@@ -11952,7 +12746,7 @@
         box.className = "modal-backdrop show";
         box.style.zIndex = "100000";
         const list = others.map((a, i) => `<label style="display:flex;align-items:center;justify-content:flex-start;gap:10px;width:auto;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;"><input type="radio" name="reassignTo" value="${escapeHtml(a.value)}" ${i === 0 ? "checked" : ""} style="width:auto;flex:0 0 auto;margin:0;" /><span>${escapeHtml(a.name)}</span><span class="pill" style="margin-left:auto;background:${a.seen === "Đang kết nối" ? "#16a34a" : a.seen === "Chưa kết nối" ? "#f59e0b" : "#dc2626"};color:#fff;">${a.seen}</span></label>`).join("");
-        box.innerHTML = `<form class="modal" style="align-self:center;max-width:460px;padding:18px;display:grid;gap:12px;"><strong>Giao cho agent khác</strong><p class="tiny" style="margin:0;">${escapeHtml(item.title)}</p>${list || '<div class="empty">Chưa có agent nào khác đang bật. Thêm hoặc bật ở Cài đặt, mục Agent kết nối.</div>'}<div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" type="button">Thôi</button>${list ? '<button class="btn primary" type="submit">Giao việc</button>' : ""}</div></form>`;
+        box.innerHTML = `<form class="modal" style="align-self:center;max-width:460px;padding:18px;display:grid;gap:12px;"><strong>Giao cho agent khác</strong><p class="tiny" style="margin:0;">${escapeHtml([notifView(item).title, notifView(item).project || String(item.body || "").split("\n")[0]].filter(Boolean).join(" — "))}</p>${list || '<div class="empty">Chưa có agent nào khác đang bật. Thêm hoặc bật ở Cài đặt, mục Agent kết nối.</div>'}<div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" type="button">Hủy</button>${list ? '<button class="btn primary" type="submit">Giao việc</button>' : ""}</div></form>`;
         const close = () => box.remove();
         box.querySelector("button[type=button]").addEventListener("click", close);
         box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") close(); });
@@ -11973,58 +12767,42 @@
 
       async function loadNotifications() {
         const data = await api("/api/notifications");
-        const prevUnread = notifState.unread;
         notifState.items = Array.isArray(data.notifications) ? data.notifications : [];
         notifState.unread = Number(data.unreadCount) || 0;
         renderNotifBell();
-        if (notifState.loadedOnce && notifState.unread > prevUnread) playNotifDing();
-        notifState.loadedOnce = true;
+        const known = notifState.known;
+        notifState.known = new Set([...(known || []), ...notifState.items.map((n) => n.id)]);
+        if (!known) return;
+        // "Đang tạo voice" là việc chủ vừa bấm: chỉ ghi vào chuông.
+        const fresh = notifState.items.filter((n) => !n.read_at && !known.has(n.id) && n.kind !== "voice_started");
+        if (!fresh.length) return;
+        if (!$("#notifDropdown")?.classList.contains("open")) showNotices(fresh);
+        if (fresh.some((n) => notifView(n).level !== "info")) playNotifDing();
+      }
+
+      /** Cuộn tới đúng phần việc, mở chi tiết và nháy sáng. Danh sách có thể vẽ lại vài lần nên chờ tới 4 giây. */
+      async function focusProductionPart(kind, part) {
+        const row = () => $(productionUi[kind].containerSelector)?.querySelector(`[data-part-row="${part}"]`);
+        for (let i = 0, steady = 0; i < 20 && steady < 4; i++) {
+          const el = row();
+          if (el && !el.classList.contains("part-focus")) {
+            const clips = part === "video" && el.closest(".panel")?.querySelector("[data-clip-panel]");
+            const detail = el.closest("table").querySelector(`[data-part-detail="${part}"]`);
+            if (detail) detail.style.display = "";
+            el.classList.add("part-focus");
+            if (clips) clips.classList.add("part-focus");
+            el.scrollIntoView({ block: "center" });
+            steady = 0;
+          } else if (el) steady += 1;
+          await new Promise((done) => setTimeout(done, 200));
+        }
       }
 
       async function openNotification(item) {
-        // Bấm vào là đã đọc (server-side, đồng bộ mọi máy), rồi nhảy
-        // thẳng tới chỗ liên quan.
-        if (!item.read_at) {
-          try {
-            await api(`/api/notifications/${encodeURIComponent(item.id)}/read`, { method: "POST" });
-            item.read_at = new Date().toISOString();
-            notifState.unread = Math.max(0, notifState.unread - 1);
-            notifState.items.sort((a, b) => (!a.read_at === !b.read_at ? String(b.created_at).localeCompare(String(a.created_at)) : a.read_at ? 1 : -1));
-            renderNotifBell();
-          } catch (error) {
-            console.warn("Đánh dấu thông báo đã đọc thất bại:", error?.error || error?.message || error);
-          }
-        }
+        markNotificationRead(item);
         toggleNotifDropdown(false);
-        const page = item.link_page || "dashboard";
-        if (page === "project" && item.link_id) {
-          let project = (state.projects || []).find((proj) => proj.id === item.link_id);
-          if (!project) {
-            await loadProjects().catch(() => {});
-            project = (state.projects || []).find((proj) => proj.id === item.link_id);
-          }
-          if (project) {
-            selectProject(project);
-            if (/^claude_(part|clip)_/.test(String(item.kind))) {
-              // Batch 2026-12-08: bell entry opens the production card
-              // detail (part-by-part progress) for this project.
-              const kind = project.mode === "affiliate" ? "affiliate" : "content";
-              if (typeof productionUi !== "undefined" && productionUi[kind]) {
-                productionUi[kind].selectedId = project.id;
-                productionUi[kind].filter = "all";
-                productionUi[kind].search = "";
-              }
-              switchPage(kind === "affiliate" ? "aff-projects" : "story-projects");
-              if (typeof paintProductionList === "function") paintProductionList(kind);
-              return;
-            }
-            switchPage(String(item.kind).startsWith("render_") ? "export" : "script");
-            return;
-          }
-          switchPage("dashboard");
-          return;
-        }
-        if (page === "update") {
+        const target = notifTarget(item);
+        if (target.page === "update") {
           const banner = $("#desktopUpdateBanner");
           if (banner) {
             banner.classList.add("show");
@@ -12034,7 +12812,20 @@
           }
           return;
         }
-        switchPage(page);
+        if (!target.project) { switchPage(target.page); return; }
+        let project = (state.projects || []).find((proj) => proj.id === item.link_id);
+        if (!project) {
+          await loadProjects().catch(() => {});
+          project = (state.projects || []).find((proj) => proj.id === item.link_id);
+        }
+        if (!project) { toast("Dự án này không còn trong app."); return; }
+        selectProject(project);
+        if (target.page) { switchPage(target.page); return; }
+        const kind = project.mode === "affiliate" ? "affiliate" : "content";
+        Object.assign(productionUi[kind], { selectedId: project.id, filter: "all", search: "" });
+        switchPage(kind === "affiliate" ? "aff-projects" : "story-projects");
+        paintProductionList(kind);
+        if (target.part) await focusProductionPart(kind, target.part);
       }
 
       // Badge chưa đọc trên nút Chat AI: Muse trả lời mà chưa mở đọc
@@ -12113,9 +12904,14 @@
       function toggleNotifDropdown(forceOpen) {
         const dropdown = $("#notifDropdown");
         if (!dropdown) return;
-        const willOpen = forceOpen !== undefined ? forceOpen : dropdown.style.display === "none";
-        dropdown.style.display = willOpen ? "block" : "none";
+        const willOpen = forceOpen !== undefined ? forceOpen : !dropdown.classList.contains("open");
+        // Đưa ra ngoài thanh đầu trang để phủ được cả chiều cao màn hình.
+        if (dropdown.parentElement !== document.body) document.body.append(dropdown);
+        dropdown.classList.toggle("open", willOpen);
+        notifState.openId = null;
+        notifState.picked = null;
         if (willOpen) {
+          hideNotice();
           renderNotifBell();
           loadNotifications().catch(() => {});
         }
@@ -12191,9 +12987,12 @@
       });
       document.addEventListener("click", (event) => {
         const dropdown = $("#notifDropdown");
-        if (dropdown && dropdown.style.display === "block" && !dropdown.contains(event.target) && event.target.id !== "notifBellButton") {
+        if (dropdown?.classList.contains("open") && !dropdown.contains(event.target) && event.target.id !== "notifBellButton") {
           toggleNotifDropdown(false);
         }
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && $("#notifDropdown")?.classList.contains("open")) toggleNotifDropdown(false);
       });
 
       async function pollJob(jobId, projectId) {
@@ -13492,12 +14291,7 @@
       $("#closeProductEditorButton")?.addEventListener("click", closeProductEditor);
       $("#deleteProductEditorButton")?.addEventListener("click", async () => {
         if (!state.editingProductId) return;
-        if (!confirm("Xóa sản phẩm này khỏi Kho? Không xóa trên Google Sheet.")) return;
-        await api(`/api/products/${state.editingProductId}`, { method: "DELETE" }).then(async () => {
-          closeProductEditor();
-          await loadProducts();
-          toast("Đã xóa sản phẩm khỏi Kho.");
-        }).catch(showError);
+        openDeleteBox({ productId: state.editingProductId }, closeProductEditor).catch(showError);
       });
       $("#saveProductEditorButton")?.addEventListener("click", async () => {
         const itemId = $("#productItemId").value.trim();
@@ -13618,7 +14412,7 @@
           showError(error);
         } finally {
           button.disabled = false;
-          button.textContent = "🔄 Đồng bộ Google Sheet";
+          button.textContent = "🔄 Đồng bộ";
         }
       });
 
@@ -13707,28 +14501,31 @@
         if (!list) return;
         const items = state.contentQueue || [];
         if (!items.length) {
-          list.innerHTML = '<div class="empty">Chưa có nội dung nào — bấm "Đồng bộ Google Sheet" để lấy toàn bộ nội dung từ tab KichBanYTB.</div>';
+          list.innerHTML = '<div class="empty">Chưa có nội dung nào — bấm "Đồng bộ" để lấy toàn bộ nội dung từ tab KichBanYTB.</div>';
           return;
         }
         list.innerHTML = items.map((item) => {
           const st = contentQueueItemStatus(item);
           const action = item.projectId
-            ? `<button class="btn" type="button" data-content-open="${escapeHtml(item.projectId)}">📂 Mở dự án</button>`
+            ? `<button class="btn head-act" type="button" data-content-open="${escapeHtml(item.projectId)}">📂 Mở dự án</button>`
             : item.hasScript
-              ? `<button class="btn primary" type="button" data-content-create="${item.row}">🎬 Tạo dự án từ kịch bản này</button>`
-              : `<button class="btn primary" type="button" data-content-row="${item.row}">🎬 Tạo</button>`;
+              ? `<button class="btn primary head-act" type="button" data-content-create="${item.row}" title="Tạo dự án từ kịch bản này">🎬 Tạo dự án</button>`
+              : `<button class="btn primary head-act" type="button" data-content-row="${item.row}">🎬 Tạo</button>`;
           return `
           <div class="panel">
-            <div class="panel-head"><span class="pill">${escapeHtml(item.ma || "—")}</span><span class="pill" style="background:${st.color};color:${st.dark ? "#1f2937" : "#fff"};">${st.label}</span></div>
+            <div class="panel-head product-head"><span class="pill" title="${escapeHtml(item.ma || "")}">${escapeHtml(item.ma || "—")}</span>${action}<span class="pill head-status" style="background:${st.color};color:${st.dark ? "#1f2937" : "#fff"};">${st.label}</span><button class="btn notif-del card-del" type="button" data-content-delete="${item.row}" title="Xóa" aria-label="Xóa nội dung">🗑</button></div>
             <div class="panel-body field-stack">
               <strong>${escapeHtml(item.deTai || "")}</strong>
               ${item.doDai ? `<p class="tiny">Độ dài gợi ý: ${escapeHtml(item.doDai)}</p>` : ""}
               ${item.phongCach ? `<p class="tiny">Phong cách: ${escapeHtml(item.phongCach)}</p>` : ""}
               ${item.videoLink ? `<p class="tiny">🎬 Video đã đăng: ${escapeHtml(item.videoLink)}</p>` : ""}
-              ${action}
             </div>
           </div>`;
         }).join("");
+        list.querySelectorAll("[data-content-delete]").forEach((btn) => btn.addEventListener("click", () => {
+          const item = items.find((i) => i.row === Number(btn.dataset.contentDelete));
+          if (item) openDeleteBox({ contentRow: item.row, topic: item.deTai || "" }).catch(showError);
+        }));
         // Chờ viết → giữ luồng cũ: qua màn Tạo dự án điền sẵn đề tài + dòng
         // Sheet, người dùng tự chọn độ dài/phong cách rồi mới cho AI viết.
         list.querySelectorAll("[data-content-row]").forEach((btn) => {
@@ -14542,7 +15339,7 @@
         list.innerHTML = pending.map((p) => {
           const missing = productMissingFields(p);
           return `<div class="panel">
-            <div class="panel-head"><span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ duyệt</span>${p.niche ? `<span class="pill">${escapeHtml(p.niche)}</span>` : ""}</div>
+            <div class="panel-head product-head"><span class="pill" style="background:#f59e0b;color:#1f2937;">⏳ Chờ duyệt</span>${p.niche ? `<span class="pill shrink" title="${escapeHtml(p.niche)}">${escapeHtml(p.niche)}</span>` : ""}<button class="btn notif-del card-del" data-delete-product="${p.id}" type="button" title="Xóa" aria-label="Xóa sản phẩm">🗑</button></div>
             ${p.image_url ? `<img src="${p.image_url}" alt="" style="width:100%;height:130px;object-fit:cover;" onerror="this.style.display='none';" />` : ""}
             <div class="panel-body field-stack">
               <strong style="overflow-wrap:anywhere;">${escapeHtml(p.product_name || "(chưa có tên)")}</strong>
@@ -14559,6 +15356,7 @@
         list.querySelectorAll("[data-edit-product]").forEach((btn) => {
           btn.addEventListener("click", () => openProductEditor(pending.find((p) => p.id === btn.dataset.editProduct)));
         });
+        list.querySelectorAll("[data-delete-product]").forEach((btn) => btn.addEventListener("click", () => openDeleteBox({ productId: btn.dataset.deleteProduct }).catch(showError)));
         list.querySelectorAll("[data-approve-product]").forEach((btn) => {
           btn.addEventListener("click", async () => {
             btn.disabled = true;
@@ -14896,7 +15694,7 @@
           const key = `${pid}|${slot}|${item.n}`;
           const canReject = ["review", "done"].includes(cell.status) && plan.status !== "assembling" && !(slot === "frame" && plan.status !== "frames");
           const controls = `${cell.status === "review" ? `<button class="btn primary" type="button" data-clip-approve="${item.n}" data-slot="${slot}" data-project="${pid}" style="padding:4px 12px;">✅ Duyệt</button> ` : ""}${canReject ? `<button class="btn" type="button" data-clip-reject-open="${key}" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button>` : ""}${mode.maker === "me" && ["doing", "review", "error"].includes(cell.status) ? ` <label class="btn" style="width:auto;display:inline-flex;margin:0;padding:4px 12px;cursor:pointer;">⬆ ${cell.file ? "Thay file" : "Tải file lên"}<input type="file" data-clip-upload="${item.n}" data-slot="${slot}" data-project="${pid}" accept="${slot === "frame" ? "image/png,image/jpeg" : "video/mp4"}" style="display:none;" /></label>` : ""}`;
-          const reject = canReject ? `<div data-clip-reject-box="${key}" class="field-stack" style="display:${clipRejectDrafts[key] != null ? "" : "none"};"><textarea data-clip-reason="${key}" rows="2" placeholder="Lý do: sai chỗ nào, cần sửa thế nào">${escapeHtml(clipRejectDrafts[key] || "")}</textarea><div style="display:flex;gap:8px;"><button class="btn primary" type="button" data-clip-reject-send="${item.n}" data-key="${key}" data-slot="${slot}" data-project="${pid}">Gửi yêu cầu sửa</button><button class="btn" type="button" data-clip-reject-close="${key}">Thôi</button></div></div>` : "";
+          const reject = canReject ? `<div data-clip-reject-box="${key}" class="field-stack" style="display:${clipRejectDrafts[key] != null ? "" : "none"};"><textarea data-clip-reason="${key}" rows="2" placeholder="Lý do: sai chỗ nào, cần sửa thế nào">${escapeHtml(clipRejectDrafts[key] || "")}</textarea><div style="display:flex;gap:8px;"><button class="btn primary" type="button" data-clip-reject-send="${item.n}" data-key="${key}" data-slot="${slot}" data-project="${pid}">Gửi yêu cầu sửa</button><button class="btn" type="button" data-clip-reject-close="${key}">Hủy</button></div></div>` : "";
           return `<div style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><strong>Clip ${item.n}${item.scenes?.length ? ` · Scene ${item.scenes.join(", ")}` : ""}</strong><span class="pill" style="background:${meta.bg};color:${cell.status === "review" ? "#1f2937" : "#fff"};">${meta.label}</span></div>
               ${media}
@@ -15092,7 +15890,7 @@
           }).join("");
           // Từ chối (chốt 2026-12-11): lý do gõ ngay dưới nội dung đang
           // duyệt; agent nhận lệnh SỬA chỉ sửa đúng lý do này.
-          const rejectHtml = part.status === "review" && !reviewsClips ? `<div data-reject-box="${def.key}" style="display:none;margin-top:8px;" class="field-stack"><label class="tiny" style="font-weight:700;">❌ Lý do từ chối — agent sẽ CHỈ sửa đúng chỗ này, giữ nguyên phần còn lại</label><textarea data-reject-reason="${def.key}" rows="3" style="width:100%;" placeholder="Ví dụ: Mở đầu dài quá, cắt còn 3 câu; thêm cao trào ở đoạn giữa."></textarea><div style="display:flex;gap:8px;"><button class="btn primary" type="button" data-reject-send="${def.key}" data-project="${project.id}">Gửi yêu cầu sửa</button><button class="btn" type="button" data-reject-close="${def.key}">Thôi</button></div></div>` : "";
+          const rejectHtml = part.status === "review" && !reviewsClips ? `<div data-reject-box="${def.key}" style="display:none;margin-top:8px;" class="field-stack"><label class="tiny" style="font-weight:700;">❌ Lý do từ chối — agent sẽ CHỈ sửa đúng chỗ này, giữ nguyên phần còn lại</label><textarea data-reject-reason="${def.key}" rows="3" style="width:100%;" placeholder="Ví dụ: Mở đầu dài quá, cắt còn 3 câu; thêm cao trào ở đoạn giữa."></textarea><div style="display:flex;gap:8px;"><button class="btn primary" type="button" data-reject-send="${def.key}" data-project="${project.id}">Gửi yêu cầu sửa</button><button class="btn" type="button" data-reject-close="${def.key}">Hủy</button></div></div>` : "";
           const lastRejectHtml = part.lastRejectReason ? `<div class="tiny" style="margin-bottom:6px;color:#dc2626;">Lần từ chối gần nhất${part.revisionCount ? ` (lần ${part.revisionCount})` : ""}: ${escapeHtml(part.lastRejectReason)}</div>` : "";
           const detailHtml = `${part.note ? `<div class="tiny" style="margin-bottom:6px;color:${part.status === "error" ? "#dc2626" : "var(--muted,#94a3b8)"};">${isAgentValue(part.provider) ? `🤖 ${escapeHtml(agentName(part.provider))}: ` : ""}${escapeHtml(part.note)}</div>` : ""}${detailFiles}${part.text ? `<textarea readonly rows="6" style="width:100%;margin-top:6px;">${escapeHtml(part.text)}</textarea>` : ""}${lastRejectHtml}${rejectHtml}`;
           // Mẫu A chốt 2026-12-09: tiến trình nằm ngay dưới tag Đang xử lý,
@@ -15120,9 +15918,9 @@
           const logHtml = part.updatedAt ? `<span class="tiny" style="color:var(--muted,#94a3b8);white-space:normal;overflow-wrap:anywhere;">${formatDateTime(part.updatedAt)}</span>` : `<span class="tiny" style="color:var(--muted,#94a3b8);">—</span>`;
           return `<tr data-part-row="${def.key}" style="vertical-align:middle;cursor:pointer;">
               <td style="padding:7px 6px;font-weight:600;white-space:nowrap;">${def.label}${def.key === "thumbnail" ? ` <span class="tiny" style="color:var(--muted,#94a3b8);font-weight:400;">${projectAspect(project)} · ${thumbnailSizeFor(projectAspect(project))}</span>` : ""}</td>
-              <td style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
-              <td style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
-              <td style="padding:7px 6px;text-align:center;">${previewHtml}</td>
+              <td class="${dashOnly(contentHtml)}" style="padding:7px 6px;overflow:hidden;">${contentHtml}</td>
+              <td class="${dashOnly(downloadHtml)}" style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
+              <td class="${dashOnly(previewHtml)}" style="padding:7px 6px;text-align:center;">${previewHtml}</td>
               <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${reviewsClips ? partStatusPill(part.status) : partStageHtml(part, project.partOrders?.[def.key], pct != null && Number.isFinite(pct) ? pct : null)}${reviewsClips ? `<div class="tiny" style="margin-top:4px;">${escapeHtml(part.note || "")}${part.status === "review" ? " ↓" : ""}</div>` : ""}${part.status === "review" && !reviewsClips ? `<div style="margin-top:6px;"><button class="btn primary" type="button" data-part-approve="${def.key}" data-project="${project.id}" title="Đã đọc, duyệt phần này" style="padding:4px 12px;">✅ Duyệt</button> <button class="btn" type="button" data-part-reject="${def.key}" data-project="${project.id}" title="Không đạt — ghi lý do để agent sửa đúng chỗ" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button></div>` : ""}${progressHtml}</td>
               <td style="padding:7px 6px;text-align:center;white-space:nowrap;"><button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
@@ -15135,10 +15933,11 @@
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
+              <button class="btn notif-del" type="button" data-delete-project="${project.id}">Xóa</button>
             </span></div>
             <div class="panel-body field-stack">
               ${kind === "affiliate" ? productPhotosHtml(project, parts, product) : ""}
-              <div style="overflow-x:auto;"><table style="width:100%;min-width:900px;border-collapse:collapse;font-size:12px;table-layout:fixed;">
+              <div style="overflow-x:auto;"><table class="parts-table" style="width:100%;min-width:900px;border-collapse:collapse;font-size:12px;table-layout:fixed;">
                 <colgroup><col style="width:14%"><col style="width:24%"><col style="width:10%"><col style="width:10%"><col style="width:18%"><col style="width:12%"><col style="width:12%"></colgroup>
                 <thead><tr style="color:var(--muted,#94a3b8);text-align:center;font-size:13px;font-weight:700;"><th style="padding:8px 6px;">Phần việc</th><th style="padding:8px 6px;">Nội dung</th><th style="padding:8px 6px;">Tải xuống</th><th style="padding:8px 6px;">Kết quả</th><th style="padding:8px 6px;">Trạng thái</th><th style="padding:8px 6px;">Thao tác</th><th style="padding:8px 6px;">Log</th></tr></thead>
                 <tbody>${rows}</tbody>
@@ -15175,6 +15974,8 @@
         ui.containerSelector = containerSelector;
         paintProductionList(kind);
       }
+      /** Ô chỉ có dấu "—": điện thoại ẩn đi cho gọn. */
+      const dashOnly = (html) => String(html).replace(/<[^>]*>/g, "").trim() === "—" ? "cell-none" : "";
       function paintProductionList(kind) {
         const ui = productionUi[kind];
         const box = $(ui.containerSelector);
@@ -15292,6 +16093,7 @@
         }));
         // Nút "🎙️ Tạo voice" trên thẻ dự án: áp dụng đúng dự án này rồi
         // nhảy thẳng sang màn Giọng đọc AI — khỏi tự chuyển màn + chọn lại.
+        box.querySelectorAll("[data-delete-project]").forEach((btn) => btn.addEventListener("click", () => openDeleteBox({ projectId: btn.dataset.deleteProject }).catch(showError)));
         box.querySelectorAll("[data-open-voice]").forEach((btn) => btn.addEventListener("click", () => {
           const found = (state.projects || []).find((p) => p.id === btn.dataset.openVoice);
           if (!found) { toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang."); return; }
@@ -16027,7 +16829,7 @@
           showError(error);
         } finally {
           button.disabled = false;
-          button.textContent = "🔄 Đồng bộ Google Sheet";
+          button.textContent = "🔄 Đồng bộ";
         }
       });
 
@@ -17012,6 +17814,7 @@
           window.clearTimeout(refreshTimer);
           refreshTimer = window.setTimeout(async () => {
             try {
+              loadNotifications().catch(() => {});
               await loadProjects().catch(() => {});
               refreshProductionLive();
               await loadProducts().catch(() => {});
@@ -17031,9 +17834,7 @@
               if (historyPanel && historyPanel.style.display === "block") await loadRequestHistory().catch(() => {});
               const opsPanel = $("#opsPanel");
               if (opsPanel && opsPanel.offsetParent !== null) await loadOpsStats().catch(() => {});
-              toast("🔄 Muse vừa trả kết quả mới — app đã tự cập nhật.");
               updateSyncStatus();
-              loadNotifications().catch(() => {});
               loadChatUnread().catch(() => {});
             } catch { /* lần tín hiệu sau sẽ thử lại */ }
           }, 800);
@@ -17316,8 +18117,8 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               kind: "update_available",
-              title: `Có bản cập nhật mới: v${info.latest}`,
-              body: `Đang dùng v${info.current}. Bấm vào thông báo này để mở banner cập nhật.`,
+              title: `App · Bản mới v${info.latest} · Bấm để cập nhật`,
+              body: `Máy này đang dùng v${info.current}.`,
               dedupeKey: `update:${info.latest}`,
             }),
           }).then(() => loadNotifications().catch(() => {})).catch(() => {});

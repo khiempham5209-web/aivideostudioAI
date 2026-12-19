@@ -147,3 +147,27 @@ export async function listAllR2Objects(): Promise<R2ObjectInfo[]> {
   } while (continuationToken);
   return objects;
 }
+
+export async function listR2Prefix(prefix: string): Promise<R2ObjectInfo[]> {
+  // "<owner>/<project>/" or "<owner>/chat/<thread>/" only: a shorter prefix
+  // would take other projects along.
+  if (!/^[^/]+\/(chat\/)?[^/]{6,}\/$/.test(prefix)) throw new Error("Đường dẫn trên R2 không hợp lệ.");
+  const s3 = client();
+  const out: R2ObjectInfo[] = [];
+  let token: string | undefined;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET!, Prefix: prefix, ContinuationToken: token, MaxKeys: 1000 }));
+    for (const obj of page.Contents ?? []) if (obj.Key?.startsWith(prefix)) out.push({ key: obj.Key, size: obj.Size ?? 0, lastModified: obj.LastModified?.toISOString() ?? null });
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return out;
+}
+export async function r2PrefixSize(prefix: string): Promise<number> {
+  return (await listR2Prefix(prefix)).reduce((sum, o) => sum + o.size, 0);
+}
+/** Every object of one project, exported videos and old drafts included. */
+export async function deleteR2Prefix(prefix: string): Promise<number> {
+  const objects = await listR2Prefix(prefix);
+  for (const o of objects) await deleteR2Object(r2Uri(o.key));
+  return objects.length;
+}

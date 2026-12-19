@@ -317,3 +317,28 @@ export async function fetchContentQueueRowScript(row: number): Promise<ContentQu
   if (!data.item || !data.item.kichBan?.trim()) throw new Error("Chưa có kịch bản nào trên Sheet cho dự án này.");
   return data.item;
 }
+
+/** An Apps Script without the new actions answers ok with no result. */
+const OLD_APPS_SCRIPT = "Apps Script trên Sheet chưa có lệnh xóa dòng";
+
+/** Deletes product rows by item_id. The answer holds the old cells of every
+ *  handled id (null = there was no such row), so a restore can put them back. */
+export async function deleteProductRowsFromSheet(itemIds: string[]): Promise<Record<string, Record<string, unknown> | null>> {
+  const data = await postAction<{ deleted?: Record<string, Record<string, unknown> | null> }>("deleteProductRows", { item_ids: itemIds });
+  if (!data.deleted) throw new Error(OLD_APPS_SCRIPT);
+  return data.deleted;
+}
+
+/** Empties one KichBanYTB row. Never removes the row itself: projects point
+ *  at rows by number, so removing one would shift every project below it. */
+export async function clearContentQueueRow(row: number, topic: string): Promise<unknown[]> {
+  const data = await postAction<{ cleared?: unknown[] }>("clearContentQueueRow", { row, topic });
+  if (!data.cleared) throw new Error(OLD_APPS_SCRIPT);
+  return data.cleared;
+}
+
+export async function restoreContentQueueRow(row: number, values: unknown[]): Promise<number> {
+  const data = await postAction<{ row?: number }>("restoreContentQueueRow", { row, values });
+  if (!data.row) throw new Error(OLD_APPS_SCRIPT);
+  return data.row;
+}

@@ -59,6 +59,9 @@ function doPost(e) {
   if (body.action === "listRowsMissingItemId") return listRowsMissingItemId_();
   if (body.action === "fillRowFields") return fillRowFields_(body);
   if (body.action === "logDailyVisit") return logDailyVisit_();
+  if (body.action === "deleteProductRows") return deleteProductRows_(body);
+  if (body.action === "clearContentQueueRow") return clearContentQueueRow_(body);
+  if (body.action === "restoreContentQueueRow") return restoreContentQueueRow_(body);
 
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
   const data = sheet.getDataRange().getValues();
@@ -286,6 +289,60 @@ function fillRowFields_(body) {
     updated++;
   });
   return jsonResponse({ ok: true, updated: updated });
+}
+
+// Xóa sản phẩm từ app: xóa hẳn dòng theo item_id, trả lại giá trị cũ để app
+// khôi phục được trong 7 ngày. Không có dòng nào thì trả null.
+function deleteProductRows_(body) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    const data = sheet.getDataRange().getValues();
+    const itemIdCol = HEADERS.indexOf("item_id");
+    const deleted = {};
+    const wanted = (body.item_ids || []).map((x) => String(x).trim()).filter((x) => x);
+    wanted.forEach((x) => (deleted[x] = null));
+    // Từ dưới lên để số dòng phía trên không bị lệch.
+    for (let i = data.length - 1; i > 0; i--) {
+      const itemId = String(data[i][itemIdCol]).trim();
+      if (!itemId || wanted.indexOf(itemId) === -1) continue;
+      const values = {};
+      HEADERS.forEach((h, idx) => (values[h] = data[i][idx] ?? ""));
+      deleted[itemId] = values;
+      sheet.deleteRow(i + 1);
+    }
+    return jsonResponse({ ok: true, deleted: deleted });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Xóa nội dung từ app: chỉ làm TRỐNG dòng, không xóa dòng, vì các dự án
+// khác đang trỏ theo số dòng.
+function clearContentQueueRow_(body) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONTENT_QUEUE_SHEET);
+  if (!sheet) return jsonResponse({ ok: false, error: "Không tìm thấy tab " + CONTENT_QUEUE_SHEET });
+  const row = Number(body.row);
+  if (!row || row < 2) return jsonResponse({ ok: false, error: "Thiếu row" });
+  const range = sheet.getRange(row, 1, 1, 9);
+  const values = range.getValues()[0];
+  const topic = String(values[1] || "").trim();
+  if (topic && topic !== String(body.topic || "").trim()) return jsonResponse({ ok: false, error: "Dòng " + row + " trên Sheet đã là nội dung khác nên không xóa" });
+  range.clearContent();
+  return jsonResponse({ ok: true, cleared: values });
+}
+
+function restoreContentQueueRow_(body) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONTENT_QUEUE_SHEET);
+  if (!sheet) return jsonResponse({ ok: false, error: "Không tìm thấy tab " + CONTENT_QUEUE_SHEET });
+  const values = (body.values || []).slice(0, 9);
+  while (values.length < 9) values.push("");
+  let row = Number(body.row);
+  const empty = row >= 2 && sheet.getRange(row, 1, 1, 9).getValues()[0].every((v) => v === "");
+  if (!empty) row = sheet.getLastRow() + 1; // dòng cũ đã có nội dung khác
+  sheet.getRange(row, 1, 1, 9).setValues([values]);
+  return jsonResponse({ ok: true, row: row });
 }
 
 function jsonResponse(obj) {

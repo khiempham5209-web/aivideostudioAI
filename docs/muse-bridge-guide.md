@@ -68,6 +68,8 @@ Khi mọi phần được giao đã có nội dung/file → `POST /api/bridge/re
 ## Chat AI (đã chạy, giữ nguyên)
 - `GET /api/bridge/signal` (không cần token) → có tin mới không
 - `GET /api/bridge/inbox`, `/threads`, `/history` · `POST /api/bridge/reply` `{ threadId, content }` · `POST /api/bridge/status` `{ threadId, status, content }`
+- Ảnh/file chủ gửi trong chat (từ 1.4.16): tin trong `inbox` và `history` có thêm `files: [{ name, url, expiresAt }]`. Tải thẳng bằng `url`, không cần token, hạn 24 giờ; hết hạn thì đọc lại `history` để lấy `url` mới. `deleted: true` = chủ đã xóa file đó. Đừng dùng link `/api/files` trong nội dung tin, link đó chỉ mở được khi đăng nhập app.
+- Câu trả lời nhanh của chủ ("OK, làm tiếp đi." …) chỉ là tin nhắn, KHÔNG thay cho lệnh duyệt `part_approved`.
 - Gửi file vào chat: `POST /api/bridge/chat-file?threadId=&ownerEmail=&fileName=` body bytes thô.
 
 ## Kiểm tra nhanh sau khi reset

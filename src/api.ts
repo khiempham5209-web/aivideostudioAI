@@ -22,6 +22,8 @@ import { buildClipPlan, checkSubmission, planPartStatus, retimePlan, scriptKeyOf
 import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
+import { CHAT_MAX_FILES, deleteChatFiles, fileLine, listChatFiles, saveChatFile, withAgentFiles } from "./chat-files.js";
+import { blockedItemIds, listTrash, moveToTrash, previewTrash, purgeTrash, restoreTrash, sweepTrash, visibleQueue, TRASH_DAYS, type TrashTarget } from "./trash.js";
 import { fetchShopeeGallery, deriveShopeeItemId } from "./assets/shopee-gallery.js";
 import { deleteR2Object, downloadR2Buffer, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2UploadUrl, signedR2Url, uploadBufferToR2, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
 import {
@@ -156,6 +158,8 @@ import {
   patchTikTokConnection,
   deleteTikTokConnection,
   deleteSiteSetting,
+  deleteNotifications,
+  projectTrashOf,
   type TikTokConnectionRecord,
   upsertDevice,
   listDevices,
@@ -197,8 +201,9 @@ import {
   saveNeonApiConfig,
   fetchNeonUsage,
 } from "./storage/db.js";
-import { clearOrderUnpicked, notifyOrderUnpicked, orderUnpickedNotified, updateClaudeRequestPayload } from "./storage/db.js";
+import { clearOrderUnpicked, clearPartNotices, notifyOrderUnpicked, orderUnpickedNotified, updateClaudeRequestPayload } from "./storage/db.js";
 import { buildAgentOrder, storyLengthSec } from "./agent-order.js";
+import { FAILED, NEEDS_REVIEW, friendlyJobError, noticeBody, noticeTitle, PART_LABELS, partNotice } from "./notice-text.js";
 import { MAX_PRODUCT_PHOTOS, PRODUCT_PHOTO_ROLES, productPhotosOf, setPhotoRole, warehousePhotos } from "./product-photos.js";
 import { DEFAULT_STORY_RULES, checkSceneVisual, motionSceneTarget, sceneNumberOf, storyVisualState, type StoryVisualState } from "./story-visuals.js";
 
@@ -669,7 +674,7 @@ async function sendFileByPath(req: IncomingMessage, res: ServerResponse, pathnam
       "Content-Type": type,
       "Content-Disposition": downloadName
         ? `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
-        : `inline; filename="${filePath.split(/[\\/]/).pop() ?? "file"}"`,
+        : `inline; filename*=UTF-8''${encodeURIComponent(filePath.split(/[\\/]/).pop() ?? "file")}`,
       "Cache-Control": "private, max-age=0, no-store",
     };
     if (range) {
@@ -957,7 +962,7 @@ function ownerKeySegment(ownerEmail: string): string {
  *  is an orphan. */
 function collectKnownR2Paths(ownerEmail: string): Map<string, { projectId: string; label: string }> {
   const known = new Map<string, { projectId: string; label: string }>();
-  for (const project of listProjects(ownerEmail)) {
+  for (const project of listProjects(ownerEmail, true)) {
     if (project.thumbnail_path?.startsWith("r2://")) {
       known.set(project.thumbnail_path, { projectId: project.id, label: "thumbnail" });
     }
@@ -979,7 +984,7 @@ function collectKnownR2Paths(ownerEmail: string): Map<string, { projectId: strin
 function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[]): SweepItem[] {
   const items: SweepItem[] = [];
   const projectUpdated = new Map<string, string>();
-  for (const project of listProjects(ownerEmail)) projectUpdated.set(project.id, project.updated_at);
+  for (const project of listProjects(ownerEmail, true)) projectUpdated.set(project.id, project.updated_at);
 
   for (const asset of listAssetsForOwner(ownerEmail)) {
     if (asset.file_path.startsWith("r2://")) {
@@ -1036,6 +1041,7 @@ function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[]): SweepItem
     if (known.has(uri)) continue;
     const parsed = parseR2Key(obj.key);
     if (parsed.owner !== segment) continue; // not this owner's prefix — never touch
+    if (obj.key.startsWith(`${segment}/chat/`)) continue; // file trong chat: chủ xem và xóa ngay ở đoạn chat
     items.push({
       ref: `orphan:${uri}`,
       uri,
@@ -1276,7 +1282,7 @@ async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
   const objects = await scanR2ObjectsCached(force);
   const totalBytes = objects.reduce((sum, o) => sum + o.size, 0);
 
-  const projectTitles = new Map(listProjects(user.email).map((p) => [p.id, p.title]));
+  const projectTitles = new Map(listProjects(user.email, true).map((p) => [p.id, p.title]));
   const byProjectMap = new Map<string, { projectId: string; title: string | null; bytes: number; objects: number }>();
   const byCategoryMap = new Map<string, { category: string; bytes: number; objects: number }>();
   for (const obj of objects) {
@@ -1615,12 +1621,20 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
     sendJson(res, 503, { connected: false, error: "Cầu nối chat chưa được cấu hình trên máy chủ." });
     return;
   }
-  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; content?: unknown };
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; content?: unknown; files?: unknown };
   const threadId = typeof body.threadId === "string" ? body.threadId : "";
-  const content = typeof body.content === "string" ? body.content.trim().slice(0, 8000) : "";
-  if (!threadId || !content) {
+  let content = typeof body.content === "string" ? body.content.trim().slice(0, 8000) : "";
+  const wanted = Array.isArray(body.files) ? (body.files as Array<{ path?: unknown; name?: unknown }>).slice(0, CHAT_MAX_FILES) : [];
+  if (!threadId || (!content && !wanted.length)) {
     sendJson(res, 400, { error: "threadId and non-empty content are required" });
     return;
+  }
+  if (wanted.length) {
+    // Chỉ nhận file vừa tải lên đúng đoạn chat này.
+    const stored = new Set((await listChatFiles(user.email, threadId, sanitizeFileName).catch(() => [])).map((f) => f.path));
+    const files = wanted.filter((f) => stored.has(String(f.path)));
+    if (files.length !== wanted.length) { sendJson(res, 409, { error: "Có file chưa tải lên xong. Thử gửi lại." }); return; }
+    content = [content, ...files.map((f) => fileLine({ path: String(f.path), name: String(f.name || "file").slice(0, 180) }))].filter(Boolean).join("\n");
   }
   try {
     const source = await chatThreadSource(threadId);
@@ -1653,7 +1667,8 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
       );
       const threadRow = Array.isArray(threadRows) ? threadRows[0] : threadRows;
       if (threadRow && threadRow.title === CHAT_DEFAULT_THREAD_TITLE) {
-        const oneLine = content.replace(/\s*\n\s*/g, " ").trim();
+        const words = content.replace(/^📎 .+$/gm, "").trim();
+        const oneLine = (words || content.replace(/: \/api\/files\?path=\S+/g, "")).replace(/\s*\n\s*/g, " ").trim();
         const autoTitle = oneLine.length > 40 ? `${oneLine.slice(0, 40).trimEnd()}…` : oneLine;
         if (autoTitle) {
           await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
@@ -1703,6 +1718,35 @@ async function handleChatRenameThread(req: IncomingMessage, res: ServerResponse)
   }
 }
 
+/** POST ?threadId=&fileName= (body là file) · GET ?threadId= · POST /delete {threadId, paths} */
+async function handleChatFiles(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    if (req.method === "POST" && url.pathname === "/api/chat/files/delete") {
+      const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; paths?: unknown };
+      if (typeof body.threadId !== "string" || !body.threadId || !Array.isArray(body.paths)) { sendJson(res, 400, { error: "Chưa chọn file nào." }); return; }
+      sendJson(res, 200, { ok: true, ...(await deleteChatFiles(user.email, body.threadId, body.paths.map(String), sanitizeFileName)) });
+      return;
+    }
+    const threadId = url.searchParams.get("threadId") ?? "";
+    if (!threadId) { sendJson(res, 400, { error: "threadId is required" }); return; }
+    if (req.method === "GET") {
+      sendJson(res, 200, { ok: true, files: await listChatFiles(user.email, threadId, sanitizeFileName) });
+      return;
+    }
+    const name = sanitizeFileName(url.searchParams.get("fileName") ?? "").slice(-160) || "file";
+    const body = await readRawBody(req, BRIDGE_PART_FILE_MAX_BYTES).catch(() => null);
+    if (!body) { sendJson(res, 413, { error: `${name}: file quá lớn, tối đa 64 MB.` }); return; }
+    if (!body.length) { sendJson(res, 400, { error: `${name}: file trống.` }); return; }
+    const mimeType = String(req.headers["content-type"] ?? "").split(";")[0].trim() || "application/octet-stream";
+    sendJson(res, 201, { ok: true, file: await saveChatFile(user.email, threadId, name, body, mimeType, sanitizeFileName) });
+  } catch (error) {
+    console.error("[chat] files failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 502, { error: "Kho file đang lỗi, thử lại sau." });
+  }
+}
+
 async function handleChatDeleteThread(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -1717,6 +1761,8 @@ async function handleChatDeleteThread(req: IncomingMessage, res: ServerResponse)
     return;
   }
   try {
+    // File trước: xóa lỗi thì đoạn chat còn đó để bấm lại, không bỏ sót file.
+    await deleteChatFiles(user.email, threadId, null, sanitizeFileName);
     // Messages first, then the thread row (no reliance on FK cascade).
     await supabaseFetch(`chat_messages?thread_id=eq.${encodeURIComponent(threadId)}`, { method: "DELETE" });
     const rows = await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
@@ -1957,7 +2003,7 @@ async function handleBridgeInbox(req: IncomingMessage, res: ServerResponse) {
         ((Array.isArray(threadRows) ? threadRows : []) as Array<Record<string, unknown>>).map((t) => [String(t.id), t]),
       );
       for (const m of messages) m.thread_title = threads.get(String(m.thread_id))?.title ?? null;
-      sendJson(res, 200, { messages: messages.filter((m) => threadIsFor(threads.get(String(m.thread_id))?.source, callerOf(req))) });
+      sendJson(res, 200, { messages: await withAgentFiles(messages.filter((m) => threadIsFor(threads.get(String(m.thread_id))?.source, callerOf(req))), sanitizeFileName) });
       return;
     }
     sendJson(res, 200, { messages });
@@ -1999,7 +2045,7 @@ async function handleBridgeHistory(req: IncomingMessage, res: ServerResponse) {
     const rows = await supabaseFetch(
       `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc&limit=${limit}`,
     );
-    sendJson(res, 200, { messages: Array.isArray(rows) ? rows : [] });
+    sendJson(res, 200, { messages: await withAgentFiles(Array.isArray(rows) ? rows as Array<Record<string, unknown>> : [], sanitizeFileName) });
   } catch {
     chatUpstreamError(res);
   }
@@ -3041,8 +3087,8 @@ function startAudioJob(projectId: string, jobId: string) {
       createNotification({
         ownerEmail: project.owner_email,
         kind: "voice_started",
-        title: `🎙️ Đang tạo voice: ${project.title || project.topic || "Dự án"}`,
-        body: `Giọng ${project.voice_name || project.voice_id || "mặc định"} · tốc độ ${project.voice_speed}x`,
+        title: noticeTitle("Exe", "Tạo voice", "Đang làm"),
+        body: noticeBody(project.title || project.topic || "Dự án", `Giọng ${project.voice_name || project.voice_id || "mặc định"} · tốc độ ${project.voice_speed}x`),
         linkPage: "project",
         linkId: projectId,
         dedupeKey: `voice-started:${jobId}`,
@@ -3543,8 +3589,8 @@ function assembleClipPlanIfReady(projectId: string) {
       for (const old of replaced) await removeClipFile(old as unknown as ClipFile);
       createNotification({
         ownerEmail: project.owner_email, kind: "claude_clip_final",
-        title: `🎬 Video final đã ghép xong — chờ bạn duyệt: ${project.title || project.topic || "Dự án"}`,
-        body: `${plan.items.length} clip · ${Math.round(plan.totalSec)} giây`, linkPage: "project", linkId: projectId, dedupeKey: `clip-final:${asset.id}`,
+        title: noticeTitle("Exe", "Ghép video final", NEEDS_REVIEW),
+        body: noticeBody(project.title || project.topic || "Dự án", `${plan.items.length} clip · ${Math.round(plan.totalSec)} giây`), linkPage: "project", linkId: projectId, dedupeKey: `clip-final:${asset.id}`,
       });
       emitNotificationsChanged();
     } catch (error) {
@@ -3555,6 +3601,12 @@ function assembleClipPlanIfReady(projectId: string) {
         state.freshPlan.status = "error";
         state.freshPlan.note = `Ghép video lỗi: ${message}`.slice(0, 300);
         saveClipPlan(projectId, state.freshParts, state.freshPlan);
+        const broken = getProject(projectId);
+        if (broken) createNotification({
+          ownerEmail: broken.owner_email, kind: "claude_clip_error", title: noticeTitle("Exe", "Ghép video final", FAILED),
+          body: noticeBody(broken.title || broken.topic || "Dự án", friendlyJobError(message)), linkPage: "project", linkId: projectId,
+        });
+        emitNotificationsChanged();
       }
     } finally {
       clipAssembliesRunning.delete(projectId);
@@ -3744,7 +3796,11 @@ async function handleClipAction(req: IncomingMessage, res: ServerResponse, proje
   const project = getUserProject(user.email, projectId);
   if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
   const refuse = (code: number, error: string) => sendJson(res, code, { error });
-  const reply = () => { invalidateStatsCache(user.email); sendJson(res, 200, { ok: true, project: getProject(projectId) }); };
+  const reply = () => {
+    const left = clipPlanOf(readProjectParts(getProject(projectId) ?? project));
+    if (!left?.items.some((i) => i.frame.status === "review" || i.clip.status === "review")) clearPartNotices(user.email, projectId, "clip");
+    invalidateStatsCache(user.email); sendJson(res, 200, { ok: true, project: getProject(projectId) });
+  };
   if (what === "plan" && body.action === "start") {
     try { startClipPlan(projectId); } catch (error) { refuse(409, error instanceof Error ? error.message : String(error)); return; }
     reply();
@@ -3897,8 +3953,8 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
       createNotification({
         ownerEmail: project.owner_email,
         kind: "auto_assemble",
-        title: `🎬 Voice xong — đã giao ${agentName(worker)} ghép video: ${project.title || project.topic || "Dự án AFF"}`,
-        body: mainVideoRequest ? `${agentName(worker)} làm xong video gốc rồi sẽ ghép voice vào.` : "Ghép voice + video (nhạc nền, SFX) và giao vào dự án.",
+        title: noticeTitle(agentName(worker), "Ghép voice + video", "Đã giao việc"),
+        body: noticeBody(project.title || project.topic || "Dự án AFF", mainVideoRequest ? `${agentName(worker)} làm xong video gốc rồi sẽ ghép voice vào.` : "Ghép voice, nhạc nền và âm thanh phụ."),
         linkPage: "project",
         linkId: projectId,
         dedupeKey: `auto-assemble:${request.id}`,
@@ -4204,7 +4260,7 @@ async function handleListContentQueue(req: IncomingMessage, res: ServerResponse)
     sendJson(res, 400, { error: "Chưa cấu hình PRODUCT_SHEET_SYNC_URL / PRODUCT_SHEET_SECRET trong .env.local" });
     return;
   }
-  const items = await fetchPendingContentQueue();
+  const { items } = await visibleQueue(user.email, await fetchPendingContentQueue());
   sendJson(res, 200, { ok: true, items });
 }
 
@@ -4221,7 +4277,9 @@ async function handleListContentQueueAll(req: IncomingMessage, res: ServerRespon
     return;
   }
   try {
-    const items = await fetchAllContentQueue();
+    const { items: rows, skip } = await visibleQueue(user.email, await fetchAllContentQueue());
+    // Dòng đã làm trống khi xóa nội dung thì không hiện thẻ rỗng.
+    const items = rows.filter((r) => String(r.deTai ?? "").trim() || r.hasScript || r.projectId);
     // Owner rule (2026-12-09): a Sheet row that already has a script
     // (Muse wrote it into KichBanYTB) must already BE a project in the
     // app lists — not wait for a manual "Tạo dự án" click. Auto-import
@@ -4230,8 +4288,13 @@ async function handleListContentQueueAll(req: IncomingMessage, res: ServerRespon
     // by content_queue_row is reused even if Sheet column H is blank,
     // so this never duplicates.
     let autoImported = 0;
-    const linked = listProjects(user.email).filter((pr) => pr.content_queue_row);
+    const everyProject = listProjects(user.email, true);
+    const trashed = new Set(everyProject.filter((pr) => projectTrashOf(pr)).map((pr) => pr.id));
+    const linked = everyProject.filter((pr) => pr.content_queue_row && !trashed.has(pr.id));
     for (const item of items) {
+      // Chủ đã xóa dự án của dòng này: hiện lại là chưa có dự án, không tự tạo.
+      if (skip.has(item.row)) { if (!linked.some((pr) => pr.id === item.projectId)) item.projectId = linked.find((pr) => pr.content_queue_row === item.row)?.id ?? ""; continue; }
+      if (item.projectId && trashed.has(item.projectId)) { item.projectId = ""; continue; }
       if (item.projectId || !item.hasScript) continue;
       const existing = linked.find((pr) => pr.content_queue_row === item.row)
         ?? linked.find((pr) => sameProjectName(pr.topic, item.deTai) || sameProjectName(pr.title, item.deTai));
@@ -4469,6 +4532,7 @@ async function handleApproveProjectPart(req: IncomingMessage, res: ServerRespons
     updatedAt: now,
   };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  clearPartNotices(user.email, projectId, part);
   if (part === "video") markProductMade(projectId);
   emitDesktopDataChanged();
   invalidateStatsCache(user.email);
@@ -4516,6 +4580,7 @@ async function handleRedoProjectPart(req: IncomingMessage, res: ServerResponse, 
   const now = new Date().toISOString();
   parts[part] = { ...prev, ...NO_PROGRESS, status: "doing", provider: worker, note: `Đã giao ${agentName(worker)} làm lại`, approvedAt: null, requestId: request.id, revisionRequestId: request.id, redoAt: now, updatedAt: request.created_at };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  clearPartNotices(user.email, projectId, part);
   emitDesktopDataChanged();
   invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true, project: updated, part, requestId: request.id, worker: agentName(worker) });
@@ -4528,6 +4593,8 @@ function openOrderOfPart(rec: Record<string, unknown>) {
     .filter((r) => r.status === "pending")
     .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
 }
+/** Lệnh mà lần nộp này thuộc về: làm lại là lệnh mới nên được báo lại. */
+const orderIdOfPart = (rec: Record<string, unknown>) => openOrderOfPart(rec)?.id ?? (typeof rec.requestId === "string" ? rec.requestId : "");
 /** Phần đang xử lý → lệnh giao lúc nào, agent nhận lúc nào (cho dòng tiến độ). */
 function partOrdersOf(project: ProjectRecord) {
   const out: Record<string, { at: string; pickedAt: string | null }> = {};
@@ -4604,6 +4671,7 @@ async function handleRejectProjectPart(req: IncomingMessage, res: ServerResponse
     updatedAt: now,
   };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  clearPartNotices(user.email, projectId, part);
   emitDesktopDataChanged();
   invalidateStatsCache(user.email);
   sendJson(res, 200, { ok: true, project: updated, part, status: (parts[part] as Record<string, unknown>).status, requestId });
@@ -4931,6 +4999,61 @@ async function handleFetchShopeeGallery(req: IncomingMessage, res: ServerRespons
   sendJson(res, 200, { ok: true, added: merged.length - existing.length, product: productToJson(updated) });
 }
 
+/** GET /api/trash, GET /api/trash/preview, POST /api/trash, POST /api/trash/:id/restore, DELETE /api/trash/:id */
+async function handleTrash(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, restore: boolean) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const changed = () => { invalidateStatsCache(user.email); emitDesktopDataChanged(); emitNotificationsChanged(); };
+  try {
+    if (req.method === "GET" && !id) {
+      const entries = await listTrash(user.email);
+      sendJson(res, 200, {
+        ok: true, days: TRASH_DAYS,
+        items: entries.filter((e) => !e.purgedAt).map((e) => ({ id: e.id, label: e.label, at: e.at, bytes: e.bytes, projects: e.projects.length, product: Boolean(e.product), content: Boolean(e.content) })),
+        sheetOwed: entries.filter((e) => e.sheet?.pending || e.content?.pending).map((e) => ({ label: e.label, reason: e.sheetError ?? "" })),
+      });
+      return;
+    }
+    if (req.method === "GET" && id === "preview") {
+      const q = url.searchParams, row = Number(q.get("contentRow"));
+      const target: TrashTarget = { projectId: q.get("projectId") || undefined, productId: q.get("productId") || undefined, contentRow: row > 0 ? row : undefined, contentTopic: q.get("topic") ?? undefined };
+      const preview = target.projectId || target.productId || target.contentRow ? await previewTrash(user.email, target, sanitizeFileName) : null;
+      if (!preview) { sendJson(res, 404, { error: "Mục này không còn trong app." }); return; }
+      sendJson(res, 200, { ok: true, days: TRASH_DAYS, ...preview });
+      return;
+    }
+    await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+    if (req.method === "POST" && !id) {
+      const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+      const content = body.content as { row?: unknown; topic?: unknown } | undefined;
+      const entry = await moveToTrash(user.email, {
+        projectIds: Array.isArray(body.projectIds) ? body.projectIds.filter((x): x is string => typeof x === "string") : [],
+        productId: typeof body.productId === "string" ? body.productId : undefined,
+        content: content && Number(content.row) > 1 ? { row: Number(content.row), topic: String(content.topic ?? "") } : undefined,
+        label: typeof body.label === "string" ? body.label.slice(0, 200) : undefined,
+      }, sanitizeFileName);
+      if (body.permanent === true) await purgeTrash(entry, sanitizeFileName);
+      changed();
+      sendJson(res, 200, { ok: true, id: entry.id, orders: entry.orders, sheetOwed: Boolean(entry.sheet?.pending || entry.content?.pending), sheetError: entry.sheetError ?? "" });
+      return;
+    }
+    const entry = id ? (await listTrash(user.email)).find((e) => e.id === id) : undefined;
+    if (!entry || (entry.purgedAt && req.method === "DELETE")) { sendJson(res, 404, { error: "Mục này không còn trong thùng rác." }); return; }
+    if (req.method === "POST" && restore) await restoreTrash(entry);
+    else if (req.method === "DELETE") await purgeTrash(entry, sanitizeFileName);
+    else { sendJson(res, 405, { error: "Không có thao tác này." }); return; }
+    changed();
+    sendJson(res, 200, { ok: true });
+  } catch (error) {
+    sendJson(res, (error as { statusCode?: number }).statusCode ?? 502, { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+// Thùng rác: quá 7 ngày thì xóa hẳn. PC và máy chủ đều chạy, mỗi nơi dọn file của mình.
+const runTrashSweep = () => void sweepTrash(sanitizeFileName).then((n) => { if (n) emitDesktopDataChanged(); }).catch((error) => console.error("[trash] sweep failed:", error instanceof Error ? error.message : String(error)));
+setTimeout(runTrashSweep, 3 * 60_000).unref();
+setInterval(runTrashSweep, 6 * 3_600_000).unref();
+
 async function handleDeleteProduct(req: IncomingMessage, res: ServerResponse, productId: string) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -5040,6 +5163,8 @@ async function syncProductsWithSheet(
   ownerEmail: string,
 ): Promise<{ pulled: number; pushed: number; pruned: number; pushError: string | null; sheetItemIds: string[]; sheetRowsLite: Array<{ item_id: string; product_name: string }> }> {
   let pulled = 0;
+  // Trước khi đọc Sheet: xóa nốt dòng còn nợ của sản phẩm chủ đã xóa.
+  const blocked = await blockedItemIds(ownerEmail);
   const sheetRows = await fetchProductsFromSheet();
   // Google Sheets cells that look like plain numbers (e.g. a price typed as
   // 16.901 with VN locale) come back from Apps Script as a JS number, not a
@@ -5055,7 +5180,7 @@ async function syncProductsWithSheet(
   const sheetRowsLite: Array<{ item_id: string; product_name: string }> = [];
   for (const row of sheetRows) {
     const itemId = asText(row.item_id);
-    if (!itemId) continue;
+    if (!itemId || blocked.has(itemId)) continue;
     sheetItemIds.add(itemId);
     sheetRowsLite.push({ item_id: itemId, product_name: asText(row.product_name) ?? "" });
     upsertProductFromSheet(ownerEmail, {
@@ -5488,7 +5613,7 @@ async function syncTikTokStats(ownerEmail: string) {
     const created = createNotification({
       ownerEmail,
       kind: "tiktok_api_sync",
-      title: "Đã cập nhật số liệu kênh qua TikTok API",
+      title: noticeTitle("TikTok API", "Số liệu kênh", "Đã cập nhật"),
       body: `Follow ${snapshot.followers ?? "—"} · Video ${snapshot.video_count ?? "—"} · Like ${snapshot.total_likes ?? "—"} · View công khai ${snapshot.total_views ?? "—"}`,
       linkPage: "channels",
       dedupeKey: `tiktok_api_sync:${snapshot.id}`,
@@ -5965,6 +6090,36 @@ async function handleListNotifications(req: IncomingMessage, res: ServerResponse
   }
 }
 
+/** POST {ids}: xóa khỏi app và máy chủ. Tin còn bị nhắc lại theo lịch (lệnh
+ *  chưa ai nhận, lỗi đồng bộ trong ngày) thì nhớ là chủ đã xóa, không báo lại. */
+async function handleDeleteNotifications(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const body = (await readJsonBody(req).catch(() => ({}))) as { ids?: unknown };
+    const ids = new Set(Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === "string").slice(0, 500) : []);
+    const gone = listNotifications(user.email, 1000).filter((n) => ids.has(n.id));
+    for (const notice of gone) {
+      const [type, requestId, ...who] = (notice.dedupe_key ?? "").split(":");
+      if (type !== "order-unpicked") continue;
+      const request = listPendingClaudeRequests().find((r) => r.id === requestId && r.owner_email === user.email);
+      if (request) updateClaudeRequestPayload(request.id, { ...(safeParseJson(request.payload_json) as object), noticeOff: who.join(":") });
+    }
+    const fromPage = gone.filter((n) => n.dedupe_key && ["update_available", "sync_error"].includes(n.kind)).map((n) => n.dedupe_key!);
+    if (fromPage.length) {
+      const key = `notice-gone:${user.email}`;
+      const before = safeParseJson(await getSiteSetting(key) ?? "[]");
+      await setSiteSetting(key, JSON.stringify([...new Set([...(Array.isArray(before) ? before : []), ...fromPage])].slice(-100)));
+    }
+    const deleted = deleteNotifications(user.email, gone.map((n) => n.id));
+    emitNotificationsChanged();
+    sendJson(res, 200, { ok: true, deleted, unreadCount: countUnreadNotifications(user.email) });
+  } catch (error) {
+    console.error("Delete notifications failed:", error instanceof Error ? error.message : String(error));
+    sendJson(res, 500, { error: "Chưa xóa được thông báo, thử lại sau." });
+  }
+}
+
 async function handleMarkNotificationRead(req: IncomingMessage, res: ServerResponse, notificationId: string) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -6019,6 +6174,8 @@ async function handleCreateClientNotification(req: IncomingMessage, res: ServerR
     return;
   }
   try {
+    const gone = safeParseJson(await getSiteSetting(`notice-gone:${user.email}`) ?? "[]");
+    if (Array.isArray(gone) && gone.includes(dedupeKey)) { sendJson(res, 200, { ok: true, created: false }); return; }
     const created = createNotification({
       ownerEmail: user.email,
       kind,
@@ -6516,7 +6673,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
       (r) =>
         r.status === "pending" &&
         nowMs - Date.parse(r.created_at) < 60_000 &&
-        canonicalJsonKey((({ order: _o, agentName: _n, pickedAt: _p, assignedAt: _t, ...stored }) => stored)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
+        canonicalJsonKey((({ order: _o, agentName: _n, pickedAt: _p, assignedAt: _t, noticeOff: _q, ...stored }) => stored)(safeParseJson(r.payload_json) as Record<string, unknown>)) === payloadKey,
     );
     if (dupe) { deduped = true; return { worker, request: dupe }; }
     return { worker, request: createClaudeRequest({ ownerEmail: user.email, kind: kind as typeof CLAUDE_REQUEST_KINDS[number], payload }) };
@@ -6898,7 +7055,7 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
   // the UI can say "chưa đọc được hàng đợi" instead of showing fake zeros.
   let storyQueue: { total: number; withScript: number; byStatus: Record<string, number>; byStyle: Record<string, number> } | null = null;
   try {
-    const rows = (await fetchAllContentQueue()).filter((r) => r.deTai || r.trangThai || r.hasScript || r.projectId);
+    const rows = (await visibleQueue(user.email, await fetchAllContentQueue())).items.filter((r) => r.deTai || r.trangThai || r.hasScript || r.projectId);
     const byStatus: Record<string, number> = {};
     const byStyle: Record<string, number> = {};
     for (const r of rows) {
@@ -7134,6 +7291,7 @@ function unpickedOrders() {
     const payload = safeParseJson(request.payload_json) as Record<string, unknown>;
     if (payload.pickedAt) continue;
     const worker = isOtherAgent(payload.agentId) ? payload.agentId : "Muse";
+    if (payload.noticeOff === worker) continue; // chủ đã xóa thông báo này
     const project = typeof payload.projectId === "string" ? getProject(payload.projectId) : undefined;
     let since = Math.max(Date.parse(request.created_at), Date.parse(String(payload.assignedAt ?? "")) || 0);
     if (payload.waitForScript === true) {
@@ -7148,6 +7306,7 @@ function unpickedOrders() {
 }
 
 const ORDER_KIND_LABELS: Record<string, string> = { channel_reload: "lấy số liệu kênh", product_search: "tìm sản phẩm", story_key: "tìm đề tài Story", aff_script: "kịch bản AFF", story_production: "sản xuất dự án", part_approved: "làm tiếp phần đã duyệt", part_revise: "sửa lại một phần", clip_frames: "làm khung hình", clip_videos: "làm clip", clip_revise: "sửa clip" };
+const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 let pickupCheckRunning = false;
 async function checkUnpickedOrders() {
   // After a restart agents get the same time to come by before any alarm.
@@ -7179,8 +7338,8 @@ async function checkUnpickedOrders() {
       const name = agentName(worker);
       const quiet = last ? Math.round((Date.now() - last) / 60_000) : null;
       const state = quiet === null ? `${name} chưa kết nối lần nào gần đây.` : quiet <= 2 ? `${name} có kết nối nhưng không vào lấy việc.` : `${name} im lặng ${quiet < 120 ? `${quiet} phút` : `${Math.round(quiet / 60)} giờ`}.`;
-      notifyOrderUnpicked(request, worker, `${name} chưa nhận việc: ${title || ORDER_KIND_LABELS[request.kind] || request.kind}`,
-        `Việc: ${ORDER_KIND_LABELS[request.kind] || request.kind}. Đã chờ ${Math.max(1, Math.round((Date.now() - since) / 60_000))} phút. ${state}`);
+      notifyOrderUnpicked(request, worker, noticeTitle(name, sentenceCase(ORDER_KIND_LABELS[request.kind] || request.kind), "Chưa nhận việc"),
+        `${title ? `${title}\n` : ""}Đã chờ ${Math.max(1, Math.round((Date.now() - since) / 60_000))} phút. ${state}`);
       emitDesktopDataChanged();
     }
   } catch (error) {
@@ -7257,6 +7416,7 @@ function agentGuide(name: string): string {
     "CHAT VỚI CHỦ",
     "7. GET /api/bridge/inbox?since=<thời điểm ISO lần đọc trước> → tin nhắn mới của chủ gửi cho bạn (kèm thread_id).",
     "8. Trả lời: POST /api/bridge/reply { \"threadId\": \"...\", \"content\": \"...\" }. Cần đọc lại cả đoạn: GET /api/bridge/history?threadId=...",
+    "   Tin có ảnh/file của chủ thì kèm files: [{ name, url, expiresAt }]. Tải bằng url (không cần token, hạn 24 giờ; hết hạn thì đọc lại history để lấy url mới). deleted: true = chủ đã xóa file.",
     "",
     "Không làm việc ngoài lệnh: chat chỉ để hỏi đáp, việc sản xuất chỉ nhận ở bước 3. Không làm được thì đóng lệnh failed và ghi rõ lý do.",
   ].join("\n");
@@ -7797,17 +7957,18 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
   parts[part] = { ...prev, ...progressFields, status: gatedStatus, note: gatedStatus === "review" ? (note || "Đã xong — chờ bạn duyệt") : note, provider: callerOf(req), updatedAt: new Date().toISOString() };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
   emitDesktopDataChanged();
-  const PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
-  const STATUS_LABELS: Record<string, string> = { todo: "chưa làm", doing: "đang làm", waiting: "chờ duyệt", done: "xong", error: "lỗi" };
-  try {
+  // Mỗi việc chỉ báo một lần: bài đã nộp (part-files) hoặc chủ đã duyệt thì
+  // báo "done" sau đó không kêu thêm; "đang làm" báo một lần mỗi lệnh.
+  const reported = ["done", "review", "waiting"].includes(String(prev.status)) || Boolean(prev.approvedAt);
+  if (status !== "todo" && (status === "error" || !reported)) try {
+    const notice = partNotice(agentName(callerOf(req)), part, gatedStatus);
     createNotification({
       ownerEmail: project.owner_email,
-      kind: `claude_part_${status}`,
-      title: `🤖 ${agentName(callerOf(req))} · ${PART_LABELS[part]} ${STATUS_LABELS[status]}: ${project.title || project.topic || "Dự án"}`,
-      body: note || null,
+      ...notice,
+      body: noticeBody(project.title || project.topic || "Dự án", note),
       linkPage: "project",
       linkId: projectId,
-      dedupeKey: `claude-part:${projectId}:${part}:${status}:${note}`,
+      dedupeKey: `claude-part:${projectId}:${part}:${gatedStatus}:${orderIdOfPart(prev)}${status === "doing" ? "" : `:${note}`}`,
     });
   } catch (error) {
     console.error("Notification create failed (claude part):", error instanceof Error ? error.message : String(error));
@@ -7843,7 +8004,6 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
  *  read Xong once its files/text are actually in the project. */
 const BRIDGE_PART_FILE_MAX_BYTES = 64 * 1024 * 1024;
 const BRIDGE_PART_KEYS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"];
-const BRIDGE_PART_LABELS: Record<string, string> = { script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả" };
 
 async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, projectId: string, url: URL) {
   if (!(await requireBridgeToken(req, res))) return;
@@ -8008,12 +8168,11 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
   if (!(visuals && !visuals.complete)) try {
     createNotification({
       ownerEmail: project.owner_email,
-      kind: `claude_part_${status}`,
-      title: `🤖 ${agentName(callerOf(req))} đã giao ${BRIDGE_PART_LABELS[part]}: ${project.title || project.topic || "Dự án"}`,
-      body: note || (asset ? asset.file_name : text ? text.slice(0, 200) : null),
+      ...partNotice(agentName(callerOf(req)), part, gatedStatus),
+      body: noticeBody(project.title || project.topic || "Dự án", note || (asset ? asset.file_name : text ? text.slice(0, 200) : null)),
       linkPage: "project",
       linkId: projectId,
-      dedupeKey: `claude-part-file:${projectId}:${part}:${asset?.id ?? status}:${note}`,
+      dedupeKey: `claude-part-file:${projectId}:${part}:${gatedStatus}:${orderIdOfPart(prev) || asset?.id || note}`,
     });
   } catch (error) {
     console.error("Notification create failed (claude part file):", error instanceof Error ? error.message : String(error));
@@ -8273,8 +8432,8 @@ async function handleBridgeProjectScript(req: IncomingMessage, res: ServerRespon
     createNotification({
       ownerEmail: project.owner_email,
       kind: "claude_part_script",
-      title: `🤖 Đã nhận Kịch bản${review ? " — chờ bạn duyệt" : ""}: ${title || project.title || project.topic || "Dự án"}`,
-      body: `${scenes.length} cảnh`,
+      title: partNotice(agentName(callerOf(req)), "script", review ? "review" : "done").title,
+      body: noticeBody(title || project.title || project.topic || "Dự án", `${scenes.length} cảnh`),
       linkPage: "project",
       linkId: projectId,
       dedupeKey: `claude-part-script:${projectId}:${new Date().toISOString()}`,
@@ -10664,6 +10823,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (url.pathname === "/api/chat/files" || url.pathname === "/api/chat/files/delete") {
+      await handleChatFiles(req, res, url);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/chat/threads/delete") {
       await handleChatDeleteThread(req, res);
       return;
@@ -10682,6 +10845,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "POST" && url.pathname === "/api/chat/bridge-token/regenerate") {
       await handleChatBridgeTokenRegenerate(req, res);
       return;
+    }
+
+    const bridgeProject = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)/);
+    if (bridgeProject && projectTrashOf(getProject(bridgeProject[1]))) {
+      if (!(await requireBridgeToken(req, res))) return;
+      if (projectTrashOf(getProject(bridgeProject[1]))) {
+        sendJson(res, 410, { error: "Chủ đã xóa dự án này. Dừng việc, không nộp thêm; đóng lệnh đang giữ nếu còn." });
+        return;
+      }
     }
 
     if (req.method === "GET" && url.pathname === "/api/bridge/signal") {
@@ -11199,6 +11371,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       await handleMarkAllNotificationsRead(req, res);
       return;
     }
+    if (req.method === "POST" && url.pathname === "/api/notifications/delete") {
+      await handleDeleteNotifications(req, res);
+      return;
+    }
     const notifReadMatch = url.pathname.match(/^\/api\/notifications\/([^/]+)\/read$/);
     if (req.method === "POST" && notifReadMatch) {
       await handleMarkNotificationRead(req, res, decodeURIComponent(notifReadMatch[1]));
@@ -11569,17 +11745,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sendJson(res, 404, { error: "Project not found" });
         return;
       }
-      const deletedAssets = deleteProject(project.id);
-      await Promise.all(
-        deletedAssets
-          .filter((asset) => asset.file_path.startsWith("r2://"))
-          .map((asset) =>
-            deleteR2Object(asset.file_path).catch((error) =>
-              console.warn(`Failed to delete R2 object for asset ${asset.id}:`, error),
-            ),
-          ),
-      );
+      await moveToTrash(user.email, { projectIds: [project.id] }, sanitizeFileName);
+      invalidateStatsCache(user.email);
+      emitDesktopDataChanged();
+      emitNotificationsChanged();
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    const trashMatch = url.pathname.match(/^\/api\/trash(?:\/([\w-]+)(\/restore)?)?$/);
+    if (trashMatch) {
+      await handleTrash(req, res, url, trashMatch[1], Boolean(trashMatch[2]));
       return;
     }
 
