@@ -1,20 +1,22 @@
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { FFMPEG_BIN } from "../utils/binaries.js";
 import { muxAudioOntoVideo } from "./video-tools.js";
+import { loadTimelineFx, type ClipState, type MotionPart } from "./timeline-fx.js";
+import { buildTimelineAss } from "./timeline-text.js";
 import { listTracks, listClips, getAsset, type TimelineClipRecord, type TimelineTrackRecord, type AssetRecord } from "../storage/db.js";
 
 const RENDER_FPS = 30;
 
-function run(cmd: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(cmd, args, { windowsHide: true });
+function run(cmd: string, args: string[], cwd?: string): Promise<string> {
+  return new Promise((done, reject) => {
+    const proc = spawn(cmd, args, { windowsHide: true, cwd });
     let out = "", err = "";
     proc.stdout.on("data", (d) => (out += d.toString()));
     proc.stderr.on("data", (d) => (err += d.toString()));
     proc.on("close", (code) =>
-      code === 0 ? resolve(out) : reject(new Error(`${cmd} failed (exit ${code}): ${err.slice(-1500)}`)),
+      code === 0 ? done(out) : reject(new Error(`${cmd} failed (exit ${code}): ${err.slice(-1500)}`)),
     );
     proc.on("error", reject);
   });
@@ -41,15 +43,6 @@ function clampSpeed(speed: number): number {
   return Math.min(2, Math.max(0.5, speed));
 }
 
-function escapeDrawtext(text: string): string {
-  return String(text || "")
-    .replace(/\\/g, "\\\\")
-    .replace(/:/g, "\\:")
-    .replace(/'/g, "\\'")
-    .replace(/%/g, "\\%")
-    .replace(/\r?\n/g, " ");
-}
-
 export interface ResolveAssetPath {
   (asset: AssetRecord): Promise<string>;
 }
@@ -64,12 +57,11 @@ export interface TimelineRenderResult {
 
 /**
  * Renders a project's real multi-track timeline (timeline_tracks/timeline_clips)
- * to a single MP4. Video/Overlay tracks are composited via a chained
- * `overlay` filter graph (each clip time-shifted to its own start_time and
- * gated with `enable=between(t,start,end)`); Text is drawn on top with
- * `drawtext`; Subtitle clips are written to an .srt and burned in via the
- * same subtitle filter used by the scene-based pipeline; Voice/Music/SFX
- * clips are delayed to their start_time and mixed with `amix`.
+ * to a single MP4. Video clips are laid down first, overlay clips above them
+ * (same stacking as the editor preview), then text and subtitles from one .ass
+ * file; Voice/Music/SFX clips are delayed to their start_time and mixed. What
+ * each filter, effect, transition and animation looks like is defined in
+ * public/assets/timeline-fx.js, shared with the preview.
  */
 export async function renderProjectTimeline(
   projectId: string,
@@ -93,17 +85,25 @@ export async function renderProjectTimeline(
   const [width, height] = canvasSize(aspect);
 
   const byType = (type: string) => activeClips.filter((c) => trackById.get(c.track_id)?.track_type === type);
-  const visualClips = [...byType("video"), ...byType("overlay")]
+  // Stacking: every overlay sits above every main-track clip, whatever their
+  // start times; within a type, tracks keep their order on the timeline.
+  const trackOrder = new Map(tracks.map((t, i) => [t.id, i]));
+  const stacked = (type: string) => byType(type)
     .filter((c) => c.source_asset_id)
-    .sort((a, b) => a.start_time - b.start_time);
+    .sort((a, b) => (trackOrder.get(a.track_id)! - trackOrder.get(b.track_id)!) || a.start_time - b.start_time);
+  const visualClips = [...stacked("video"), ...stacked("overlay")];
   const textClips = byType("text").sort((a, b) => a.start_time - b.start_time);
   const subtitleClips = byType("subtitle").sort((a, b) => a.start_time - b.start_time);
   const transitionClips = byType("transition");
-  const audioClips = [...byType("voice"), ...byType("music"), ...byType("sfx")].filter((c) => c.source_asset_id);
+  const fx = await loadTimelineFx();
+  const audioClips = [...byType("voice"), ...byType("music"), ...byType("sfx"), ...visualClips.filter((c) => fx.soundOn(c, byType("voice").length > 0))].filter((c) => c.source_asset_id);
 
   report("Ghép video/overlay/text", 10);
   const silentVideoPath = join(outputDir, "timeline-silent.mp4");
-  await renderVisualComposite(visualClips, textClips, transitionClips, width, height, durationSec, silentVideoPath, resolveAssetPath, new Set(byType("overlay").map((c) => c.id)));
+  const ass = textClips.length || subtitleClips.length
+    ? buildTimelineAss(fx, textClips, subtitleClips, tracks.find((t) => t.track_type === "subtitle" && !t.muted), width, height, RENDER_FPS)
+    : "";
+  await renderVisualComposite(visualClips, transitionClips, width, height, durationSec, silentVideoPath, resolve(outputDir), ass, resolveAssetPath, new Set(byType("overlay").map((c) => c.id)));
 
   report("Trộn voice/nhạc/SFX", 55);
   const audioPath = join(outputDir, "voice.mp3");
@@ -127,168 +127,101 @@ export async function renderProjectTimeline(
 
   report("Ghép video + audio + subtitle", 90);
   const videoPath = join(outputDir, "video.mp4");
-  const subtitleTrack = tracks.find((t) => t.track_type === "subtitle");
-  await muxAudioOntoVideo(
-    silentVideoPath,
-    audioPath,
-    videoPath,
-    subtitlePath ?? undefined,
-    aspect,
-    subtitlePath && subtitleTrack
-      ? {
-          fontFamily: subtitleTrack.sub_font_family,
-          fontSizePx: subtitleTrack.sub_font_size,
-          color: subtitleTrack.sub_color,
-          bgColor: subtitleTrack.sub_bg_color,
-          strokeWidth: subtitleTrack.sub_stroke_width,
-          strokeColor: subtitleTrack.sub_stroke_color,
-        }
-      : undefined,
-  );
+  // Text and subtitles are already in the picture, so the video is copied.
+  await muxAudioOntoVideo(silentVideoPath, audioPath, videoPath, undefined, aspect);
 
   report("Hoàn tất", 100);
   return { outputDir, videoPath, audioPath, subtitlePath, durationSec };
 }
 
-const ANIM_FADE_SEC = 0.5;
-const TRANSITION_FADE_SEC = 0.5;
-
-/**
- * A transition clip only marks a moment in time (it has no source of its
- * own). We turn it into a real effect on the neighbouring visual clips,
- * by preset (stored in the transition clip's text_content):
- *  - fade: alpha dissolve on both sides (slide/blur also land here as a
- *    fallback for the parts ffmpeg cannot animate per-frame)
- *  - flash: both sides fade through white (a colour fade, not alpha)
- *  - zoom: the incoming clip also scales 115% -> 100% over the window
- *  - slide: the incoming clip also slides in from the right
- *  - spin: the incoming clip also rotates from -0.6 rad to 0
- * Blur has no per-frame sigma in ffmpeg, so it stays a dissolve.
- */
-function computeTransitionEffects(
-  visualClips: TimelineClipRecord[],
-  transitionClips: TimelineClipRecord[],
-): {
-  fadeIn: Map<string, number>;
-  fadeOut: Map<string, number>;
-  whiteIn: Set<string>;
-  whiteOut: Set<string>;
-  zoomIn: Set<string>;
-  slideIn: Set<string>;
-  spinIn: Set<string>;
-} {
-  const fadeIn = new Map<string, number>();
-  const fadeOut = new Map<string, number>();
-  const whiteIn = new Set<string>();
-  const whiteOut = new Set<string>();
-  const zoomIn = new Set<string>();
-  const slideIn = new Set<string>();
-  const spinIn = new Set<string>();
-  for (const t of transitionClips) {
-    let bestOut: TimelineClipRecord | null = null;
-    let bestOutDelta = Infinity;
-    let bestIn: TimelineClipRecord | null = null;
-    let bestInDelta = Infinity;
-    for (const clip of visualClips) {
-      const endDelta = Math.abs(clip.start_time + clip.duration - t.start_time);
-      if (endDelta <= 1.0 && endDelta < bestOutDelta) {
-        bestOut = clip;
-        bestOutDelta = endDelta;
-      }
-      const startDelta = Math.abs(clip.start_time - t.start_time);
-      if (startDelta <= 1.0 && startDelta < bestInDelta) {
-        bestIn = clip;
-        bestInDelta = startDelta;
-      }
-    }
-    if (!bestOut && !bestIn) continue;
-    if (bestOut) fadeOut.set(bestOut.id, TRANSITION_FADE_SEC);
-    if (bestIn) fadeIn.set(bestIn.id, TRANSITION_FADE_SEC);
-    const preset = (t.text_content || "fade").toLowerCase();
-    if (preset === "flash") {
-      if (bestOut) whiteOut.add(bestOut.id);
-      if (bestIn) whiteIn.add(bestIn.id);
-    } else if (preset === "zoom" && bestIn) {
-      zoomIn.add(bestIn.id);
-    } else if (preset === "slide" && bestIn) {
-      slideIn.add(bestIn.id);
-    } else if (preset === "spin" && bestIn) {
-      spinIn.add(bestIn.id);
-    }
-  }
-  return { fadeIn, fadeOut, whiteIn, whiteOut, zoomIn, slideIn, spinIn };
+/** Piecewise-linear ffmpeg expression (variable t = timeline seconds) for one
+ *  value of one motion part; null when the part never touches that value. */
+function partExpr(part: MotionPart, key: keyof ClipState, neutral: number, at: (p: MotionPart, t: number) => Partial<ClipState>): string | null {
+  const span = part.kind === "loop" ? part.sec : part.b - part.a;
+  const steps = part.lin ? 1 : part.kind === "loop" ? 24 : Math.min(24, Math.max(8, Math.ceil(span * 20)));
+  // The last sample of a loop is its end, not its wrapped-around start.
+  const values = Array.from({ length: steps + 1 }, (_, i) => (part.kind === "loop" ? part.f(i / steps) : at(part, part.a + (span * i) / steps))[key] ?? neutral);
+  if (values.every((v) => Math.abs(v - neutral) < 1e-5)) return null;
+  const n = (v: number) => String(Math.round(v * 1e5) / 1e5);
+  const clock = part.kind === "loop" ? `mod(t-${n(part.a)},${n(span)})` : `clip(t-${n(part.a)},0,${n(span)})`;
+  const step = span / steps;
+  const segments = values.slice(0, -1).map((v, i) => {
+    const slope = (values[i + 1] - v) / step;
+    const body = `(${n(v)}+(${n(slope)})*(${clock}-${n(i * step)}))`;
+    const open = i === 0 ? "" : `gte(${clock},${n(i * step)})*`;
+    const shut = i === steps - 1 ? "" : `lt(${clock},${n((i + 1) * step)})*`;
+    return `${open}${shut}${body}`;
+  });
+  return `(${segments.join("+")})`;
 }
 
 async function renderVisualComposite(
   visualClips: TimelineClipRecord[],
-  textClips: TimelineClipRecord[],
   transitionClips: TimelineClipRecord[],
   width: number,
   height: number,
   durationSec: number,
   outPath: string,
+  workDir: string,
+  ass: string,
   resolveAssetPath: ResolveAssetPath,
   overlayClipIds: Set<string> = new Set(),
 ): Promise<void> {
+  const tl = await loadTimelineFx();
+  // Sizes in timeline-fx.js are for a short side of 1080.
+  const unit = Math.min(width, height) / 1080;
   const ffArgs: string[] = ["-y", "-f", "lavfi", "-i", `color=c=black:s=${width}x${height}:d=${durationSec.toFixed(3)}:r=${RENDER_FPS}`];
   const filterParts: string[] = [];
   let base = "[0:v]";
   let inputIdx = 1;
-  const fx = computeTransitionEffects(visualClips, transitionClips);
+  const transitions = tl.pairTransitions(visualClips, transitionClips);
+  const luts = new Map<string, string>();
+  const lutFile = async (stages: Parameters<typeof tl.applyColor>[0]) => {
+    const key = JSON.stringify(stages);
+    const known = luts.get(key);
+    if (known) return known;
+    const size = 33;
+    const rows: string[] = [`LUT_3D_SIZE ${size}`];
+    for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+      rows.push(tl.applyColor(stages, r / (size - 1), g / (size - 1), b / (size - 1)).map((v) => v.toFixed(5)).join(" "));
+    }
+    const name = `timeline-color-${luts.size}.cube`;
+    await writeFile(join(workDir, name), `${rows.join("\n")}\n`, "utf8");
+    luts.set(key, name);
+    return name;
+  };
 
   for (const clip of visualClips) {
     const asset = clip.source_asset_id ? getAsset(clip.source_asset_id) : undefined;
     if (!asset || (asset.type !== "video" && asset.type !== "image")) continue;
-    const localPath = await resolveAssetPath(asset);
+    const localPath = resolve(await resolveAssetPath(asset));
     const idx = inputIdx++;
-    if (asset.type === "image" && !localPath.toLowerCase().endsWith(".gif")) {
-      ffArgs.push("-loop", "1", "-i", localPath);
-    } else if (asset.type === "image") {
-      // GIF: the demuxer rejects -loop but loops the animation natively.
-      ffArgs.push("-i", localPath);
-    } else {
-      ffArgs.push("-i", localPath);
-    }
+    const isGif = asset.type === "image" && localPath.toLowerCase().endsWith(".gif");
+    if (isGif) ffArgs.push("-ignore_loop", "0", "-i", localPath);
+    else if (asset.type === "image") ffArgs.push("-loop", "1", "-framerate", String(RENDER_FPS), "-i", localPath);
+    else ffArgs.push("-i", localPath);
+
     const label = `v${idx}`;
+    const x = tl.extra(clip);
+    const look = tl.look(clip);
+    const parts = tl.parts(clip, { W: width, H: height, transitions });
+    const held = tl.heldFor(clip, transitions);
+    const start = clip.start_time;
+    const stop = start + clip.duration + held;
+    const startExpr = start.toFixed(3);
     const speed = clampSpeed(Number(clip.speed) || 1);
     const trimIn = Math.max(0, Number(clip.trim_in) || 0);
-    const scale = Math.max(0.05, Number(clip.scale) || 100) / 100;
-    const basePct = Math.round(scale * 100);
-    const opacity = Math.min(1, Math.max(0, Number(clip.opacity ?? 100) / 100));
-    const scaledW = Math.max(2, Math.round(width * scale));
-    const scaledH = Math.max(2, Math.round(height * scale));
-    const startExpr = clip.start_time.toFixed(3);
-    const endTimeNum = clip.start_time + clip.duration;
-    const endTime = endTimeNum.toFixed(3);
-    const durExpr = clip.duration.toFixed(3);
-    const halfDur = clip.duration / 2;
     const sourceSpan = clip.duration * speed;
-    const progress = `min(1,max(0,(t-${startExpr})/${durExpr}))`;
+    const expr = (key: keyof ClipState, neutral: number) => parts.map((p) => partExpr(p, key, neutral, tl.partAt)).filter((v): v is string => v !== null);
+    const sum = (key: keyof ClipState) => expr(key, 0);
 
-    // Colour grade — applied while the stream is still YUV (eq and
-    // colortemperature would destroy the alpha channel after format=rgba).
-    const eqParts: string[] = [];
-    const bVal = (Number(clip.brightness ?? 100) - 100) / 100;
-    const cVal = Number(clip.contrast ?? 100) / 100;
-    const sVal = Number(clip.saturation ?? 100) / 100;
-    if (bVal !== 0 || cVal !== 1 || sVal !== 1) {
-      eqParts.push(`eq=brightness=${bVal.toFixed(3)}:contrast=${cVal.toFixed(3)}:saturation=${sVal.toFixed(3)}`);
-    }
-    const tempVal = Number(clip.temperature ?? 0) || 0;
-    if (tempVal !== 0) eqParts.push(`colortemperature=temperature=${Math.round(6500 + tempVal * 30)}`);
-    const colorSteps = eqParts.length ? `,${eqParts.join(",")}` : "";
-    const flipStep = clip.flip === "h" ? ",hflip" : clip.flip === "v" ? ",vflip" : clip.flip === "hv" ? ",hflip,vflip" : "";
-    const fxSteps =
-      clip.fx_effect === "vignette" ? ",vignette=angle=0.55"
-      : clip.fx_effect === "grain" ? ",noise=alls=16:allf=t+u"
-      : clip.fx_effect === "glitch" ? ",format=rgb24,rgbashift=rh=10:bh=-10"
-      : clip.fx_effect === "pixelize" ? ",pixelize=width=26:height=26"
-      : "";
+    // ---- time ----
     // Speed ramps use the exact integral of an exponential speed curve so
     // the rendered segment still fills the clip's timeline slot precisely.
     const RAMP_K = 1.1;
+    const ramp = (clip.speed_mode === "ramp-up" || clip.speed_mode === "ramp-down") && asset.type !== "image";
     let setptsExpr = `(PTS-STARTPTS)/${speed}`;
-    if ((clip.speed_mode === "ramp-up" || clip.speed_mode === "ramp-down") && asset.type !== "image") {
+    if (ramp) {
       const sLow = (speed * (1 - Math.exp(-RAMP_K))) / RAMP_K;
       const sHigh = (speed * (Math.exp(RAMP_K) - 1)) / RAMP_K;
       setptsExpr =
@@ -296,191 +229,198 @@ async function renderVisualComposite(
           ? `((${sourceSpan.toFixed(3)}/TB/(${sLow.toFixed(4)}*${RAMP_K}))*(1-exp(-${RAMP_K}*(PTS-STARTPTS)/(${sourceSpan.toFixed(3)}/TB))))`
           : `((${sourceSpan.toFixed(3)}/TB/(${sHigh.toFixed(4)}*${RAMP_K}))*(exp(${RAMP_K}*(PTS-STARTPTS)/(${sourceSpan.toFixed(3)}/TB))-1))`;
     }
-    // Reverse buffers the whole trimmed segment in memory — cap it.
-    const reverseStepV = clip.reverse && asset.type === "video" && sourceSpan <= 60 ? ",reverse" : "";
-    const freezeActive = Boolean(clip.freeze) && asset.type !== "image";
-    const mainTrim = freezeActive
-      ? `trim=${trimIn.toFixed(3)}:${(trimIn + 0.04).toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB,fps=30,tpad=stop_mode=clone:stop_duration=${clip.duration.toFixed(3)}`
-      : `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${reverseStepV},setpts=${setptsExpr}+${startExpr}/TB`;
+    // Reverse buffers the whole trimmed segment in memory, so it is capped.
+    const reversed = Boolean(clip.reverse) && asset.type === "video" && sourceSpan <= 60;
+    const freeze = Boolean(clip.freeze) && asset.type !== "image";
+    // Held under the next clip during a transition: keep playing the source
+    // when it goes on, and repeat the last frame when it does not.
+    const tail = held > 0 ? `,tpad=stop_mode=clone:stop_duration=${(held + 0.1).toFixed(3)}` : "";
+    const extraSpan = held > 0 && !reversed && !ramp ? held * speed : 0;
+    let timing: string;
+    if (asset.type === "image") timing = `trim=duration=${(clip.duration + held).toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB,fps=${RENDER_FPS}`;
+    else if (freeze) timing = `trim=${trimIn.toFixed(3)}:${(trimIn + 0.04).toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB,fps=${RENDER_FPS},tpad=stop_mode=clone:stop_duration=${(clip.duration + held).toFixed(3)}`;
+    else timing = `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan + extraSpan).toFixed(3)}${reversed ? ",reverse" : ""},setpts=${setptsExpr}+${startExpr}/TB,fps=${RENDER_FPS}${tail}`;
 
-    // Fades: the clip's own animation + its fade_in/fade_out fields + any
-    // transition fade. A white (flash) transition replaces the alpha fade
-    // on that side with a colour fade applied before the rgba conversion.
-    const isWhiteIn = fx.whiteIn.has(clip.id);
-    const isWhiteOut = fx.whiteOut.has(clip.id);
-    const fadeInDur = isWhiteIn ? 0 : Math.min(halfDur, Math.max(
-      clip.animation === "fade-in" ? ANIM_FADE_SEC : 0,
-      fx.fadeIn.get(clip.id) || 0,
-      Math.max(0, Number(clip.fade_in) || 0),
-    ));
-    const fadeOutDur = isWhiteOut ? 0 : Math.min(halfDur, Math.max(
-      clip.animation === "fade-out" ? ANIM_FADE_SEC : 0,
-      fx.fadeOut.get(clip.id) || 0,
-      Math.max(0, Number(clip.fade_out) || 0),
-    ));
-    const fadeSteps = [
-      fadeInDur > 0 ? `fade=t=in:st=${startExpr}:d=${fadeInDur.toFixed(3)}:alpha=1` : "",
-      fadeOutDur > 0 ? `fade=t=out:st=${(endTimeNum - fadeOutDur).toFixed(3)}:d=${fadeOutDur.toFixed(3)}:alpha=1` : "",
-    ].filter(Boolean).map((f) => `,${f}`).join("");
-    const whiteSteps = [
-      isWhiteIn ? `fade=t=in:st=${startExpr}:d=${TRANSITION_FADE_SEC.toFixed(3)}:color=white` : "",
-      isWhiteOut ? `fade=t=out:st=${(endTimeNum - TRANSITION_FADE_SEC).toFixed(3)}:d=${TRANSITION_FADE_SEC.toFixed(3)}:color=white` : "",
-    ].filter(Boolean).map((f) => `,${f}`).join("");
-
-    // Animated scale: 2-point keyframes win, then the enter animations
-    // that change size, then a Zoom transition on this (incoming) clip.
-    // scale eval=frame expressions read the frame timestamp `t`; this
-    // chain shifts timestamps to global timeline time before scaling
-    // (verified against ffmpeg 8), so `t` below is timeline time.
-    const kfScaleFrom = clip.kf_scale_from != null ? Number(clip.kf_scale_from) : null;
-    const kfScaleTo = clip.kf_scale_to != null ? Number(clip.kf_scale_to) : null;
-    const hasKf = kfScaleFrom != null || kfScaleTo != null
-      || clip.kf_x_from != null || clip.kf_x_to != null || clip.kf_y_from != null || clip.kf_y_to != null;
-    let scalePctExpr: string | null = null;
-    if (kfScaleFrom != null || kfScaleTo != null) {
-      const from = kfScaleFrom ?? basePct;
-      const to = kfScaleTo ?? basePct;
-      scalePctExpr = `${from}+(${to}-${from})*${progress}`;
-    } else if (clip.animation === "zoom-in") {
-      scalePctExpr = `${basePct}+${Math.round(basePct * 0.3)}*${progress}`;
-    } else if (clip.animation === "ken-burns") {
-      scalePctExpr = `${basePct}+${Math.round(basePct * 0.18)}*${progress}`;
-    } else if (clip.animation === "pulse") {
-      scalePctExpr = `${basePct}*(1+0.05*sin(6.2832*(t-${startExpr})/0.900))`;
-    } else if (fx.zoomIn.has(clip.id)) {
-      scalePctExpr = `${basePct}*(1.15-0.15*min(1,max(0,(t-${startExpr})/${TRANSITION_FADE_SEC.toFixed(3)})))`;
-    }
-    const scaleFilter = scalePctExpr
-      ? `scale=w='${width}*(${scalePctExpr})/100':h='${height}*(${scalePctExpr})/100':eval=frame:force_original_aspect_ratio=decrease`
-      : `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=decrease`;
-
-    // Rotation is applied within the clip's own scaled box (matching the
-    // editor preview's convention). It is skipped while the scale is
-    // animated — the rotate box is fixed-size and would no longer match
-    // the animated frame. A Spin transition replaces it with an animated
-    // angle on clips that have no static rotation of their own.
-    const rotationDeg = Number(clip.rotation) || 0;
-    let rotateStep = "";
-    if (!scalePctExpr && fx.spinIn.has(clip.id) && rotationDeg === 0) {
-      rotateStep = `,rotate='(1-min(1,max(0,(t-${startExpr})/${TRANSITION_FADE_SEC.toFixed(3)})))*-0.6':ow=${scaledW}:oh=${scaledH}:c=black@0`;
-    } else if (!scalePctExpr && rotationDeg !== 0) {
-      rotateStep = `,rotate=${(rotationDeg * Math.PI / 180).toFixed(6)}:ow=${scaledW}:oh=${scaledH}:c=black@0`;
+    const chain: string[] = [timing];
+    const crop = x.crop;
+    if (crop && (crop.l || crop.r || crop.t || crop.b)) {
+      const f = (v: number | undefined) => Math.min(90, Math.max(0, Number(v) || 0)) / 100;
+      const w = Math.max(0.05, 1 - f(crop.l) - f(crop.r)), h = Math.max(0.05, 1 - f(crop.t) - f(crop.b));
+      chain.push(`crop=iw*${w.toFixed(4)}:ih*${h.toFixed(4)}:iw*${f(crop.l).toFixed(4)}:ih*${f(crop.t).toFixed(4)}`);
     }
 
-    // Position: keyframes win, then enter animations, then static.
+    // ---- size: fit once at the largest size the clip reaches, then animate ----
+    const staticScale = Math.max(0.05, Number(clip.scale) || 100) / 100;
+    const scaleExprs = expr("s", 1);
+    let peak = 1;
+    if (scaleExprs.length) {
+      for (let t = start; t <= stop + 1e-6; t += 1 / 15) peak = Math.max(peak, tl.stateAt(parts, t).s);
+      peak = Math.min(3, peak);
+    }
+    const boxW = Math.max(2, Math.round(width * staticScale * peak));
+    const boxH = Math.max(2, Math.round(height * staticScale * peak));
+    const px = unit * staticScale * peak;
+    chain.push(x.fitCover === 1
+      ? `scale=${boxW}:${boxH}:force_original_aspect_ratio=increase,crop=${boxW}:${boxH}`
+      : `scale=${boxW}:${boxH}:force_original_aspect_ratio=decrease`, "setsar=1");
+
+    // ---- green screen, before any colour change moves the key colour ----
+    const key = tl.keyOf(x);
+    if (key) chain.push(`format=yuva444p,chromakey=color=0x${key.hex}:similarity=${key.sim.toFixed(4)}:blend=${key.soft.toFixed(4)}`);
+
+    // ---- look ----
+    const colour = look.stages.length ? `,lut3d=file=${await lutFile(look.stages)}` : "";
+    if (look.mirror) {
+      const h = look.mirror === "h";
+      chain.push(`format=rgba,${h ? "crop=iw/2:ih:0:0" : "crop=iw:ih/2:0:0"},split[m${idx}a][m${idx}b];[m${idx}b]${h ? "hflip" : "vflip"}[m${idx}c];[m${idx}a][m${idx}c]${h ? "hstack" : "vstack"}`);
+    }
+    if (look.pixel) chain.push(`pixelize=width=${Math.max(2, Math.round(look.pixel * px))}:height=${Math.max(2, Math.round(look.pixel * px))}`);
+    chain.push(`format=rgba${colour}`);
+    if (look.blur) chain.push(`gblur=sigma=${(look.blur * px).toFixed(2)}`);
+    if (look.sharp) chain.push(`unsharp=5:5:${Math.min(3, look.sharp).toFixed(2)}:5:5:0,format=rgba`);
+    if (look.glow) {
+      chain.push(`format=gbrap,split[g${idx}a][g${idx}b];[g${idx}b]gblur=sigma=${(16 * px).toFixed(2)}[g${idx}c];[g${idx}c][g${idx}a]blend=all_mode=screen:all_opacity=${look.glow.toFixed(3)}:c3_mode=normal:c3_opacity=0,format=rgba`);
+    }
+    if (look.split) chain.push(`rgbashift=rh=${Math.round(look.split * px)}:bh=${-Math.round(look.split * px)}`);
+    if (look.grain) chain.push(`format=gbrap,noise=c0s=${look.grain}:c0f=t+u:c1s=${look.grain}:c1f=t+u:c2s=${look.grain}:c2f=t+u,format=rgba`);
+    if (look.scan) {
+      const gap = Math.max(3, Math.round(6 * px));
+      chain.push(`drawgrid=x=-10:y=0:w=iw*2:h=${gap}:t=${Math.max(1, Math.round(gap / 2.5))}:c=black@${look.scan.toFixed(3)}`);
+    }
+    if (look.bars) {
+      const bar = `ih*${look.bars.toFixed(4)}`;
+      chain.push(`drawbox=x=0:y=0:w=iw:h=${bar}:c=black:t=fill,drawbox=x=0:y=ih-${bar}:w=iw:h=${bar}:c=black:t=fill`);
+    }
+    if (look.vig) {
+      // vignette has no alpha format, so the alpha is carried round it.
+      chain.push(`split[n${idx}a][n${idx}b];[n${idx}a]alphaextract[n${idx}c];[n${idx}b]format=rgb24,vignette=angle=${look.vig.toFixed(3)}[n${idx}d];[n${idx}d][n${idx}c]alphamerge,format=rgba`);
+    }
+    if (x.mask?.id) {
+      // The mask is drawn at the clip's own proportions, then stretched to the
+      // exact size the clip has here and multiplied into its alpha.
+      const size = await frameSize(localPath);
+      const cw = size[0] * Math.max(0.05, 1 - ((crop?.l ?? 0) + (crop?.r ?? 0)) / 100), ch = size[1] * Math.max(0.05, 1 - ((crop?.t ?? 0) + (crop?.b ?? 0)) / 100);
+      const [aw, ah] = x.fitCover === 1 ? [width, height] : [cw, ch];
+      const k = 720 / Math.max(aw, ah), mw = Math.max(2, Math.round(aw * k)), mh = Math.max(2, Math.round(ah * k));
+      const pixels = tl.maskPixels(x.mask, mw, mh);
+      if (pixels) {
+        const file = `timeline-mask-${idx}.pgm`;
+        await writeFile(join(workDir, file), Buffer.concat([Buffer.from(`P5\n${mw} ${mh}\n255\n`, "latin1"), Buffer.from(pixels)]));
+        filterParts.push(`movie=${file},format=gray[mk${idx}]`);
+        chain.push(`split[ma${idx}][mb${idx}];[mk${idx}][mb${idx}]scale2ref[mr${idx}][mc${idx}];[mc${idx}]alphaextract,format=gray[md${idx}];[md${idx}][mr${idx}]blend=all_mode=multiply:eof_action=repeat,format=gray[me${idx}];[ma${idx}][me${idx}]alphamerge,format=rgba`);
+      }
+    }
+    const flip = clip.flip === "h" ? "hflip" : clip.flip === "v" ? "vflip" : clip.flip === "hv" ? "hflip,vflip" : "";
+    if (flip) chain.push(flip);
+
+    // ---- animated blur and opacity: one command per frame while they move ----
+    const opacity = Math.min(1, Math.max(0, Number(clip.opacity ?? 100) / 100));
+    const watch = (key: "o" | "b") => parts.filter((p) => partExpr(p, key, key === "o" ? 1 : 0, tl.partAt) !== null);
+    const fadeParts = watch("o"), blurParts = watch("b");
+    const touched = (list: MotionPart[], t: number) => list.some((p) => p.kind === "loop" || (t >= p.a - 0.05 && t <= p.b + 0.07));
+    const motionFile = `timeline-motion-${idx}.txt`;
+    const commands: string[] = [];
+    for (let f = Math.ceil(start * RENDER_FPS - 1e-6); (fadeParts.length || blurParts.length) && f <= Math.ceil(stop * RENDER_FPS); f++) {
+      const t = f / RENDER_FPS;
+      const s = tl.stateAt(parts, t);
+      const at = Math.max(0, t - 0.01).toFixed(3);
+      if (touched(fadeParts, t)) commands.push(`${at} colorchannelmixer@o${idx} aa ${(opacity * s.o).toFixed(4)};`);
+      if (touched(blurParts, t)) commands.push(`${at} gblur@b${idx} sigma ${Math.max(0.1, s.b * px).toFixed(2)};`);
+    }
+    if (commands.length) {
+      await writeFile(join(workDir, motionFile), `${commands.join("\n")}\n`, "utf8");
+      chain.push(`sendcmd=f=${motionFile}`);
+    }
+    if (blurParts.length) {
+      const when = blurParts.map((p) => (p.kind === "loop" ? "1" : `between(t,${p.a.toFixed(3)},${p.b.toFixed(3)})`)).join("+");
+      chain.push(`gblur@b${idx}=sigma=0.1:enable='${when}'`);
+    }
+    const firstOpacity = (opacity * tl.stateAt(parts, start).o).toFixed(4);
+    const opacityStep = opacity < 1 || fadeParts.length ? `colorchannelmixer@o${idx}=aa=${firstOpacity}` : "";
+    if (opacityStep) chain.push(opacityStep);
+
+    // ---- rotation (the box grows so corners are not cut), then animated size ----
+    const turn = Number(clip.rotation) || 0;
+    const turnExprs = sum("r");
+    if (turn !== 0 || turnExprs.length) {
+      chain.push(`rotate=a='(${[String(turn), ...turnExprs].join("+")})*PI/180':ow='hypot(iw,ih)':oh='hypot(iw,ih)':c=black@0`);
+    }
+    if (scaleExprs.length) {
+      const mult = `(${scaleExprs.join("*")})/${peak.toFixed(4)}`;
+      chain.push(`scale=w='max(2,iw*${mult})':h='max(2,ih*${mult})':eval=frame`);
+    }
+
+    // ---- place it ----
     const posX = Math.round(Number(clip.pos_x) || 0);
     const posY = Math.round(Number(clip.pos_y) || 0);
-    let xExpr = `(W-w)/2+${posX}`;
-    let yExpr = `(H-h)/2+${posY}`;
-    const slideDur = Math.min(halfDur, ANIM_FADE_SEC);
-    const slideWin = `if(lt(t-${startExpr},${slideDur.toFixed(3)}),(1-(t-${startExpr})/${slideDur.toFixed(3)})*60,0)`;
-    if (hasKf) {
-      const xFrom = clip.kf_x_from != null ? Math.round(Number(clip.kf_x_from)) : posX;
-      const xTo = clip.kf_x_to != null ? Math.round(Number(clip.kf_x_to)) : posX;
-      const yFrom = clip.kf_y_from != null ? Math.round(Number(clip.kf_y_from)) : posY;
-      const yTo = clip.kf_y_to != null ? Math.round(Number(clip.kf_y_to)) : posY;
-      xExpr = `(W-w)/2+${xFrom}+(${xTo}-${xFrom})*${progress}`;
-      yExpr = `(H-h)/2+${yFrom}+(${yTo}-${yFrom})*${progress}`;
-    } else if (clip.animation === "slide-up") {
-      yExpr = `(H-h)/2+${posY}+${slideWin}`;
-    } else if (clip.animation === "slide-down") {
-      yExpr = `(H-h)/2+${posY}-${slideWin}`;
-    } else if (clip.animation === "slide-left") {
-      xExpr = `(W-w)/2+${posX}+${slideWin}`;
-    } else if (clip.animation === "slide-right") {
-      xExpr = `(W-w)/2+${posX}-${slideWin}`;
-    } else if (clip.animation === "ken-burns") {
-      xExpr = `(W-w)/2+${posX}+30*${progress}`;
-    } else if (clip.animation === "shake") {
-      xExpr = `(W-w)/2+${posX}+6*sin(39.8*(t-${startExpr}))+4*sin(27.3*(t-${startExpr}))`;
-      yExpr = `(H-h)/2+${posY}+5*cos(34.1*(t-${startExpr}))`;
-    }
-    if (!hasKf && fx.slideIn.has(clip.id)) {
-      xExpr += `+if(lt(t-${startExpr},${TRANSITION_FADE_SEC.toFixed(3)}),(1-(t-${startExpr})/${TRANSITION_FADE_SEC.toFixed(3)})*W,0)`;
-    }
+    const xExpr = [`(W-w)/2+${posX}`, ...sum("x").map((e) => `W*${e}`)].join("+");
+    const yExpr = [`(H-h)/2+${posY}`, ...sum("y").map((e) => `H*${e}`)].join("+");
+    const enable = `enable='between(t,${startExpr},${(stop - 0.001).toFixed(3)})'`;
 
-    // Optional blurred background fill: the same source, scaled to cover
-    // the canvas and blurred, sits behind the fitted foreground clip so
-    // mismatched aspect ratios fill the frame CapCut-style.
+    // Blurred copy of the same source behind a clip that does not fill the frame.
     let head = `[${idx}:v]`;
     if (clip.bg_blur) {
-      const bgLabel = `bg${idx}`;
       filterParts.push(`[${idx}:v]split=2[rawF${idx}][rawB${idx}]`);
       head = `[rawF${idx}]`;
-      const bgTrim = asset.type === "image"
-        ? `trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB`
-        : `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${reverseStepV},setpts=(PTS-STARTPTS)/${speed}+${startExpr}/TB`;
+      const fadeBg = opacityStep ? `${commands.length ? `,sendcmd=f=${motionFile}` : ""},${opacityStep}` : "";
       filterParts.push(
-        `[rawB${idx}]${bgTrim}${colorSteps},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},gblur=sigma=32,setsar=1,format=rgba${fadeSteps}[${bgLabel}]`,
+        `[rawB${idx}]${timing},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,format=rgba${colour},gblur=sigma=${(32 * unit).toFixed(1)}${fadeBg}[bg${idx}]`,
       );
-      const bgNext = `ovbg${idx}`;
-      filterParts.push(`${base}[${bgLabel}]overlay=0:0:enable='between(t,${startExpr},${endTime})'[${bgNext}]`);
-      base = `[${bgNext}]`;
+      filterParts.push(`${base}[bg${idx}]overlay=0:0:${enable}[ovbg${idx}]`);
+      base = `[ovbg${idx}]`;
     }
-
-    if (asset.type === "image") {
-      filterParts.push(
-        `${head}trim=duration=${clip.duration.toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB${colorSteps},${scaleFilter},setsar=1${flipStep}${fxSteps}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
-      );
-    } else {
-      filterParts.push(
-        `${head}${mainTrim}${colorSteps},${scaleFilter},setsar=1${flipStep}${fxSteps}${whiteSteps},format=rgba,colorchannelmixer=aa=${opacity}${rotateStep}${fadeSteps}[${label}]`,
-      );
-    }
+    filterParts.push(`${head}${chain.join(",")}[${label}]`);
 
     const nextLabel = `ov${idx}`;
+    const wipeX = sum("wx"), wipeY = sum("wy");
     const blendMode = overlayClipIds.has(clip.id) ? clip.blend_mode || "normal" : "normal";
     if (blendMode !== "normal") {
-      // Blend modes (CapCut's overlay blending): the clip is first composited
-      // over a NEUTRAL canvas (black for screen/add/lighten/difference, white
-      // for multiply/darken, 50% gray for overlay/softlight/hardlight), where
-      // the blend is the identity — so outside the clip's window the base
-      // passes through unchanged, and inside it the pixels blend for real.
+      // Blend modes: the clip is first composited over a NEUTRAL canvas (black
+      // for screen/add/lighten/difference, white for multiply/darken, 50% gray
+      // for overlay/softlight/hardlight), where the blend changes nothing, so
+      // outside the clip's window the base passes through as it is.
       const neutral = blendMode === "multiply" || blendMode === "darken" ? "white" : blendMode === "overlay" || blendMode === "softlight" || blendMode === "hardlight" ? "0x808080" : "black";
       filterParts.push(`color=c=${neutral}:s=${width}x${height}:r=${RENDER_FPS}:d=${durationSec.toFixed(3)},format=rgba[neut${idx}]`);
-      filterParts.push(`[neut${idx}][${label}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${startExpr},${endTime})'[nlay${idx}]`);
-      filterParts.push(`[nlay${idx}]format=rgb24[nlayf${idx}]`);
-      filterParts.push(`${base}format=rgb24[bb${idx}]`);
-      filterParts.push(`[bb${idx}][nlayf${idx}]blend=all_mode=${blendMode}:shortest=1,format=rgb24[${nextLabel}]`);
+      filterParts.push(`[neut${idx}][${label}]overlay=x='${xExpr}':y='${yExpr}':${enable}[nlay${idx}]`);
+      filterParts.push(`[nlay${idx}]format=gbrp[nlayf${idx}]`);
+      filterParts.push(`${base}format=gbrp[bb${idx}]`);
+      filterParts.push(`[bb${idx}][nlayf${idx}]blend=all_mode=${blendMode}:shortest=1[${nextLabel}]`);
+    } else if (wipeX.length || wipeY.length) {
+      // Wipe: draw the clip in a see-through frame pushed one way and push
+      // the frame back the other way; its edge uncovers the clip.
+      const sx = wipeX.length ? `(W*(${wipeX.join("+")}))` : "0", sy = wipeY.length ? `(H*(${wipeY.join("+")}))` : "0";
+      filterParts.push(`color=c=black@0:s=${width}x${height}:r=${RENDER_FPS}:d=${durationSec.toFixed(3)},format=rgba[wp${idx}]`);
+      filterParts.push(`[wp${idx}][${label}]overlay=x='${xExpr}-${sx}':y='${yExpr}-${sy}':format=auto:${enable}[wq${idx}]`);
+      filterParts.push(`${base}[wq${idx}]overlay=x='${sx}':y='${sy}':${enable}[${nextLabel}]`);
     } else {
-      filterParts.push(`${base}[${label}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${startExpr},${endTime})'[${nextLabel}]`);
+      filterParts.push(`${base}[${label}]overlay=x='${xExpr}':y='${yExpr}':${enable}[${nextLabel}]`);
     }
     base = `[${nextLabel}]`;
   }
 
-  textClips.forEach((clip, i) => {
-    const text = escapeDrawtext(clip.text_content || clip.label);
-    if (!text) return;
-    const startExpr = clip.start_time.toFixed(3);
-    const endTime = (clip.start_time + clip.duration).toFixed(3);
-    const nextLabel = `txt${i}`;
-    const opacity = Math.min(1, Math.max(0, Number(clip.opacity ?? 100) / 100));
-    // drawtext evaluates alpha/x/y per frame, so text clips get the same
-    // fade/slide enter animations as visual clips. The background box
-    // keeps its constant alpha (drawtext has one alpha for text only).
-    const anim = clip.animation || "none";
-    const slideWinT = `if(lt(t-${startExpr},0.500),(1-(t-${startExpr})/0.500)*60,0)`;
-    let alphaStep = "";
-    if (anim === "fade-in") alphaStep = `:alpha='min(1,max(0,(t-${startExpr})/0.500))*${opacity}'`;
-    else if (anim === "fade-out") alphaStep = `:alpha='(1-min(1,max(0,(t-${(clip.start_time + clip.duration - 0.5).toFixed(3)})/0.500)))*${opacity}'`;
-    const xOff = anim === "slide-left" ? `+${slideWinT}` : anim === "slide-right" ? `-${slideWinT}` : "";
-    const yOff = anim === "slide-up" ? `+${slideWinT}` : anim === "slide-down" ? `-${slideWinT}` : "";
-    const fontColor = (clip.sub_color || "#ffffff").replace("#", "0x");
-    const fontSize = Math.max(10, Math.round((Number(clip.sub_font_size) || 18) * (height / 660)));
-    const strokeStep = Number(clip.sub_stroke_width) > 0
-      ? `:borderw=${Math.max(1, Math.round(Number(clip.sub_stroke_width) * (height / 660)))}:bordercolor=${(clip.sub_stroke_color || "#000000").replace("#", "0x")}`
-      : "";
-    filterParts.push(
-      `${base}drawtext=text='${text}':fontcolor=${fontColor}@${alphaStep ? 1 : opacity}:fontsize=${fontSize}:` +
-        `x=(w-text_w)/2+${Math.round(Number(clip.pos_x) || 0)}${xOff}:y=(h-text_h)/2+${Math.round(Number(clip.pos_y) || 0)}${yOff}:` +
-        `box=1:boxcolor=black@0.35:boxborderw=14${strokeStep}${alphaStep}:enable='between(t,${startExpr},${endTime})'[${nextLabel}]`,
-    );
-    base = `[${nextLabel}]`;
+  // "Through black" and "white flash": a colour that rises to full at the
+  // middle of the transition and falls again.
+  transitions.forEach((t, i) => {
+    if (!t.type.cover || !t.a || !t.b) return;
+    const half = (t.d / 2).toFixed(3);
+    filterParts.push(`color=c=${t.type.cover}:s=${width}x${height}:r=${RENDER_FPS}:d=${t.d.toFixed(3)},format=rgba,fade=t=in:st=0:d=${half}:alpha=1,fade=t=out:st=${half}:d=${half}:alpha=1,setpts=PTS+${t.at.toFixed(3)}/TB[cv${i}]`);
+    filterParts.push(`${base}[cv${i}]overlay=0:0:enable='between(t,${t.at.toFixed(3)},${(t.at + t.d).toFixed(3)})'[cw${i}]`);
+    base = `[cw${i}]`;
   });
 
-  filterParts.push(`${base}format=yuv420p[vout]`);
+  let last = "format=yuv420p";
+  if (ass) {
+    await writeFile(join(workDir, "timeline-text.ass"), ass, "utf8");
+    last = "ass=timeline-text.ass,format=yuv420p";
+  }
+  filterParts.push(`${base}${last}[vout]`);
+  const graph = filterParts.join(";\n");
+  // Windows refuses command lines over 32k characters; long timelines pass that.
+  if (graph.length > 12000) {
+    await writeFile(join(workDir, "timeline-filters.txt"), graph, "utf8");
+    ffArgs.push("-filter_complex_script", "timeline-filters.txt");
+  } else ffArgs.push("-filter_complex", graph);
   ffArgs.push(
-    "-filter_complex", filterParts.join(";"),
     "-map", "[vout]",
     "-an",
     "-c:v", "libx264",
@@ -488,9 +428,26 @@ async function renderVisualComposite(
     "-crf", "18",
     "-r", String(RENDER_FPS),
     "-t", durationSec.toFixed(3),
-    outPath,
+    resolve(outPath),
   );
-  await run(FFMPEG_BIN, ffArgs);
+  await run(FFMPEG_BIN, ffArgs, workDir);
+}
+
+/** Width and height of a picture or video as it is shown (phone videos are
+ *  often stored lying down with a rotation note). */
+function frameSize(path: string): Promise<[number, number]> {
+  return run(FFMPEG_BIN, ["-hide_banner", "-i", path]).then(() => "", (error: Error) => error.message).then((text) => {
+    const m = /Stream #.*Video:.*?[ ,](\d{2,5})x(\d{2,5})/.exec(text);
+    if (!m) return [1080, 1920] as [number, number];
+    const turned = /rotation of -?(90|270)/.test(text);
+    return (turned ? [Number(m[2]), Number(m[1])] : [Number(m[1]), Number(m[2])]) as [number, number];
+  });
+}
+
+/** ffmpeg lists the streams of an input (and exits with an error, as there is
+ *  no output): the quickest way to know whether a video has any sound. */
+function hasSound(path: string): Promise<boolean> {
+  return run(FFMPEG_BIN, ["-hide_banner", "-i", path]).then(() => false, (error: Error) => /Stream #.*Audio:/.test(error.message));
 }
 
 function voiceFxSteps(clip: TimelineClipRecord): string {
@@ -527,8 +484,9 @@ async function mixTimelineAudio(
 
   for (const clip of audioClips) {
     const asset = clip.source_asset_id ? getAsset(clip.source_asset_id) : undefined;
-    if (!asset || asset.type !== "audio") continue;
+    if (!asset || (asset.type !== "audio" && asset.type !== "video")) continue;
     const localPath = await resolveAssetPath(asset);
+    if (asset.type === "video" && !(await hasSound(localPath))) continue;
     ffArgs.push("-i", localPath);
     const speed = clampSpeed(Number(clip.speed) || 1);
     const trimIn = Math.max(0, Number(clip.trim_in) || 0);
@@ -550,7 +508,7 @@ async function mixTimelineAudio(
         : "";
     filterParts.push(
       `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS,atempo=${speed},${voiceFxSteps(clip)}` +
-        `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${volume}${rampStep}${audioFadeSteps}` +
+        `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volume}${rampStep}${audioFadeSteps}` +
         `${clip.denoise ? ",afftdn=nf=-25" : ""}${clip.normalize ? ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100" : ""}${eqSteps(clip)},adelay=${delayMs}|${delayMs}[${label}]`,
     );
     labels.push(`[${label}]`);

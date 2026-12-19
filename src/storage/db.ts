@@ -424,6 +424,9 @@ export interface TimelineClipRecord {
   blend_mode: string;
   sub_stroke_width: number;
   sub_stroke_color: string;
+  /** JSON of the newer look settings (filter, adjust, animations, crop, text
+   *  style...). Shape and meaning live in public/assets/timeline-fx.js. */
+  fx_json: string;
   created_at: string;
   updated_at: string;
 }
@@ -911,6 +914,7 @@ db.exec(`
     blend_mode TEXT NOT NULL DEFAULT 'normal',
     sub_stroke_width REAL NOT NULL DEFAULT 0,
     sub_stroke_color TEXT NOT NULL DEFAULT '#000000',
+    fx_json TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(track_id) REFERENCES timeline_tracks(id),
@@ -970,6 +974,7 @@ for (const statement of [
   "ALTER TABLE timeline_clips ADD COLUMN blend_mode TEXT NOT NULL DEFAULT 'normal'",
   "ALTER TABLE timeline_clips ADD COLUMN sub_stroke_width REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_clips ADD COLUMN sub_stroke_color TEXT NOT NULL DEFAULT '#000000'",
+  "ALTER TABLE timeline_clips ADD COLUMN fx_json TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_pos_x REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_pos_y REAL NOT NULL DEFAULT 0",
   "ALTER TABLE timeline_tracks ADD COLUMN sub_width_pct REAL NOT NULL DEFAULT 70",
@@ -1595,6 +1600,7 @@ async function initPostgresMirror() {
         blend_mode TEXT NOT NULL DEFAULT 'normal',
         sub_stroke_width DOUBLE PRECISION NOT NULL DEFAULT 0,
         sub_stroke_color TEXT NOT NULL DEFAULT '#000000',
+        fx_json TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
@@ -1897,6 +1903,7 @@ async function initPostgresMirror() {
     { label: "timeline_clips.blend_mode", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS blend_mode TEXT NOT NULL DEFAULT 'normal'` },
     { label: "timeline_clips.sub_stroke_width", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS sub_stroke_width DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_clips.sub_stroke_color", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS sub_stroke_color TEXT NOT NULL DEFAULT '#000000'` },
+    { label: "timeline_clips.fx_json", sql: `ALTER TABLE timeline_clips ADD COLUMN IF NOT EXISTS fx_json TEXT NOT NULL DEFAULT ''` },
     { label: "timeline_tracks.sub_pos_x", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_pos_x DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_pos_y", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_pos_y DOUBLE PRECISION NOT NULL DEFAULT 0` },
     { label: "timeline_tracks.sub_width_pct", sql: `ALTER TABLE timeline_tracks ADD COLUMN IF NOT EXISTS sub_width_pct DOUBLE PRECISION NOT NULL DEFAULT 70` },
@@ -5139,6 +5146,7 @@ export function createClip(data: {
     blend_mode: "normal",
     sub_stroke_width: 0,
     sub_stroke_color: "#000000",
+    fx_json: "",
     created_at: created,
     updated_at: created,
   };
@@ -5148,8 +5156,8 @@ export function createClip(data: {
      pos_x, pos_y, scale, rotation, opacity, volume, speed, animation, sub_font_size, sub_color, sub_font_family,
      brightness, contrast, saturation, temperature, fade_in, fade_out, reverse, bg_blur, normalize, denoise, flip,
      kf_scale_from, kf_scale_to, kf_x_from, kf_x_to, kf_y_from, kf_y_to, fx_effect, speed_mode, voice_fx, eq_preset, freeze,
-     duck, volume_from, volume_to, blend_mode, sub_stroke_width, sub_stroke_color, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     duck, volume_from, volume_to, blend_mode, sub_stroke_width, sub_stroke_color, fx_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     row.id, row.track_id, row.project_id, row.scene_id, row.source_asset_id, row.label, row.text_content,
     row.start_time, row.duration, row.trim_in, row.trim_out,
@@ -5159,7 +5167,7 @@ export function createClip(data: {
     row.reverse, row.bg_blur, row.normalize, row.denoise, row.flip,
     row.kf_scale_from, row.kf_scale_to, row.kf_x_from, row.kf_x_to, row.kf_y_from, row.kf_y_to,
     row.fx_effect, row.speed_mode, row.voice_fx, row.eq_preset, row.freeze,
-    row.duck, row.volume_from, row.volume_to, row.blend_mode, row.sub_stroke_width, row.sub_stroke_color,
+    row.duck, row.volume_from, row.volume_to, row.blend_mode, row.sub_stroke_width, row.sub_stroke_color, row.fx_json,
     row.created_at, row.updated_at,
   );
   mirrorUpsert("timeline_clips", row as unknown as DbRow, "id");
@@ -5218,6 +5226,7 @@ export function updateClip(
       | "blend_mode"
       | "sub_stroke_width"
       | "sub_stroke_color"
+      | "fx_json"
     >
   >,
 ): TimelineClipRecord | undefined {
@@ -5233,7 +5242,7 @@ export function updateClip(
         brightness = ?, contrast = ?, saturation = ?, temperature = ?, fade_in = ?, fade_out = ?,
         reverse = ?, bg_blur = ?, normalize = ?, denoise = ?, flip = ?,
         kf_scale_from = ?, kf_scale_to = ?, kf_x_from = ?, kf_x_to = ?, kf_y_from = ?, kf_y_to = ?, fx_effect = ?, speed_mode = ?, voice_fx = ?, eq_preset = ?, freeze = ?,
-        duck = ?, volume_from = ?, volume_to = ?, blend_mode = ?, sub_stroke_width = ?, sub_stroke_color = ?, updated_at = ?
+        duck = ?, volume_from = ?, volume_to = ?, blend_mode = ?, sub_stroke_width = ?, sub_stroke_color = ?, fx_json = ?, updated_at = ?
     WHERE id = ?
   `).run(
     next.track_id, next.label, next.text_content, next.source_asset_id, next.start_time, next.duration, next.trim_in, next.trim_out,
@@ -5243,11 +5252,21 @@ export function updateClip(
     next.reverse, next.bg_blur, next.normalize, next.denoise, next.flip,
     next.kf_scale_from, next.kf_scale_to, next.kf_x_from, next.kf_x_to, next.kf_y_from, next.kf_y_to,
     next.fx_effect, next.speed_mode, next.voice_fx, next.eq_preset, next.freeze,
-    next.duck, next.volume_from, next.volume_to, next.blend_mode, next.sub_stroke_width, next.sub_stroke_color, next.updated_at,
+    next.duck, next.volume_from, next.volume_to, next.blend_mode, next.sub_stroke_width, next.sub_stroke_color, next.fx_json ?? "", next.updated_at,
     clipId,
   );
   mirrorUpsert("timeline_clips", next as unknown as DbRow, "id");
   return next;
+}
+
+function splitFxJson(raw: string | undefined): [string, string] {
+  if (!raw) return ["", ""];
+  try {
+    const { in: enter, out: leave, ...rest } = JSON.parse(raw) as Record<string, unknown>;
+    return [JSON.stringify({ ...rest, ...(enter ? { in: enter } : {}) }), JSON.stringify({ ...rest, ...(leave ? { out: leave } : {}) })];
+  } catch {
+    return [raw, raw];
+  }
 }
 
 export function splitClip(clipId: string, atTime: number): { left: TimelineClipRecord; right: TimelineClipRecord } | undefined {
@@ -5265,7 +5284,12 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
     x: kfAt(current.kf_x_from, current.kf_x_to),
     y: kfAt(current.kf_y_from, current.kf_y_to),
   };
+  // An "in" animation belongs to the first half, an "out" to the second.
+  const [leftFx, rightFx] = splitFxJson(current.fx_json);
   const left = updateClip(clipId, {
+    fx_json: leftFx,
+    fade_out: 0,
+    ...(current.animation === "fade-out" ? { animation: "none" } : {}),
     duration: offset,
     trim_out: current.trim_out + (current.duration - offset),
     ...(kfMid.scale != null ? { kf_scale_to: kfMid.scale } : {}),
@@ -5281,14 +5305,17 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
     textContent: current.text_content,
     startTime: atTime,
     duration: current.duration - offset,
-    trimIn: current.trim_in + offset,
+    trimIn: current.trim_in + offset * (current.speed || 1),
     trimOut: current.trim_out,
   });
   // The right half inherits the look/sound settings of the original clip
   // (createClip starts from defaults), with keyframes re-mapped above.
   const rightUpdated = updateClip(right.id, {
     pos_x: current.pos_x, pos_y: current.pos_y, scale: current.scale, rotation: current.rotation,
-    opacity: current.opacity, volume: current.volume, speed: current.speed, animation: current.animation,
+    opacity: current.opacity, volume: current.volume, speed: current.speed,
+    animation: ["fade-in", "slide-up", "slide-down", "slide-left", "slide-right"].includes(current.animation) ? "none" : current.animation,
+    fade_out: current.fade_out, fx_json: rightFx,
+    sub_font_size: current.sub_font_size, sub_color: current.sub_color, sub_font_family: current.sub_font_family,
     brightness: current.brightness, contrast: current.contrast, saturation: current.saturation,
     temperature: current.temperature, reverse: current.reverse, bg_blur: current.bg_blur,
     normalize: current.normalize, denoise: current.denoise, flip: current.flip,

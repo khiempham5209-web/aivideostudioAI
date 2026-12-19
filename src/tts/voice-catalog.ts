@@ -864,7 +864,7 @@ export const VOICE_OPTIONS: VoiceOption[] = [
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { PIPER_VOICES_DIR, isSupertonicInstalled } from "../utils/binaries.js";
+import { PIPER_VOICES_DIR, isEdgeTtsInstalled, isSupertonicInstalled } from "../utils/binaries.js";
 
 /** Piper/Supertonic voices are only "ready" on whichever instance actually
  *  set them up locally (the desktop app's first-run setup) — the deployed
@@ -878,6 +878,7 @@ function effectiveStatus(voice: VoiceOption): VoiceStatus {
   if (voice.provider === "supertonic") {
     return isSupertonicInstalled() ? voice.status : "needs-server";
   }
+  if (voice.provider === "edge") return isEdgeTtsInstalled() ? voice.status : "needs-server";
   // The minan clone reference is not in git/installer — a machine only
   // has it after the home-PC upload + server sync (see minan voice sync
   // in api.ts). Report needs-server until the file is really here so

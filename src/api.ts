@@ -11,6 +11,7 @@ import { generateScriptFromPrompt, generateProductFactSheet, generateProductConc
 import { runTemplatePipeline } from "./render/template-pipeline.js";
 import { composeTemplate } from "./render/template-composer.js";
 import { renderProjectTimeline } from "./render/timeline-renderer.js";
+import { captionsForAsset } from "./captions.js";
 import { DEFAULT_VOICE_ID, findVoiceOption, getEffectiveVoiceOptions, VOICE_OPTIONS } from "./tts/voice-catalog.js";
 import { createTtsClient } from "./tts/tts-client.js";
 import { loadConfig } from "./config.js";
@@ -927,6 +928,17 @@ const LIBRARY_ASSETS = new Set<string>([
   "assets/stickers/sale_tag.gif", "assets/stickers/arrow_bounce.gif",
   "assets/sfx/ding.mp3", "assets/sfx/pop.mp3", "assets/sfx/whoosh.mp3",
   "assets/sfx/error.mp3", "assets/sfx/success.mp3", "assets/sfx/click.mp3",
+  "assets/stickers/shape-arrow-curve.png", "assets/stickers/shape-arrow-down.png", "assets/stickers/shape-arrow-right.png",
+  "assets/stickers/shape-bubble.png", "assets/stickers/shape-burst.png", "assets/stickers/shape-check.png",
+  "assets/stickers/shape-circle.png", "assets/stickers/shape-cross.png", "assets/stickers/shape-focus.png",
+  "assets/stickers/shape-heart.png", "assets/stickers/shape-rect.png", "assets/stickers/shape-ribbon.png",
+  "assets/stickers/shape-solid.png", "assets/stickers/shape-sparkle.png", "assets/stickers/shape-star.png",
+  "assets/stickers/shape-underline.png",
+  "assets/sfx/swoosh.mp3", "assets/sfx/riser.mp3", "assets/sfx/boom.mp3",
+  "assets/sfx/shutter.mp3", "assets/sfx/coin.mp3", "assets/sfx/typing.mp3",
+  "assets/sfx/beep.mp3", "assets/sfx/heartbeat.mp3", "assets/sfx/sparkle.mp3",
+  "assets/sfx/drum.mp3", "assets/sfx/countdown.mp3", "assets/sfx/glitch.mp3",
+  "assets/frames/frame-gold.png", "assets/frames/frame-neon.png", "assets/frames/frame-phone.png",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -12052,6 +12064,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sub_stroke_width: numberField("subStrokeWidth"),
         sub_stroke_color: stringField("subStrokeColor"),
         fx_effect: stringField("fxEffect"),
+        fx_json: typeof body.fxJson === "string" && body.fxJson.length <= 8000 ? body.fxJson : undefined,
         speed_mode: stringField("speedMode"),
         voice_fx: stringField("voiceFx"),
         eq_preset: stringField("eqPreset"),
@@ -12184,6 +12197,62 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    // Files of every project of the user, for the picker of the Edit screen.
+    if (req.method === "GET" && url.pathname === "/api/my-media") {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const titles = new Map<string, string | null>();
+      const items = [];
+      for (const asset of listAssetsForOwner(user.email)) {
+        if (asset.trashed_at || !["video", "image", "audio"].includes(asset.type)) continue;
+        if (!titles.has(asset.project_id)) titles.set(asset.project_id, getUserProject(user.email, asset.project_id)?.title ?? null);
+        const title = titles.get(asset.project_id);
+        if (title === null || title === undefined) continue;
+        if (!isR2Path(asset.file_path) && !existsSync(asset.file_path)) continue;
+        items.push({ ...asset, project_title: title });
+        if (items.length >= 400) break;
+      }
+      sendJson(res, 200, { assets: items });
+      return;
+    }
+
+    // A file of another project gets its own copy here, so deleting either
+    // project leaves the other one whole.
+    const fromProjectMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets\/from-project$/);
+    if (req.method === "POST" && fromProjectMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const projectId = fromProjectMatch[1];
+      const body = (await readJsonBody(req).catch(() => ({}))) as { assetId?: unknown };
+      const from = getAsset(String(body.assetId ?? ""));
+      if (!getUserProject(user.email, projectId) || !from || !getUserProject(user.email, from.project_id)) {
+        sendJson(res, 404, { error: "Không tìm thấy file hoặc dự án." });
+        return;
+      }
+      let fetched = "";
+      try {
+        let path = from.local_path && existsSync(from.local_path) ? from.local_path : "";
+        if (!path) {
+          path = await localFileForRender(user.email, projectId, from.file_path, from.file_name);
+          if (path !== from.file_path) fetched = path;
+        }
+        let stored = "";
+        if (isR2Configured()) stored = await uploadFileToR2(path, r2Key(user.email, projectId, "source", from.file_name), from.mime_type);
+        else {
+          const dir = resolve(STORAGE_DIR, projectId, "source");
+          await mkdir(dir, { recursive: true });
+          stored = join(dir, `${Date.now()}-${sanitizeFileName(from.file_name)}`);
+          await copyFile(path, stored);
+        }
+        sendJson(res, 201, { asset: createAsset({ projectId, type: from.type, fileName: from.file_name, mimeType: from.mime_type, filePath: stored, fileSize: from.file_size, duration: from.duration, category: "source" }) });
+      } catch (error) {
+        sendJson(res, 502, { error: `Không lấy được file: ${error instanceof Error ? error.message : "lỗi không rõ"}` });
+      } finally {
+        if (fetched) await rm(fetched).catch(() => {});
+      }
+      return;
+    }
+
     const fromLibraryMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets\/from-library$/);
     if (req.method === "POST" && fromLibraryMatch) {
       await handleAddLibraryAsset(req, res, fromLibraryMatch[1]);
@@ -12199,6 +12268,33 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const videoGenPollMatch = url.pathname.match(/^\/api\/video-gen\/([^/]+)$/);
     if (req.method === "GET" && videoGenPollMatch) {
       await handlePollVideoGen(req, res, videoGenPollMatch[1]);
+      return;
+    }
+
+    const captionsMatch = url.pathname.match(/^\/api\/assets\/([^/]+)\/captions$/);
+    if (req.method === "POST" && captionsMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const asset = getAsset(captionsMatch[1]);
+      if (!asset || !getUserProject(user.email, asset.project_id)) {
+        sendJson(res, 404, { error: "Asset not found" });
+        return;
+      }
+      const body = (await readJsonBody(req).catch(() => ({}))) as { scriptOnly?: unknown };
+      let copy = "";
+      try {
+        const open = async () => {
+          if (asset.local_path && existsSync(asset.local_path)) return asset.local_path;
+          const path = await localFileForRender(user.email, asset.project_id, asset.file_path, asset.file_name);
+          if (path !== asset.file_path) copy = path;
+          return path;
+        };
+        sendJson(res, 200, await captionsForAsset(asset, user.email, open, body.scriptOnly === true));
+      } catch (error) {
+        sendJson(res, 502, { error: error instanceof Error ? error.message : "Không lấy được lời của file này." });
+      } finally {
+        if (copy) await rm(copy).catch(() => {});
+      }
       return;
     }
 

@@ -20,6 +20,12 @@ applies.
 
 6 files: ding, pop, whoosh, error, success, click.
 
+## Shapes and extra SFX
+`stickers/shape-*.png` (16 files) and swoosh, riser, boom, shutter, coin, typing,
+beep, heartbeat, sparkle, drum, countdown, glitch (12 mp3).
+Source: **self-generated** by `scripts/make-library-assets.py`, 2026-12-19 — no
+outside material, no license/attribution applies.
+
 ## Adding more later
 - Any new Twemoji file: same CC-BY 4.0 terms, no extra step needed.
 - A different source (Kenney.nl SFX/music, Pixabay, OpenMoji, GIPHY/Tenor):

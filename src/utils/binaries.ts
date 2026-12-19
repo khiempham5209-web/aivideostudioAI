@@ -37,6 +37,12 @@ export const FFPROBE_BIN = process.env.FFPROBE_PATH ?? packageBinary("ffprobe-st
 export const EDGE_TTS_BIN = process.env.EDGE_TTS_BIN ?? localEdgeTtsBinary() ?? "edge-tts";
 export const EDGE_TTS_PYTHON = process.env.EDGE_TTS_PYTHON ?? localEdgeTtsPython() ?? "python";
 
+/** True when this machine can really run Edge TTS. The
+ *  desktop installer does not ship them, so the voice list must not offer them. */
+export function isEdgeTtsInstalled(): boolean {
+  return Boolean(process.env.EDGE_TTS_BIN ?? localEdgeTtsBinary());
+}
+
 // Piper (local Vietnamese voices) shares the edge-tts venv — installed there
 // by scripts/install-edge-tts.mjs.
 export const PIPER_PYTHON = EDGE_TTS_PYTHON;
