@@ -24,6 +24,11 @@ it("YouTube: không lấy nhầm số của kênh khác trên trang", () => {
   expect(r).toMatchObject({ followers: "2,5 N", posts: null });
 });
 
+it("YouTube: link /channel/UC… của kênh không hiện số đăng ký", () => {
+  const r = parseChannelPage("youtube", page("Minan", "", '"vanityChannelUrl":"http://www.youtube.com/@Minan" [{"text":{"content":"@Minan"}},{"text":{"content":"2"},"accessibilityLabel":"2 video"}]'), "https://www.youtube.com/channel/UCabc");
+  expect(r).toMatchObject({ handle: "@Minan", followers: null, posts: "2" });
+});
+
 describe("readChannelProfile", () => {
   it("không gọi tới địa chỉ ngoài nền tảng", async () => {
     for (const url of ["http://127.0.0.1:8787/", "https://youtube.com.evil.test/@a", "https://youtube.com:8443/@a"])

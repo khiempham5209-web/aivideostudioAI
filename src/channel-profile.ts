@@ -92,7 +92,9 @@ export function parseChannelPage(platform: string, html: string, pageUrl: string
   // "Tên (@taikhoan) • …": Instagram, Threads
   const named = title.match(/^(.*?) \((@[^)]+)\)/);
   const first = path.split("/").filter(Boolean)[0] ?? "";
-  const handle = named?.[2] ?? (first.startsWith("@") ? first : platform === "facebook" && first && !/\.php$|^(people|pages|share)$/.test(first) ? `@${first}` : null);
+  // Link dạng /channel/UC…: tài khoản nằm trong trang, không nằm trong link.
+  const vanity = platform === "youtube" ? html.match(/"vanityChannelUrl":"[^"]*\/(@[^"\/]+)"/)?.[1] : undefined;
+  const handle = named?.[2] ?? vanity ?? (first.startsWith("@") ? first : platform === "facebook" && first && !/\.php$|^(people|pages|share)$/.test(first) ? `@${first}` : null);
   let text = about, bio: string | null = null;
   if (platform === "youtube") {
     // Trang còn liệt kê kênh khác, nên số đăng ký phải đi liền tài khoản của
@@ -100,7 +102,10 @@ export function parseChannelPage(platform: string, html: string, pageUrl: string
     const plain = html.replace(/[\u200e\u200f\u2066-\u2069]/g, "");
     const own = handle ? plain.match(new RegExp(`${handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ •"]{1,5}(\\d[^"\\\\]{0,30}(?:người đăng ký|subscribers?))`, "i"))?.[1] : undefined;
     const head = plain.match(/"(\d[^"\\]{0,30}(?:người đăng ký|subscribers?))"[^]{0,1500}?"(\d[^"\\]{0,20}videos?)"/);
-    text = decodeEntities([own ?? head?.[1], head?.[2]].filter(Boolean).join(" | "));
+    // Kênh không hiện số đăng ký: cạnh tài khoản của nó chỉ còn số video.
+    const at = handle ? plain.indexOf(`"content":"${handle}"`) : -1;
+    const videos = at < 0 ? undefined : plain.slice(at, at + 1200).match(/"accessibilityLabel":"(\d[^"\\]{0,20}videos?)"/i)?.[1];
+    text = decodeEntities([own ?? head?.[1], head?.[2] ?? videos].filter(Boolean).join(" | "));
     bio = about || null;
   } else if (platform === "facebook") {
     bio = about.match(/(?:nói về điều này|talking about this|lượt thích|likes|đã ở đây|were here)\. (.+)$/i)?.[1] ?? null;

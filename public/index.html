@@ -17491,6 +17491,36 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       }
 
       /* ----- Trang chủ: Tổng quan nhanh (chỉ range=week, không bộ chuyển) ----- */
+      /** "1,2 Tr", "155.169.514", "684M" → số. Có đơn vị thì dấu phẩy/chấm là phần thập phân. */
+      function readCount(text) {
+        const m = String(text || "").match(/^(\d[\d.,]*) ?(triệu|nghìn|tỷ|Tr|N|T|K|M|B)?$/i);
+        if (!m) return null;
+        const unit = { "nghìn": 1e3, n: 1e3, k: 1e3, "triệu": 1e6, tr: 1e6, m: 1e6, "tỷ": 1e9, t: 1e9, b: 1e9 }[(m[2] || "").toLowerCase()];
+        return unit ? Math.round(Number(m[1].replace(",", ".")) * unit) : Number(m[1].replace(/[.,]/g, ""));
+      }
+      const linkFollowers = {}; // link → số theo dõi đọc được (null = nền tảng không công khai)
+      let followersTurn = 0;
+      /** Tổng theo dõi: ưu tiên mốc đã ghi (API, nhập số liệu), chưa có mốc thì lấy số đọc từ link. */
+      function paintFollowers(counts) {
+        const turn = ++followersTurn;
+        const draw = () => {
+          if (turn !== followersTurn) return;
+          const rows = channelSites().map((site) => ({ name: site.name, link: channelConfig.links[site.key], n: counts[site.key] ?? linkFollowers[channelConfig.links[site.key]] }))
+            .filter((x) => x.n != null || x.link);
+          const known = rows.filter((x) => x.n != null), missing = rows.filter((x) => x.n === null);
+          $("#qoFollowers").textContent = known.length ? fmtNum(known.reduce((sum, x) => sum + x.n, 0)) : "—";
+          $("#qoFollowersBy").textContent = rows.map((x) => `${x.name} ${x.n === undefined ? "…" : x.n === null ? "–" : fmtNum(x.n)}`).join(" · ") || "Chưa có số liệu";
+          $("#qoFollowersBy").title = missing.length ? `${missing.map((x) => x.name).join(", ")}: không đọc được số theo dõi từ link. Ghi tay ở Quản lý kênh ▸ Thao tác ▸ Nhập số liệu.` : "";
+        };
+        draw();
+        channelSites().forEach(async ({ key }) => {
+          const link = channelConfig.links[key];
+          if (!link || counts[key] != null || linkFollowers[link] != null) return;
+          const data = await api(`/api/channels/profile?platform=${encodeURIComponent(key)}&link=${encodeURIComponent(link)}`).catch(() => null);
+          linkFollowers[link] = readCount(data?.profile?.followers);
+          draw();
+        });
+      }
       async function loadQuickOverview() {
         const setText = (sel, val) => { const el = $(sel); if (el) el.textContent = val; };
         const ids = ["#qoFollowers", "#qoAffActive", "#qoStoryWaiting", "#qoWarehouseTotal", "#qoPendingApproval"];
@@ -17498,9 +17528,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const d = await api("/api/ops-stats?range=week");
           const latest = opsChannelLatest(d);
           const counts = d.channel?.followers || (latest ? { tiktok: latest.followers } : {});
-          const sites = channelSites().filter((site) => counts[site.key] != null); // chỉ nền tảng đang có tag
-          setText("#qoFollowers", sites.length ? fmtNum(sites.reduce((sum, site) => sum + counts[site.key], 0)) : "—");
-          setText("#qoFollowersBy", sites.map((site) => `${site.name} ${fmtNum(counts[site.key])}`).join(" · ") || "Chưa có số liệu");
+          paintFollowers(counts);
           const affBy = (d.aff && d.aff.projectsByStatus) || {};
           const affActive = d.aff && d.aff.inProduction != null ? d.aff.inProduction
             : ["draft", "generating_script", "rendering"].reduce((sum, k) => sum + (affBy[k] || 0), 0);
