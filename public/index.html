@@ -19211,6 +19211,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           dismissBootLoading();
           return;
         }
+        // timeline-more.js và timeline-panels.js nằm sau đoạn mã này: server trong máy trả lời
+        // nhanh hơn chúng tải thì dự án mở ra gặp "EditPanels is not defined".
+        if (document.readyState === "loading") await new Promise((done) => document.addEventListener("DOMContentLoaded", done, { once: true }));
         try {
           // Google login started on this domain but the callback
           // landed on the registered redirect_uri domain: it sent
