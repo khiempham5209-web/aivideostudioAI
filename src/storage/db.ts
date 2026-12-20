@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import os from "node:os";
 import { Pool } from "pg";
+import { mergeClientPrefs } from "../client-prefs.js";
 import { friendlyJobError, noticeBody, noticeTitle, orderNotice } from "../notice-text.js";
 import { classifyStorage, computeExpiresAt, type StorageClass } from "../cloud/storage-classes.js";
 
@@ -216,6 +217,8 @@ export interface UserSettingsRecord {
    *  {api:{enabled,times[]},bot:{enabled,times[]}} — null = chưa set,
    *  suy từ channel_auto_fetch/time cũ (API). */
   channel_auto_config: string | null;
+  /** Link kênh, nền tảng thêm và thứ tự tag: { links, extra, order }. */
+  channel_links: string | null;
   /** Map "api:HH:MM"|"bot:HH:MM" -> "YYYY-MM-DD" đã chạy, chống trùng
    *  theo từng khung giờ trong ngày. */
   channel_auto_runs: string | null;
@@ -569,6 +572,7 @@ db.exec(`
     channel_auto_time TEXT NOT NULL DEFAULT '07:00',
     channel_auto_last_run TEXT,
     channel_auto_config TEXT,
+    channel_links TEXT,
     channel_auto_runs TEXT,
     product_rules TEXT,
     story_rules TEXT,
@@ -1034,6 +1038,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN channel_auto_time TEXT NOT NULL DEFAULT '07:00'",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_last_run TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_config TEXT",
+  "ALTER TABLE user_settings ADD COLUMN channel_links TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_runs TEXT",
 ]) {
   try {
@@ -1427,6 +1432,7 @@ async function initPostgresMirror() {
         channel_auto_time TEXT NOT NULL DEFAULT '07:00',
         channel_auto_last_run TEXT,
         channel_auto_config TEXT,
+        channel_links TEXT,
         channel_auto_runs TEXT,
         product_rules TEXT,
         story_rules TEXT,
@@ -1849,6 +1855,7 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_auto_time", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_time TEXT NOT NULL DEFAULT '07:00'` },
     { label: "user_settings.channel_auto_last_run", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_last_run TEXT` },
     { label: "user_settings.channel_auto_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_config TEXT` },
+    { label: "user_settings.channel_links", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_links TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
     { label: "sync_watermarks_remote", sql: `CREATE TABLE IF NOT EXISTS sync_watermarks_remote (device_id TEXT NOT NULL, table_name TEXT NOT NULL, watermark TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(device_id, table_name))` },
@@ -6020,7 +6027,7 @@ const SETTINGS_FIELD_GROUPS = {
   fixedAccount: [
     "storage_quota_bytes", "credits", "default_language", "default_ratio", "default_quality",
     "theme", "ui_scale", "storage_mode", "save_root", "nav_config", "nav_visible_count",
-    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs",
+    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links",
   ],
   transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
 } as const;
@@ -6052,6 +6059,11 @@ function mergeUserSettingsFields(local: Record<string, unknown>, neon: Record<st
     if (!(field in neon)) continue;
     const ls = localStamps[field] ?? "";
     const ns = neonStamps[field] ?? "";
+    if (field === "client_prefs") { // gói nhiều mục: gộp từng mục, không bên nào thay cả gói
+      merged[field] = mergeClientPrefs(local[field] as string | null, neon[field] as string | null);
+      if (ns > ls) stamps[field] = ns;
+      continue;
+    }
     if (ls > ns) continue;
     merged[field] = neon[field];
     if (ns) stamps[field] = ns;
@@ -6109,7 +6121,7 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   const stamps = parseFieldStamps(current as unknown as Record<string, unknown>);
@@ -6122,7 +6134,7 @@ export function updateUserSettings(
   }
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, field_stamps_json = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, field_stamps_json = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -6148,6 +6160,7 @@ export function updateUserSettings(
     data.story_rules === undefined ? (current.story_rules ?? null) : data.story_rules,
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
+    data.channel_links === undefined ? (current.channel_links ?? null) : data.channel_links,
     JSON.stringify(stamps),
     nowIso(),
     email,

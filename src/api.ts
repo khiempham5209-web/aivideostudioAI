@@ -22,6 +22,7 @@ import { FFMPEG_BIN, FFPROBE_BIN } from "./utils/binaries.js";
 import { assembleClips, probeMedia } from "./render/clip-assembler.js";
 import { cleanTransition } from "./render/scene-transitions.js";
 import { STAB_MAX_SEC, pruneStabilized, stabFileName, stabLevel, stabProgress, stabilizedFile } from "./render/stabilize.js";
+import { mergeClientPrefs } from "./client-prefs.js";
 import { canReadChannelProfile, fetchChannelAvatar, readChannelProfile } from "./channel-profile.js";
 import { buildClipPlan, checkSubmission, planPartStatus, retimePlan, scriptKeyOf, type ClipFile, type ClipPlan, type ClipSlotName, type PlanScene } from "./clip-plan.js";
 import { getDurationSec } from "./assets/audio-tools.js";
@@ -6259,7 +6260,7 @@ async function handleDeleteNotifications(req: IncomingMessage, res: ServerRespon
       const request = listPendingClaudeRequests().find((r) => r.id === requestId && r.owner_email === user.email);
       if (request) updateClaudeRequestPayload(request.id, { ...(safeParseJson(request.payload_json) as object), noticeOff: who.join(":") });
     }
-    const fromPage = gone.filter((n) => n.dedupe_key && ["update_available", "sync_error"].includes(n.kind)).map((n) => n.dedupe_key!);
+    const fromPage = gone.filter((n) => n.dedupe_key && ["update_available", "update_installed", "sync_error"].includes(n.kind)).map((n) => n.dedupe_key!);
     if (fromPage.length) {
       const key = `notice-gone:${user.email}`;
       const before = safeParseJson(await getSiteSetting(key) ?? "[]");
@@ -6313,8 +6314,9 @@ async function handleCreateClientNotification(req: IncomingMessage, res: ServerR
   if (!user) return;
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const kind = typeof body.kind === "string" ? body.kind : "";
-  const allowed: Record<string, { linkPage: string }> = {
+  const allowed: Record<string, { linkPage: string | null }> = {
     update_available: { linkPage: "update" },
+    update_installed: { linkPage: null },
     sync_error: { linkPage: "dashboard" },
   };
   if (!allowed[kind]) {
@@ -7173,6 +7175,9 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
   const snapshots = listChannelSnapshots(user.email);
   const latestByPlatform: Record<string, unknown> = {};
   const growthByPlatform: Record<string, number | null> = {};
+  // Số theo dõi mới nhất của từng nền tảng, kể cả nền tảng tự thêm (bỏ qua mốc không nhập follow).
+  const followersByPlatform: Record<string, number> = {};
+  for (const s of snapshots) if (s.followers !== null) followersByPlatform[s.platform] ??= s.followers;
   for (const platform of CHANNEL_PLATFORMS) {
     const rows = snapshots.filter((s) => s.platform === platform);
     if (!rows.length) continue;
@@ -7255,7 +7260,7 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
   return {
     ok: true,
     range,
-    channel: { latest: latestByPlatform, followerGrowth: growthByPlatform, hasData: snapshots.length > 0 },
+    channel: { latest: latestByPlatform, followers: followersByPlatform, followerGrowth: growthByPlatform, hasData: snapshots.length > 0 },
     aff: {
       projectsInRange: affProjects.filter((p) => inRange(p.created_at)).length,
       projectsByStatus: countBy(affProjects),
@@ -11209,6 +11214,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           const text = raw.replace(/\r\n/g, "\n").trim();
           return text && text !== DEFAULT_STORY_RULES ? text.slice(0, 20_000) : null;
         })(),
+        channel_links: (() => { // cấu hình cố định: chỉ đổi khi chủ bấm Lưu ở phần Link kênh
+          const raw = (body as { channelLinks?: unknown }).channelLinks as { links?: unknown; extra?: unknown; order?: unknown } | undefined;
+          if (!raw || typeof raw !== "object") return undefined;
+          const key = (v: unknown) => (typeof v === "string" && /^[a-z0-9-]{1,30}$/.test(v) ? v : "");
+          const links = Object.entries(raw.links && typeof raw.links === "object" ? raw.links : {})
+            .filter(([k, v]) => key(k) && typeof v === "string" && /^https?:\/\//i.test(v) && v.length <= 1000);
+          const extra = (Array.isArray(raw.extra) ? raw.extra : []).slice(0, 30)
+            .map((x) => ({ key: key(x?.key), name: String(x?.name ?? "").trim().slice(0, 40) })).filter((x) => x.key && x.name);
+          const order = (Array.isArray(raw.order) ? raw.order : []).slice(0, 40).map(key).filter(Boolean);
+          return JSON.stringify({ links: Object.fromEntries(links), extra, order });
+        })(),
         client_prefs: (() => {
           const raw = (body as { clientPrefs?: unknown }).clientPrefs;
           if (typeof raw !== "string") return undefined;
@@ -11216,7 +11232,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           if (!trimmed) return null;
           if (trimmed.length > 512 * 1024) return undefined;
           try { JSON.parse(trimmed); } catch { return undefined; }
-          return trimmed;
+          return mergeClientPrefs(currentSettings.client_prefs, trimmed);
         })(),
         theme_colors: (() => {
           // Custom UI theme colors (JSON string from Cài đặt → Giao diện).

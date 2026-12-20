@@ -1123,6 +1123,7 @@
          keeps its existing behaviour untouched. */
       @media (min-width: 861px) {
         .app .main, .app .page { overflow-x: clip; }
+        .app .main { padding-left: 10px; padding-right: 10px; } /* bảng ăn sát thanh menu */
         .topbar { display: none; }
       }
 
@@ -3947,7 +3948,7 @@
             </div>
             <div class="panel-body">
               <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;">
-                <div class="card"><span class="muted">Follow TikTok gần nhất</span><strong id="qoFollowers">—</strong><span class="trend">Mốc ghi mới nhất</span></div>
+                <div class="card"><span class="muted">SL theo dõi các nền tảng</span><strong id="qoFollowers">—</strong><span class="trend" id="qoFollowersBy">Chưa có số liệu</span></div>
                 <div class="card"><span class="muted">Dự án AFF đang làm</span><strong id="qoAffActive">—</strong><span class="trend">Chưa hoàn thành / chưa lỗi</span></div>
                 <div class="card"><span class="muted">Đề tài Story chờ duyệt</span><strong id="qoStoryWaiting">—</strong><span class="trend">Có phần đang chờ bạn duyệt</span></div>
                 <div class="card"><span class="muted">Sản phẩm trong kho</span><strong id="qoWarehouseTotal">—</strong><span class="trend">Kho chính</span></div>
@@ -4883,13 +4884,25 @@
       // một lần từ các key cũ. Ngoại lệ duy nhất theo chốt của chủ:
       // tỉ lệ hiển thị avs_display_scale + id/tên máy ở lại local.
       const CLIENT_PREFS_KEY = "avs_client_prefs_v1";
+      /* Link kênh { links, extra, order }: server giữ, trình duyệt chỉ nhớ tạm để mở là thấy ngay. */
+      let channelConfig = { links: {}, extra: [], order: [] };
+      function setChannelConfig(raw) {
+        try {
+          const data = JSON.parse(raw) || {};
+          channelConfig = { links: data.links || {}, extra: data.extra || [], order: data.order || [] };
+          localStorage.setItem("avs_channel_links", raw);
+        } catch {}
+      }
+      setChannelConfig(localStorage.getItem("avs_channel_links"));
       let clientPrefs = {};
+      let clientPrefStamps = {}; // mục → giờ sửa; máy khác gộp theo từng mục
       let clientPrefsSavedAt = 0;
       try {
         const cached = JSON.parse(localStorage.getItem(CLIENT_PREFS_KEY) || "null");
         if (cached && typeof cached === "object") {
           clientPrefs = cached.prefs && typeof cached.prefs === "object" ? cached.prefs : {};
           clientPrefsSavedAt = Number(cached.savedAt) || 0;
+          clientPrefStamps = cached.stamps && typeof cached.stamps === "object" ? cached.stamps : {};
         }
       } catch {}
       function prefGet(path, fallback) {
@@ -4899,14 +4912,14 @@
       }
       let clientPrefsSyncTimer = 0;
       function prefCacheWrite() {
-        try { localStorage.setItem(CLIENT_PREFS_KEY, JSON.stringify({ savedAt: clientPrefsSavedAt, prefs: clientPrefs })); } catch {}
+        try { localStorage.setItem(CLIENT_PREFS_KEY, JSON.stringify({ savedAt: clientPrefsSavedAt, prefs: clientPrefs, stamps: clientPrefStamps })); } catch {}
       }
       function prefSyncToServer() {
         clearTimeout(clientPrefsSyncTimer);
         clientPrefsSyncTimer = setTimeout(async () => {
           try {
             await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ clientPrefs: JSON.stringify({ savedAt: clientPrefsSavedAt, prefs: clientPrefs }), clientSavedAt: clientPrefsSavedAt }) });
+              body: JSON.stringify({ clientPrefs: JSON.stringify({ savedAt: clientPrefsSavedAt, prefs: clientPrefs, stamps: clientPrefStamps }), clientSavedAt: clientPrefsSavedAt }) });
           } catch (e) { console.error("Đồng bộ setting lên tài khoản thất bại (sẽ thử lại lần đổi sau):", e); }
         }, 600);
       }
@@ -4916,10 +4929,22 @@
         for (const k of keys.slice(0, -1)) { if (!cur[k] || typeof cur[k] !== "object") cur[k] = {}; cur = cur[k]; }
         if (value === undefined) delete cur[keys[keys.length - 1]];
         else cur[keys[keys.length - 1]] = value;
-        clientPrefsSavedAt = Date.now();
+        clientPrefsSavedAt = clientPrefStamps[keys[0]] = Math.max(Date.now(), (clientPrefStamps[keys[0]] || 0) + 1); // đồng hồ máy này có thể chậm hơn máy kia
         prefCacheWrite();
         prefSyncToServer();
       }
+      /** Gộp hai gói theo từng mục, mục sửa sau thắng. Cùng luật với src/client-prefs.ts. */
+      function mergePrefs(a, b) {
+        const prefs = {}, stamps = {}, as = a.stamps || {}, bs = b.stamps || {};
+        for (const key of new Set([a.prefs, b.prefs, as, bs].flatMap(Object.keys))) {
+          const at = Number(as[key]) || 0, bt = Number(bs[key]) || 0;
+          const from = at !== bt ? (at > bt ? a : b) : !(key in a.prefs) ? b : !(key in b.prefs) ? a : a.savedAt > b.savedAt ? a : b;
+          if (key in from.prefs) prefs[key] = from.prefs[key];
+          if (at || bt) stamps[key] = Math.max(at, bt);
+        }
+        return { savedAt: Math.max(a.savedAt, b.savedAt), prefs, stamps };
+      }
+      const samePrefs = (a, b) => [a, b].every((x) => Object.keys(x).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key])));
       // Di trú một lần: gom các key localStorage cũ (domain cũ/exe) vào
       // prefs để lần đăng nhập đầu sau cập nhật tự đẩy lên tài khoản.
       (function harvestLegacyPrefs() {
@@ -4964,14 +4989,17 @@
       function adoptServerClientPrefs(raw) {
         let server = null;
         try { server = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : null; } catch {}
-        const serverSavedAt = server ? Number(server.savedAt) || 0 : 0;
-        if (clientPrefsSavedAt > serverSavedAt && Object.keys(clientPrefs).length) {
-          prefSyncToServer();
+        if (!server || !server.prefs || typeof server.prefs !== "object") {
+          if (Object.keys(clientPrefs).length) prefSyncToServer();
           return false;
         }
-        if (server && server.prefs && typeof server.prefs === "object") {
-          clientPrefs = server.prefs;
-          clientPrefsSavedAt = serverSavedAt;
+        server.savedAt = Number(server.savedAt) || 0;
+        const merged = mergePrefs(server, { savedAt: clientPrefsSavedAt, prefs: clientPrefs, stamps: clientPrefStamps });
+        if (!samePrefs(merged.prefs, server.prefs)) prefSyncToServer(); // máy này có mục mới hơn
+        if (!samePrefs(merged.prefs, clientPrefs)) {
+          clientPrefs = merged.prefs;
+          clientPrefStamps = merged.stamps;
+          clientPrefsSavedAt = merged.savedAt;
           prefCacheWrite();
           // Ghi ngược các key legacy để mọi đoạn code cũ đọc localStorage
           // cũng thấy đúng giá trị ngay.
@@ -12583,6 +12611,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadSettings() {
         const data = await api("/api/settings");
         state.settings = data.settings;
+        setChannelConfig(data.settings.channel_links || "{}"); // trống thì xóa cả bản nhớ tạm (có thể của tài khoản khác)
+        if ($("#channels").classList.contains("active")) loadChannels(true).catch(() => {});
         // Client prefs theo tài khoản: nhận bản server (newest-wins) rồi
         // áp lại mọi UI phụ thuộc — đổi domain/máy vẫn nguyên setting.
         if (adoptServerClientPrefs(data.settings.client_prefs)) {
@@ -13238,15 +13268,15 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       /** Bấm mở thì tới đâu: { label, page } hoặc phần việc của dự án. */
       function notifTarget(n, v = notifView(n)) {
         if (n.kind === "sync_error") return { label: "Mở nhật ký đồng bộ", page: "storage-manager" };
-        if (n.link_page === "update") return { label: "Mở bản cập nhật", page: "update" };
+        if (n.link_page === "update" && v.level === "need") return { label: "Mở bản cập nhật", page: "update" };
         if (n.link_page === "project" && n.link_id) {
           if (n.kind === "voice_started" || (String(n.kind).startsWith("render_") && v.part === "voice")) return { label: "Mở Giọng đọc", page: "voice", project: true };
           if (String(n.kind).startsWith("render_")) return { label: "Mở Xuất video", page: "export", project: true };
           const part = PART_DEFS.find((d) => d.key === v.part)?.label.replace(/^\S+ /, "") || { script: "Kịch bản", illustrations: "Tranh minh họa" }[v.part];
           return { label: part ? `Mở phần ${part}` : "Mở dự án", project: true, part: v.part };
         }
-        const page = n.link_page || "dashboard";
-        return { label: { channels: "Mở Quản lý kênh", products: "Mở Kho sản phẩm" }[page] || "Mở", page };
+        const page = n.link_page === "update" ? "dashboard" : n.link_page || "dashboard";
+        return { label: { dashboard: "Mở Trang chủ", channels: "Mở Quản lý kênh", products: "Mở Kho sản phẩm" }[page] || "Mở", page };
       }
       /** Phần mở rộng của một tin: nội dung đã nộp, trạng thái lúc này, gợi ý việc cần làm. */
       function notifMoreHtml(n, v) {
@@ -13293,6 +13323,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (title === raw && n.link_page === "project" && detail) {
           const [first, ...rest] = detail.split("\n");
           project = first; detail = rest.join("\n");
+        }
+        // Lời mời cập nhật lên bản máy này đã có (hoặc đã vượt qua) thì không còn là việc cần bấm.
+        const offered = n.kind === "update_available" && title.match(/v(\d+(?:\.\d+)+)/)?.[1];
+        if (offered && installedVersion && installedVersion.localeCompare(offered, "en", { numeric: true }) >= 0) {
+          title = `App · Bản v${offered} · Đã cài`;
+          detail = `Máy này đang dùng v${installedVersion}.`;
         }
         if (n.kind === "sync_error" && /failed|error|timeout/i.test(detail)) detail = syncErrorText(detail);
         const result = title.split(" · ").pop();
@@ -14309,7 +14345,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // Thanh tỉ lệ hiển thị luôn bắt đầu từ tỉ lệ đang dùng;
         // giá trị chờ của lần mở trước (chưa lưu) bị bỏ.
         window.__avsDisplayScale?.resetPending();
-        channelDraft = channelSites().map((site) => ({ ...site, link: prefGet(`channelLinks.${site.key}`, "") }));
+        channelDraft = channelSites().map((site) => ({ ...site, link: channelConfig.links[site.key] || "" }));
+        channelDraftSaved = JSON.stringify(channelDraftConfig());
         drawChannelRows();
         $("#settingsModal").classList.add("show");
         renderDeviceRegistry();
@@ -14360,6 +14397,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // Lưu cài đặt cũng đóng dấu client_saved_at (F1c) — cổng so sánh
         // newest-wins trong loadSettings chỉ áp cho phần ghi đè nav, các
         // mục theme/cỡ chữ vẫn áp như cũ nhưng cùng hưởng độ bền ghi.
+        links.forEach(([input, url]) => { channelDraft.find((site) => site.key === input.dataset.channelLink).link = url; });
+        const nextChannels = channelDraftConfig();
         const clientSavedAt = markSettingsSaved();
         await api("/api/settings", {
           method: "PUT",
@@ -14388,6 +14427,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             themeColors: (Object.keys(themeColorsState.colors).length || themeColorsState.custom.length || themeColorsState.onColorMode === "manual" || Object.keys(themeColorsState.onColors || {}).length || clampLightBrightness(themeColorsState.lightBrightness) !== 50)
               ? JSON.stringify(themeColorsState)
               : "",
+            // Chỉ gửi khi có sửa, để cửa sổ cũ không đè link máy khác vừa đổi.
+            ...(JSON.stringify(nextChannels) === channelDraftSaved ? {} : { channelLinks: nextChannels }),
             clientSavedAt,
           }),
         });
@@ -14395,14 +14436,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // Tỉ lệ hiển thị chỉ áp dụng tại đây — sau khi lưu cài đặt
         // thành công. Lưu lỗi (PUT ném) thì tỉ lệ cũ giữ nguyên.
         window.__avsDisplayScale?.commit();
-        links.forEach(([input, url]) => { const key = `channelLinks.${input.dataset.channelLink}`; if (url !== prefGet(key, "")) prefSet(key, url || undefined); });
-        const order = channelDraft.map((site) => site.key);
-        if (order.join() !== channelSites().map((site) => site.key).join()) prefSet("channelOrder", order);
-        const extra = channelDraft.filter((site) => !CHANNEL_SITES.slice(0, 4).some((x) => x.key === site.key)).map(({ key, name }) => ({ key, name }));
-        if (JSON.stringify(extra) !== JSON.stringify(prefGet("channelExtra", []))) prefSet("channelExtra", extra);
-        loadChannels(true).catch(() => {});
         $("#settingsModal").classList.remove("show");
         await Promise.all([loadSettings(), loadStats()]);
+        loadChannels(true).catch(() => {});
         toast("Đã lưu cài đặt.");
       });
       // Shared by #projectForm submit and the "🎬 Tạo video" product-row
@@ -16255,7 +16291,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           paintChannelSnapshots();
         }));
       }
-      // Nền tảng có sẵn logo. 4 cái đầu luôn hiện; còn lại thêm trong Cài đặt (channelExtra).
+      // Nền tảng có sẵn logo. 4 cái đầu luôn hiện; còn lại thêm trong Cài đặt.
+      // Link, nền tảng thêm và thứ tự là cấu hình cố định theo tài khoản (user_settings.channel_links).
       const CHANNEL_SITES = [
         { key: "tiktok", name: "TikTok", hint: "https://www.tiktok.com/@tenkenh", color: "currentColor", path: "M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z" },
         { key: "shopee", name: "Shopee", hint: "https://shopee.vn/tenshop", color: "#EE4D2D", path: "M15.9414 17.9633c.229-1.879-.981-3.077-4.1758-4.0969-1.548-.528-2.277-1.22-2.26-2.1719.065-1.056 1.048-1.825 2.352-1.85a5.2898 5.2898 0 0 1 2.8838.89c.116.072.197.06.263-.039.09-.145.315-.494.39-.62.051-.081.061-.187-.068-.281-.185-.1369-.704-.4149-.983-.5319a6.4697 6.4697 0 0 0-2.5118-.514c-1.909.008-3.4129 1.215-3.5389 2.826-.082 1.1629.494 2.1078 1.73 2.8278.262.152 1.6799.716 2.2438.892 1.774.552 2.695 1.5419 2.478 2.6969-.197 1.047-1.299 1.7239-2.818 1.7439-1.2039-.046-2.2878-.537-3.1278-1.19l-.141-.11c-.104-.08-.218-.075-.287.03-.05.077-.376.547-.458.67-.077.108-.035.168.045.234.35.293.817.613 1.134.775a6.7097 6.7097 0 0 0 2.8289.727 4.9048 4.9048 0 0 0 2.0759-.354c1.095-.465 1.8029-1.394 1.9449-2.554zM11.9986 1.4009c-2.068 0-3.7539 1.95-3.8329 4.3899h7.6657c-.08-2.44-1.765-4.3899-3.8328-4.3899zm7.8516 22.5981-.08.001-15.7843-.002c-1.074-.04-1.863-.91-1.971-1.991l-.01-.195L1.298 6.2858a.459.459 0 0 1 .45-.494h4.9748C6.8448 2.568 9.1607 0 11.9996 0c2.8388 0 5.1537 2.5689 5.2757 5.7898h4.9678a.459.459 0 0 1 .458.483l-.773 15.5883-.007.131c-.094 1.094-.979 1.9769-2.0709 2.0059z" },
@@ -16269,8 +16306,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       const CHANNEL_OTHER = { hint: "https://...", color: "currentColor", path: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.95a15.6 15.6 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.9 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.6 15.6 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z" };
       const channelSite = (site) => ({ ...CHANNEL_OTHER, ...site, ...CHANNEL_SITES.find((x) => x.key === site.key) });
       const channelSites = () => { // theo thứ tự người dùng kéo trong Cài đặt; cái chưa xếp nằm cuối
-        const order = prefGet("channelOrder", []), place = (site) => (order.indexOf(site.key) + 1) || order.length + 1;
-        return [...CHANNEL_SITES.slice(0, 4), ...prefGet("channelExtra", []).map(channelSite)].sort((a, b) => place(a) - place(b));
+        const order = channelConfig.order, place = (site) => (order.indexOf(site.key) + 1) || order.length + 1;
+        return [...CHANNEL_SITES.slice(0, 4), ...channelConfig.extra.map(channelSite)].sort((a, b) => place(a) - place(b));
       };
       const channelLogo = (site) => `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="${site.color}" d="${site.path}"/></svg>`;
       function drawChannelTabs() {
@@ -16285,6 +16322,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       }
       /* Danh sách đang sửa trong Cài đặt; chỉ áp dụng khi bấm Lưu cài đặt. */
       let channelDraft = [];
+      let channelDraftSaved = "";
+      const channelDraftConfig = () => ({
+        links: Object.fromEntries(channelDraft.filter((site) => site.link).map((site) => [site.key, site.link])),
+        extra: channelDraft.filter((site) => !CHANNEL_SITES.slice(0, 4).some((x) => x.key === site.key)).map(({ key, name }) => ({ key, name })),
+        order: channelDraft.map((site) => site.key),
+      });
       function readChannelRows() {
         channelDraft = $$("#channelLinkRows > label").map((row) => { // thứ tự trên màn là thứ tự tag
           const input = row.querySelector("[data-channel-link]"), name = row.querySelector(".site-name");
@@ -16298,7 +16341,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       }
 
       // Link kênh: đặt trong Cài đặt, lưu theo tài khoản, mở trên trình duyệt.
-      const channelUrl = () => prefGet(`channelLinks.${channelPlatform}`, "");
+      const channelUrl = () => channelConfig.links[channelPlatform] || "";
       const channelName = () => escapeHtml(channelSites().find((site) => site.key === channelPlatform)?.name || "");
       /** Bấm đúp tên nền tảng: hỏi trước, đồng ý mới mở. Chưa có link thì hỏi sang Cài đặt. */
       function askOpenChannel() {
@@ -17454,7 +17497,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         try {
           const d = await api("/api/ops-stats?range=week");
           const latest = opsChannelLatest(d);
-          setText("#qoFollowers", latest ? fmtNum(latest.followers) : "—");
+          const counts = d.channel?.followers || (latest ? { tiktok: latest.followers } : {});
+          const sites = channelSites().filter((site) => counts[site.key] != null); // chỉ nền tảng đang có tag
+          setText("#qoFollowers", sites.length ? fmtNum(sites.reduce((sum, site) => sum + counts[site.key], 0)) : "—");
+          setText("#qoFollowersBy", sites.map((site) => `${site.name} ${fmtNum(counts[site.key])}`).join(" · ") || "Chưa có số liệu");
           const affBy = (d.aff && d.aff.projectsByStatus) || {};
           const affActive = d.aff && d.aff.inProduction != null ? d.aff.inProduction
             : ["draft", "generating_script", "rendering"].reduce((sum, k) => sum + (affBy[k] || 0), 0);
@@ -19083,6 +19129,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
       }
 
+      let installedVersion = "";
       async function checkDesktopUpdate() {
         const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
         if (!isLocal) return;
@@ -19091,7 +19138,17 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           // duyệt nên không vướng CORS (bản ≤1.4.3 hỏi thẳng Render và bị
           // chặn im lặng, banner không bao giờ hiện).
           const info = await fetch("/api/desktop/update-status", { cache: "no-store" }).then((r) => r.json());
-          if (!info || !info.updateAvailable) return;
+          if (!info?.current) return;
+          installedVersion = info.current;
+          // Máy đã chạy đúng bản đang phát hành (tự cập nhật hay cài tay đều vậy): báo một lần cho mỗi bản.
+          if (info.current === info.latest) {
+            api("/api/notifications", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ kind: "update_installed", title: `App · Bản v${info.current} · Đã cài xong`, body: info.notes || "", dedupeKey: `installed:${info.current}` }),
+            }).then(() => loadNotifications().catch(() => {})).catch(() => {});
+          }
+          if (!info.updateAvailable) return;
           api("/api/notifications", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
