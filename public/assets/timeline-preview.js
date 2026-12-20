@@ -8,6 +8,7 @@
   const { clamp, num } = Fx;
   const layers = new Map();
   const texts = new Map();
+  let fly = null;
   let root = null, stage = null, words = null, ui = null, defs = null, last = null, dragging = null, noise = "", queued = 0;
   const el = (cls, parent, tag = "div") => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.appendChild(e); return e; };
   const css = (e, o) => { for (const k in o) { const v = String(o[k]); if (e.__s?.[k] === v) continue; (e.__s ??= {})[k] = v; if (k.startsWith("-")) e.style.setProperty(k, v); else e.style[k] = v; } };
@@ -24,17 +25,17 @@
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("width", "0"); svg.setAttribute("height", "0"); svg.style.position = "absolute";
     root.appendChild(svg); defs = svg;
-    stage = el("pv-stage", root); words = el("pv-words", root); ui = el("pv-ui", root);
+    stage = el("pv-stage", root); fly = el("pv-fly", root, "canvas"); words = el("pv-words", root); ui = el("pv-ui", root);
     root.addEventListener("pointerdown", onDown); watcher.disconnect(); watcher.observe(frame);
   }
 
   /** Seconds into the source file at `rel` seconds after the clip's start. */
   function sourceTime(clip, rel) {
-    const speed = clamp(num(clip.speed, 1) || 1, 0.5, 2), span = clip.duration * speed, trim = num(clip.trim_in, 0), K = 1.1;
+    const speed = clamp(num(clip.speed, 1) || 1, 0.25, 4), span = clip.duration * speed, trim = num(clip.trim_in, 0), map = Fx.speedMap(clip);
     if (clip.freeze) return { at: trim, rate: 0 };
-    if (clip.speed_mode === "ramp-up") { const q = speed * (1 - Math.exp(-K)), u = Math.min(0.9999, (rel * q) / span); return { at: trim - (span / K) * Math.log(1 - u), rate: q / (K * (1 - u)) }; }
-    if (clip.speed_mode === "ramp-down") { const q = speed * (Math.exp(K) - 1), u = (rel * q) / span; return { at: trim + (span / K) * Math.log(1 + u), rate: q / (K * (1 + u)) }; }
-    if (clip.reverse && span <= 60) return { at: trim + Math.max(0, span - rel * speed), rate: 0 };
+    const v = rel / Math.max(0.01, clip.duration), used = map && v < 1 ? map.q(v) * span : rel * speed;
+    if (clip.reverse && span <= 60) return { at: trim + Math.max(0, span - used), rate: 0 };
+    if (map) return { at: trim + used, rate: map.g(v) * speed };
     return { at: trim + rel * speed, rate: speed };
   }
 
@@ -155,10 +156,87 @@
     return masks.get(id);
   }
 
+  // ---------- wipes with a shape: every step drawn once into one long strip ----------
+  const strips = new Map(), STEPS = 30;
+  function wipeStrip(type, ratio) {
+    const id = `${type.id}|${ratio.toFixed(3)}`;
+    if (strips.has(id)) return strips.get(id);
+    const w = ratio > 1 ? 192 : 108, h = Math.round(w / ratio), pad = 2, cell = w + pad * 2, make = () => { const c = document.createElement("canvas"); c.width = cell * (STEPS + 1); c.height = h; return c; };
+    const mask = make(), rim = type.rim ? make() : null;
+    for (let f = 0; f <= STEPS; f++) {
+      const film = Fx.wipePixels(type, f / STEPS, w, h);
+      // The edge columns are repeated so scaling does not mix two steps.
+      const paint = (canvas, put) => { const g = canvas.getContext("2d"), pic = g.createImageData(cell, h); for (let y = 0; y < h; y++) for (let x = 0; x < cell; x++) put(pic.data, (y * cell + x) * 4, y * w + clamp(x - pad, 0, w - 1)); g.putImageData(pic, f * cell, 0); };
+      paint(mask, (d, o, i) => { d[o + 3] = film.mask[i]; });
+      if (rim) paint(rim, (d, o, i) => { d[o] = d[o + 1] = d[o + 2] = film.grey[i]; d[o + 3] = film.alpha[i]; });
+    }
+    const out = { mask: `url(${mask.toDataURL()})`, rim: rim ? `url(${rim.toDataURL()})` : "", w, cell, pad };
+    if (strips.size > 24) strips.clear();
+    strips.set(id, out);
+    return out;
+  }
+  function shapeWipe(L, clip, t, m, transitions, order) {
+    const v = transitions.find((q) => q.b?.id === clip.id && q.type.m && t < q.at + q.d);
+    if (!v) { if (L.wiped) { L.wiped = false; css(L.el, { maskImage: "none" }); L.rim?.remove(); L.rim = null; } return; }
+    L.wiped = true;
+    const S = wipeStrip(v.type, m.W / m.H), f = Math.round(clamp((t - v.at) / v.d, 0, 1) * STEPS), z = m.fw / S.w, size = `${S.cell * (STEPS + 1) * z}px 100%`, place = `${-(f * S.cell + S.pad) * z}px 0`;
+    css(L.el, { maskImage: S.mask, maskSize: size, maskPosition: place, maskRepeat: "no-repeat" });
+    if (!S.rim) return;
+    if (!L.rim) L.rim = el("pv-layer", stage);
+    css(L.rim, { zIndex: order * 2 + 1, backgroundImage: S.rim, backgroundSize: size, backgroundPosition: place, backgroundRepeat: "no-repeat" });
+  }
+
+  // ---------- things that fly over the picture ----------
+  const flyPaths = new Map(), flyPics = new Map(), flyLists = new Map();
+  function flyPath(id) {
+    if (!flyPaths.has(id)) { const path = Fx.SPRITES[id], q = Fx.pathBox(path), c = new Path2D(); c.addPath(new Path2D(Fx.svgPath(path)), new DOMMatrix().translate(-(q.l + q.r) / 2, -(q.t + q.b) / 2)); flyPaths.set(id, c); }
+    return flyPaths.get(id);
+  }
+  /** A blurred one is kept as a picture: blurring each anew is too slow. */
+  function flyPic(p, w, h, bl) {
+    const step = Math.max(4, w * 0.12), key = [p.p, p.c, Math.round(w / step), Math.round(step * 2), Math.round(h / w * 10), Math.round(bl * 2)].join();
+    if (!flyPics.has(key)) {
+      const edge = Math.ceil(bl * 3) + 1, c = document.createElement("canvas"), g = c.getContext("2d");
+      c.width = Math.ceil(w) + edge * 2; c.height = Math.ceil(h) + edge * 2;
+      if (bl > 0.2) g.filter = `blur(${bl}px)`;
+      g.translate(c.width / 2, c.height / 2); g.scale(w / 2, h / 2); g.fillStyle = p.c; g.fill(flyPath(p.p));
+      if (flyPics.size > 500) flyPics.clear();
+      flyPics.set(key, { c, w });
+    }
+    return flyPics.get(key);
+  }
+  function paintFlyers(g, list, t, q) {
+    for (const p of list) {
+      const a = Fx.spriteAt(p, t);
+      if (!a || a.o <= 0.003) continue;
+      const w = a.s * q, h = w * p.ar, turn = (a.r * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+      g.globalAlpha = a.o;
+      if (p.bl) { const pic = flyPic(p, w, h, p.bl * q), k = w / pic.w; g.setTransform(cos * k, sin * k, -sin * k, cos * k, a.x * q, a.y * q); g.drawImage(pic.c, -pic.c.width / 2, -pic.c.height / 2); }
+      else { g.setTransform((cos * w) / 2, (sin * w) / 2, (-sin * h) / 2, (cos * h) / 2, a.x * q, a.y * q); g.fillStyle = p.c; g.fill(flyPath(p.p)); }
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  }
+  function flyersOf(clip, m) {
+    const key = [clip.start_time, clip.duration, clip.fx_effect, clip.fx_json, m.W, m.H].join("|"), known = flyLists.get(clip.id);
+    if (known?.key === key) return known.list;
+    const list = Fx.sprites(clip, 0, m.W, m.H);
+    if (flyLists.size > 200) flyLists.clear();
+    flyLists.set(clip.id, { key, list });
+    return list;
+  }
+  function drawFly(clips, trans, t, m) {
+    const list = [...clips.flatMap((c) => flyersOf(c, m)), ...Fx.lightSprites(trans, m.W, m.H)].filter((p) => t >= p.a && t < p.b);
+    if (!list.length) { css(fly, { display: "none" }); return; }
+    css(fly, { display: "block" });
+    const dpr = Math.min(2, globalThis.devicePixelRatio || 1), W = Math.round(m.fw * dpr), H = Math.round(m.fh * dpr), g = fly.getContext("2d");
+    if (fly.width !== W || fly.height !== H) { fly.width = W; fly.height = H; } else g.clearRect(0, 0, W, H);
+    paintFlyers(g, list, t, W / m.W);
+  }
+
   function drawLayer(L, clip, t, ctx, m, parts, order, overlay) {
     const x = Fx.extra(clip), look = Fx.look(clip), s = Fx.stateAt(parts, t);
     const nw = L.media.naturalWidth || L.media.videoWidth || 0, nh = L.media.naturalHeight || L.media.videoHeight || 0;
-    css(L.el, { display: nw ? "block" : "none", zIndex: order, opacity: (clamp(num(clip.opacity, 100), 0, 100) / 100) * s.o, mixBlendMode: overlay && clip.blend_mode !== "normal" ? BLEND[clip.blend_mode] || "normal" : "normal" });
+    css(L.el, { display: nw ? "block" : "none", zIndex: order * 2, opacity: (clamp(num(clip.opacity, 100), 0, 100) / 100) * s.o, mixBlendMode: overlay && clip.blend_mode !== "normal" ? BLEND[clip.blend_mode] || "normal" : "normal" });
     if (!nw) return;
     css(L.el, { clipPath: s.wx || s.wy ? `inset(${Math.max(0, s.wy) * 100}% ${Math.max(0, -s.wx) * 100}% ${Math.max(0, -s.wy) * 100}% ${Math.max(0, s.wx) * 100}%)` : "none" });
     const c = x.crop || {}, f = (v) => clamp(num(v, 0), 0, 90) / 100, l = f(c.l), tp = f(c.t);
@@ -170,7 +248,7 @@
     const scale = (Math.max(5, num(clip.scale, 100)) / 100) * s.s;
     css(L.box, {
       width: `${w}px`, height: `${h}px`, marginLeft: `${-w / 2}px`, marginTop: `${-h / 2}px`,
-      transform: `translate(${num(clip.pos_x, 0) * m.kc + s.x * m.fw}px,${num(clip.pos_y, 0) * m.kc + s.y * m.fh}px) scale(${scale}) rotate(${num(clip.rotation, 0) + s.r}deg)${flip}`,
+      transform: `translate(${num(clip.pos_x, 0) * m.kc + s.x * m.fw}px,${num(clip.pos_y, 0) * m.kc + s.y * m.fh}px) scale(${scale * s.sx},${scale * s.sy}) rotate(${num(clip.rotation, 0) + s.r}deg)${flip}`,
       filter: s.b > 0.2 ? `blur(${(s.b * m.ku).toFixed(2)}px)` : "none",
     });
     const filter = useFilter(`pvf-${clip.id}`, look, m.ku), key = Fx.keyOf(x), viaCanvas = look.pixel || look.mirror || key;
@@ -185,7 +263,8 @@
       try {
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.clearRect(0, 0, W, H);
-        if (look.mirror === "h") { g.drawImage(L.media, sx, sy, sw / 2, sh, 0, 0, W / 2, H); g.setTransform(-1, 0, 0, 1, W, 0); g.drawImage(L.media, sx, sy, sw / 2, sh, 0, 0, W / 2, H); }
+        if (look.mirror === "hv") for (const [a, d, e, f] of [[1, 1, 0, 0], [-1, 1, W, 0], [1, -1, 0, H], [-1, -1, W, H]]) { g.setTransform(a, 0, 0, d, e, f); g.drawImage(L.media, sx, sy, sw / 2, sh / 2, 0, 0, W / 2, H / 2); }
+        else if (look.mirror === "h") { g.drawImage(L.media, sx, sy, sw / 2, sh, 0, 0, W / 2, H); g.setTransform(-1, 0, 0, 1, W, 0); g.drawImage(L.media, sx, sy, sw / 2, sh, 0, 0, W / 2, H); }
         else if (look.mirror === "v") { g.drawImage(L.media, sx, sy, sw, sh / 2, 0, 0, W, H / 2); g.setTransform(1, 0, 0, -1, 0, H); g.drawImage(L.media, sx, sy, sw, sh / 2, 0, 0, W, H / 2); }
         else g.drawImage(L.media, sx, sy, sw, sh, 0, 0, W, H);
         if (key) { const pic = g.getImageData(0, 0, W, H); Fx.applyKey(pic.data, key); g.putImageData(pic, 0, 0); }
@@ -193,6 +272,7 @@
     }
     drawOver(L, look, m.ku, w, h);
     css(L.box, { maskImage: maskUrl(x.mask, w, h), maskSize: "100% 100%" });
+    shapeWipe(L, clip, t, m, ctx.transitions, order);
     css(L.bg, { display: clip.bg_blur ? "block" : "none" });
     if (clip.bg_blur) {
       const W = 72, H = Math.round((72 * m.fh) / m.fw), q = Math.max(W / nw, H / nh);
@@ -225,34 +305,62 @@
     ruler.font = `${look.italic ? "italic " : ""}${look.bold ? 700 : 400} ${look.size}px ${look.css}`;
     ruler.letterSpacing = `${look.spacing || 0}px`;
     const wide = (words) => ruler.measureText(words.join(" ")).width;
-    const out = text.split("\n").map((part) => {
-      // Fill each line, then move last words down while that evens out two lines.
-      const rows = [[]];
-      for (const word of part.split(" ")) {
-        const row = rows[rows.length - 1];
-        if (row.length && wide([...row, word]) > max) rows.push([word]); else row.push(word);
-      }
-      for (let again = true, left = 200; again && left > 0; left--) {
-        again = false;
-        for (let i = 0; i + 1 < rows.length; i++) {
-          const a = rows[i], b = rows[i + 1];
-          if (a.length < 2) continue;
-          const word = a[a.length - 1], a2 = a.slice(0, -1), b2 = [word, ...b];
-          if (Math.abs(wide(a2) - wide(b2)) < Math.abs(wide(a) - wide(b))) { rows[i] = a2; rows[i + 1] = b2; again = true; }
-        }
-      }
-      return rows.map((row) => row.join(" ")).join("\n");
-    }).join("\n");
+    const out = text.split("\n").map((part) => Fx.breakRows(part.split(" "), wide, max).map((row) => row.join(" ")).join("\n")).join("\n");
     if (brokenLines.size > 400) brokenLines.clear();
     brokenLines.set(key, out);
     return out;
   }
-  document.fonts?.addEventListener?.("loadingdone", () => { brokenLines.clear(); again(); });
+  document.fonts?.addEventListener?.("loadingdone", () => { brokenLines.clear(); widths.clear(); again(); });
   const rgba = (hex, a) => { const n = parseInt(String(hex).replace("#", ""), 16) || 0; return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+  // ---------- text whose letters are placed one by one ----------
+  const widths = new Map();
+  function letterWidths(st) {
+    const font = `${st.italic ? "italic " : ""}${st.bold ? 700 : 400} 200px ${st.font.css}`;
+    return (ch) => {
+      const id = `${font}|${ch}`;
+      if (!widths.has(id)) { ruler ||= document.createElement("canvas").getContext("2d"); ruler.font = font; ruler.letterSpacing = "0px"; widths.set(id, ruler.measureText(ch).width / 200); }
+      return widths.get(id);
+    };
+  }
+  const px2 = (v) => Math.round(v * 100) / 100;
+  function drawLetters(T, clip, t, m, order, st, s) {
+    const k = m.k6, size = st.size * k, key = [st.text, size, st.spacing, st.bold, st.italic, st.font.css, st.curve, st.shape, m.fw].join("|");
+    if (T.sig !== key) {
+      T.sig = key; T.el.textContent = ""; T.el.__s = {}; T.el.removeAttribute("style"); T.el.__hug = "";
+      T.layout = Fx.layoutText(st, size, st.spacing * k, (m.fw * st.width) / 100, letterWidths(st));
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "pv-back"); T.el.appendChild(svg); T.back = svg; T.backSig = "";
+      T.rows = [0, 1].map(() => T.layout.letters.map((g) => { const e = el("pv-letter", T.el, "span"); e.textContent = g.ch; return e; }));
+    }
+    const L = T.layout, scale = (Math.max(5, num(clip.scale, 100)) / 100) * s.s, { letters, boxes } = Fx.lettersAt(clip, st, L, t, s);
+    css(T.el, {
+      zIndex: order, left: `${50 + num(clip.pos_x, 0)}%`, top: `${50 + num(clip.pos_y, 0)}%`, width: `${L.w}px`, height: `${L.h}px`,
+      transform: `translate(-50%,-50%) translate(${s.x * m.fw}px,${s.y * m.fh}px) rotate(${num(clip.rotation, 0) + s.r}deg) scale(${scale})`,
+      opacity: (clamp(num(clip.opacity, 100), 0, 100) / 100) * s.o, fontFamily: st.font.css, fontSize: `${size}px`, lineHeight: st.font.ratio, fontWeight: st.bold ? 700 : 400, fontStyle: st.italic ? "italic" : "normal",
+      filter: s.b > 0.2 ? `blur(${(s.b * m.ku).toFixed(2)}px)` : "none",
+    });
+    let back = "";
+    if (st.shape) back = `<path d="${Fx.svgPath(Fx.shapePath(st.shape, L.w, L.h, L.lh))}" fill="${st.shapeC}" fill-opacity="${st.shapeA}"/>`;
+    else if (st.bg && st.bgA) { const w = L.w + st.pad * 2 * k, h = L.h + st.pad * 2 * k; back = `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" fill="${st.bg}" fill-opacity="${st.bgA}"/>`; }
+    for (const q of boxes) back += `<path transform="translate(${q.x} ${q.y}) rotate(${q.r})" d="${Fx.svgPath(Fx.shapePath("round", q.w - q.h * 0.55, q.h * 0.7, q.h * 0.8))}" fill="${st.lit}"/>`;
+    if (T.backSig !== back) { T.backSig = back; T.back.innerHTML = back; }
+    const shadows = [];
+    if (st.shadow) shadows.push(`${1.5 * k}px ${1.5 * k}px 0 rgba(0,0,0,.55)`);
+    if (st.glow) for (const r of [3, 7, 12]) shadows.push(`0 0 ${r * k}px ${st.glow}`);
+    const edge = { "-webkit-text-stroke": st.strokeW > 0 ? `${st.strokeW * 2 * k}px ${st.strokeC}` : "0px transparent", textShadow: shadows.join(",") || "none", color: st.strokeW > 0 ? st.strokeC : "transparent" };
+    letters.forEach((g, i) => {
+      const place = { transform: `translate(-50%,-50%) translate(${px2(g.x)}px,${px2(g.y)}px) rotate(${px2(g.r)}deg) scale(${g.s})`, opacity: g.o };
+      css(T.rows[0][i], { ...place, ...edge });
+      css(T.rows[1][i], { ...place, color: g.grad ? "transparent" : g.c, backgroundImage: g.grad ? `linear-gradient(${g.grad[0]} 22%,${g.grad[1]} 78%)` : "none" });
+    });
+  }
   function drawText(clip, t, m, order) {
     let T = texts.get(clip.id);
-    if (!T) { T = { el: el("pv-text", words) }; T.el.dataset.pvClip = clip.id; texts.set(clip.id, T); }
+    const apart = Fx.byLetter(clip);
+    if (T && T.apart !== apart) { T.el.remove(); texts.delete(clip.id); T = null; }
+    if (!T) { T = { el: el(apart ? "pv-text apart" : "pv-text", words), apart }; T.el.dataset.pvClip = clip.id; texts.set(clip.id, T); }
     const k = m.k6, st = Fx.textStyle(clip), s = Fx.stateAt(Fx.parts(clip, { text: true, W: m.W, H: m.H }), t);
+    if (apart) { drawLetters(T, clip, t, m, order, st, s); return; }
     st.text = breakLines(st.text, { size: st.size * k, spacing: st.spacing * k, bold: st.bold, italic: st.italic, css: st.font.css }, (m.fw * st.width) / 100);
     const chars = [...st.text], shown = s.c < 1 ? Math.round(chars.length * s.c) : -1;
     const list = st.text.split(/(\s+)/), total = list.filter((w) => w.trim()).length, lit = s.k >= 0 ? Math.min(total - 1, Math.floor(s.k * total)) : -1;
@@ -387,6 +495,7 @@
     const sorted = (type) => of(type).filter((c) => c.source_asset_id).sort((a, b) => order.get(a.track_id) - order.get(b.track_id) || a.start_time - b.start_time);
     const overlays = sorted("overlay"), over = new Set(overlays.map((c) => c.id)), visual = [...sorted("video"), ...overlays];
     const trans = Fx.pairTransitions(visual, of("transition"));
+    ctx.transitions = trans;
     const keep = new Set();
     let main = null, blind = false;
     visual.forEach((clip, i) => {
@@ -400,14 +509,15 @@
       if (L && L.url !== url) { drop(clip.id); L = null; }
       if (!L) { L = makeLayer(clip, asset, url); layers.set(clip.id, L); }
       if (asset.type === "video") syncVideo(L, clip, shown ? t : clip.start_time, ctx, shown);
-      if (!shown) { css(L.el, { display: "none" }); return; }
+      if (!shown) { css(L.el, { display: "none" }); L.rim?.remove(); L.rim = null; return; }
       const parts = Fx.parts(clip, { W: m.W, H: m.H, transitions: trans });
       drawLayer(L, clip, t, ctx, m, parts, i + 1, over.has(clip.id));
       if (!over.has(clip.id) && live(clip)) { main = clip; blind ||= !!L.blind; }
     });
     for (const id of [...layers.keys()]) if (!keep.has(id)) drop(id);
     let shade = "transparent";
-    for (const v of trans) if (v.type.cover && v.a && v.b && t >= v.at && t < v.at + v.d) { const u = (t - v.at) / v.d, o = u < 0.5 ? u * 2 : 2 - u * 2; shade = v.type.cover === "white" ? `rgba(255,255,255,${o})` : `rgba(0,0,0,${o})`; }
+    for (const v of trans) if (v.type.cover && v.a && v.b && t >= v.at && t < v.at + v.d) { const u = (t - v.at) / v.d, o = u < 0.5 ? u * 2 : 2 - u * 2; shade = rgba({ white: "#ffffff", black: "#000000" }[v.type.cover] || v.type.cover, o); }
+    drawFly(visual.filter((c) => live(c) && layers.has(c.id)), trans, t, m);
     // Words are laid out at the size of the exported picture and the whole layer
     // is then scaled down, so lines break alike however small the frame is.
     const full = { ...m, fw: m.W, fh: m.H, kc: 1, k6: m.H / 660, ku: Math.min(m.W, m.H) / 1080 };
@@ -426,7 +536,7 @@
     const L = layers.get(id);
     if (!L) return;
     if (L.kind === "video") { L.media.pause(); L.media.removeAttribute("src"); L.media.load(); }
-    L.el.remove(); layers.delete(id);
+    L.el.remove(); L.rim?.remove(); layers.delete(id);
     defs.querySelector(`[id="pvf-${id}"]`)?.remove();
   }
   function pause() { for (const L of layers.values()) if (L.kind === "video" && !L.media.paused) L.media.pause(); if (last) { last.playing = false; again(); } }
@@ -440,18 +550,28 @@
   }
   /** One sample picture with a look applied, for the library tiles. */
   let tileDefs = null, tileNo = 0;
-  function paintTile(host, look, img) {
+  function paintTile(host, look, img, effect) {
     if (!tileDefs) { tileDefs = document.createElementNS("http://www.w3.org/2000/svg", "svg"); tileDefs.setAttribute("width", "0"); tileDefs.setAttribute("height", "0"); tileDefs.style.position = "absolute"; document.body.appendChild(tileDefs); }
     const c = document.createElement("canvas"), k = look.pixel ? 7 : 1, W = (c.width = Math.round(160 / k)), H = (c.height = Math.round(120 / k)), g = c.getContext("2d"), m = look.mirror;
-    const part = () => (m === "h" ? g.drawImage(img, 0, 0, 80, 120, 0, 0, W / 2, H) : m === "v" ? g.drawImage(img, 0, 0, 160, 60, 0, 0, W, H / 2) : g.drawImage(img, 0, 0, W, H));
+    const part = () => (m === "hv" ? g.drawImage(img, 0, 0, 80, 60, 0, 0, W / 2, H / 2) : m === "h" ? g.drawImage(img, 0, 0, 80, 120, 0, 0, W / 2, H) : m === "v" ? g.drawImage(img, 0, 0, 160, 60, 0, 0, W, H / 2) : g.drawImage(img, 0, 0, W, H));
     part();
-    if (m === "h") { g.setTransform(-1, 0, 0, 1, W, 0); part(); } else if (m === "v") { g.setTransform(1, 0, 0, -1, 0, H); part(); }
+    if (m === "hv") for (const v of [[-1, 0, 0, 1, W, 0], [1, 0, 0, -1, 0, H], [-1, 0, 0, -1, W, H]]) { g.setTransform(...v); part(); }
+    else if (m === "h") { g.setTransform(-1, 0, 0, 1, W, 0); part(); } else if (m === "v") { g.setTransform(1, 0, 0, -1, 0, H); part(); }
     const keep = defs; defs = tileDefs;
     c.style.filter = useFilter(`pvt-${++tileNo}`, look, 0.16); defs = keep;
     if (look.pixel) c.style.imageRendering = "pixelated";
     const over = document.createElement("span"); over.className = "pv-over";
     host.append(c, over);
     drawOver({ over }, look, 0.4, 80, 60);
+    // Flying things: a still picture, moving while the mouse rests on it.
+    const list = effect ? Fx.sprites({ start_time: 0, duration: 8, fx_effect: effect, fx_json: '{"fxAmt":45}' }, 0, 640, 480).map((p) => ({ ...p, s0: p.s0 * 1.5, s1: p.s1 * 1.5 })) : [];
+    if (!list.length) return;
+    const top = document.createElement("canvas"); top.width = 160; top.height = 120; top.className = "fx-fly"; host.append(top);
+    const pen = top.getContext("2d"), draw = (t) => { pen.clearRect(0, 0, 160, 120); paintFlyers(pen, list, t, 0.25); };
+    draw(effect === "strobe" ? 3.45 : 3);
+    let raf = 0; const tile = host.parentElement || host;
+    tile.addEventListener("pointerenter", () => { const t0 = performance.now(); cancelAnimationFrame(raf); const go = (now) => { draw((3 + (now - t0) / 1000) % 8); raf = requestAnimationFrame(go); }; raf = requestAnimationFrame(go); });
+    tile.addEventListener("pointerleave", () => cancelAnimationFrame(raf));
   }
 
   globalThis.TimelinePreview = { render, boxOf, paintTile, pause };

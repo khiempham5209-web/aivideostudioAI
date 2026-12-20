@@ -1,3 +1,4 @@
+import { warpAudio } from "../render/warp-audio.js";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -26,8 +27,22 @@ describe("concatWithSilence", () => {
     );
     expect(existsSync(out)).toBe(true);
     const d = await getDurationSec(out);
-    // 2s + 0.3s + 3s = 5.3s, allow ±0.3s
-    expect(d).toBeGreaterThan(5.0);
-    expect(d).toBeLessThan(5.6);
+    // 0.3s lead-in + 2s + 0.3s + 3s = 5.6s, allow ±0.3s
+    expect(d).toBeGreaterThan(5.3);
+    expect(d).toBeLessThan(5.9);
+  });
+});
+
+describe("warpAudio", () => {
+  it("puts each sound where the speed curve puts the picture", () => {
+    // A click every half second of a 4 s source; it starts faster than it ends.
+    const rate = 44100, input = new Float32Array(rate * 8);
+    for (let k = 1; k < 8; k++) for (let i = 0; i < 600; i++) { const s = (k * rate) / 2 + i; input[2 * s] = input[2 * s + 1] = Math.sin(i / 7); }
+    const share = [0, 0.33, 0.6, 0.8, 1], out = warpAudio(input, rate * 3, share), found: number[] = [];
+    for (let i = 0; i < rate * 3; i++) if (Math.abs(out[2 * i]) > 0.3 && (!found.length || i / rate - found[found.length - 1] > 0.12)) found.push(i / rate);
+    const where = (v: number) => { const i = Math.min(3, share.findIndex((x) => x > v) - 1); return ((i + (v - share[i]) / (share[i + 1] - share[i])) / 4) * 3; };
+    const want = [1, 2, 3, 4, 5, 6, 7].map((k) => where(k / 8));
+    expect(found).toHaveLength(want.length);
+    found.forEach((t, i) => expect(Math.abs(t - want[i])).toBeLessThan(0.03));
   });
 });

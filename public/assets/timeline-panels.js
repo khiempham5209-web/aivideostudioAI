@@ -4,7 +4,7 @@
  * from timeline-fx.js, so a new filter or transition only needs adding there. */
 (function () {
   "use strict";
-  const Fx = globalThis.TimelineFx, Pv = globalThis.TimelinePreview;
+  const Fx = globalThis.TimelineFx, Pv = globalThis.TimelinePreview, More = globalThis.EditMore;
   const $one = (sel, from = document) => from.querySelector(sel);
   const $all = (sel, from = document) => [...from.querySelectorAll(sel)];
   const groupsOf = (list) => [...new Set(list.map((v) => v.group))].map((name) => [name, list.filter((v) => v.group === name)]);
@@ -16,7 +16,7 @@
   // Settings of a part that is off (mask size with no mask...) are greyed out.
   function dimUnused() {
     const val = (k) => $one(`#clipInspectorPanel [data-fx="${k}"]`)?.value, key = !!$one('[data-fx-on="key.c"]')?.checked;
-    const rows = [...["s", "f", "inv"].map((k) => [`mask.${k}`, !!val("mask.id")]), ["key.s", key], ["key.b", key], ["in.d", !!val("in.id")], ["out.d", !!val("out.id")]];
+    const rows = [...["s", "f", "inv"].map((k) => [`mask.${k}`, !!val("mask.id")]), ["key.s", key], ["key.b", key], ["in.d", !!val("in.id")], ["out.d", !!val("out.id")], ["txt.sc", !!val("txt.shape")], ["txt.sa", !!val("txt.shape")]];
     for (const [k, on] of rows) { const e = $one(`#clipInspectorPanel [data-fx="${k}"]`); if (!e) continue; e.disabled = !on; (e.type === "number" ? e : e.parentElement).style.opacity = on ? "" : ".4"; }
   }
   function fillExtra(clip) {
@@ -31,7 +31,25 @@
       shownValue(input);
     }
     if (typeof paintAllRanges === "function") paintAllRanges($one("#clipInspectorPanel"));
+    showInk();
     dimUnused();
+    More.refresh();
+  }
+  // Colour of the letters: one colour, a gradient (txt.gr) or several colours
+  // across the letters (txt.cs). Both are lists in one hidden input each.
+  const INK = { gr: ["#fff6c9", "#f0a500"], cs: ["#ff5fa2", "#ffb703", "#4cc9f0"] };
+  const inkInput = (k) => $one(`#clipInspectorPanel [data-fx="txt.${k}"]`);
+  function showInk() {
+    const mode = $one("#clipInkMode");
+    if (!mode) return;
+    const kind = inkInput("cs").value ? "cs" : inkInput("gr").value ? "gr" : "", list = kind ? inkInput(kind).value.split(",") : [];
+    mode.value = kind;
+    $one("#clipInkColors").replaceChildren(...list.map((c, i) => { const n = document.createElement("input"); n.type = "color"; n.value = c; n.dataset.ink = i; n.setAttribute("aria-label", `Màu ${i + 1}`); return n; }),
+      ...(kind === "cs" ? [["more", "＋", "Thêm một màu", list.length < 6], ["less", "−", "Bớt một màu", list.length > 2]].filter((v) => v[3]).map(([id, t, name]) => { const n = document.createElement("button"); n.type = "button"; n.className = "btn"; n.dataset.inkAct = id; n.textContent = t; n.title = name; n.setAttribute("aria-label", name); return n; }) : []));
+  }
+  function setInk(kind, list) {
+    for (const k of ["gr", "cs"]) inkInput(k).value = k === kind ? list.join(",") : "";
+    inkInput("gr").dispatchEvent(new Event("input", { bubbles: true }));
   }
   function readExtra(clip) {
     const x = structuredClone(Fx.extra(clip));
@@ -67,7 +85,8 @@
       + box("🎭 Mặt nạ", `<select data-fx="mask.id" data-def="" aria-label="Mặt nạ">${opt("", "Không")}${Fx.MASKS.map(([id, name]) => opt(id, name)).join("")}</select>${range("mask.s", "Cỡ %", 5, 100, 80)}${range("mask.f", "Làm mềm viền", 0, 100)}${check("mask.inv", "Đảo ngược (giữ phần ngoài)")}`, "clipMaskGroup", "video overlay")
       + box("🟩 Xóa phông một màu", `${color("key.c", "Bật, chọn màu phông", "#00ff00")}${range("key.s", "Mức xóa", 0, 100, 40)}${range("key.b", "Mềm viền", 0, 100, 20)}<p class="tiny" style="margin:0;">Dùng cho video quay trước phông xanh hoặc nền một màu. Đặt clip ở track Overlay để thấy lớp dưới.</p>`, "clipKeyGroup", "video overlay")
       + box("🎬 Hoạt ảnh", `<div class="anim-grid"><label>Vào</label><select data-fx="in.id" data-def=""></select>${seconds("in.d")}<label>Ra</label><select data-fx="out.id" data-def=""></select>${seconds("out.d")}<label>Lặp lại</label><select data-fx="combo.id" data-def="" style="grid-column:span 2;"></select></div>`, "clipAnimGroup", "video overlay text")
-      + box("🔀 Chuyển cảnh", `<label>Kiểu</label><select id="clipTransitionType">${groupsOf(Fx.TRANSITIONS).map(([g, list]) => `<optgroup label="${g}">${list.map((t) => opt(t.id, t.name)).join("")}</optgroup>`).join("")}</select><label>Dài (giây)</label><input id="clipTransitionSeconds" type="number" min="0.2" max="2" step="0.1"><p class="tiny" style="margin:0;">Đổi là lưu luôn. Chuyển cảnh luôn nằm giữa điểm nối.</p>`, "clipTransitionGroup", "transition"));
+      + box("🔀 Chuyển cảnh", `<label>Kiểu</label><select id="clipTransitionType">${groupsOf(Fx.TRANSITIONS).map(([g, list]) => `<optgroup label="${g}">${list.map((t) => opt(t.id, t.name)).join("")}</optgroup>`).join("")}</select><label>Dài (giây)</label><input id="clipTransitionSeconds" type="number" min="0.2" max="2" step="0.1"><p class="tiny" style="margin:0;">Đổi là lưu luôn. Chuyển cảnh luôn nằm giữa điểm nối.</p>`, "clipTransitionGroup", "transition") + More.groups(box));
+    More.bind();
     // These save by themselves, so they must not mark the inspector as unsaved.
     for (const type of ["input", "change"]) $one("#clipTransitionGroup").addEventListener(type, (e) => e.stopPropagation());
     $one("#clipTransitionType").addEventListener("change", (e) => { const c = selectedClip(); if (c) updateClipRemote(c.id, { textContent: e.target.value, label: e.target.selectedOptions[0].textContent }); });
@@ -84,7 +103,14 @@
     const font = $one("#clipSubFontFamily");
     if (font) {
       font.innerHTML = Fx.FONTS.map((f) => opt(f.name === "Segoe UI" ? "Segoe UI, Arial, sans-serif" : f.css, f.name === "Segoe UI" ? "Segoe UI (mặc định)" : f.name)).join("");
-      font.closest("div").insertAdjacentHTML("afterend", `<div id="clipTextMore" data-kinds="text" style="display:grid;gap:8px;margin-top:8px;"><div style="display:flex;gap:14px;flex-wrap:wrap;">${check("txt.b", "Đậm", 1)}${check("txt.i", "Nghiêng")}${check("txt.up", "IN HOA")}${check("txt.sh", "Đổ bóng", 1)}</div>${range("txt.sp", "Giãn chữ", -2, 12)}<div class="grid" style="grid-template-columns:1fr 1fr;">${color("txt.bg", "Nền chữ", "#000000")}${color("txt.glow", "Phát sáng", "#12c2ff")}</div>${range("txt.ba", "Độ đậm nền %", 0, 100, 80)}</div>`);
+      font.closest("div").insertAdjacentHTML("afterend", `<div id="clipTextMore" data-kinds="text" style="display:grid;gap:8px;margin-top:8px;"><div style="display:flex;gap:14px;flex-wrap:wrap;">${check("txt.b", "Đậm", 1)}${check("txt.i", "Nghiêng")}${check("txt.up", "IN HOA")}${check("txt.sh", "Đổ bóng", 1)}</div>${range("txt.sp", "Giãn chữ", -2, 12)}<div class="grid" style="grid-template-columns:1fr 1fr;">${color("txt.bg", "Nền chữ", "#000000")}${color("txt.glow", "Phát sáng", "#12c2ff")}</div>${range("txt.ba", "Độ đậm nền %", 0, 100, 80)}
+        <div><label>Kiểu tô màu chữ</label><select id="clipInkMode">${opt("", "Một màu")}${opt("gr", "Chuyển màu trên xuống dưới")}${opt("cs", "Nhiều màu theo từng chữ")}</select><div class="ink-row" id="clipInkColors"></div><input type="hidden" data-fx="txt.gr" data-def=""><input type="hidden" data-fx="txt.cs" data-def=""></div>
+        ${range("txt.cv", "Uốn cong chữ", -100, 100)}
+        <div><label>Khung hình sau chữ</label><select data-fx="txt.shape" data-def="">${opt("", "Không")}${Fx.SHAPES.map(([id, name]) => opt(id, name)).join("")}</select></div>
+        <div class="grid" style="grid-template-columns:1fr 1fr;"><div><label>Màu khung hình</label><input type="color" value="#ef233c" data-fx="txt.sc" data-def="#ef233c" style="height:38px;padding:2px;"></div>${range("txt.sa", "Độ đậm khung %", 0, 100, 100)}</div></div>`);
+      $one("#clipInkMode").addEventListener("change", (e) => { const k = e.target.value; setInk(k, INK[k] || []); showInk(); });
+      $one("#clipInkColors").addEventListener("input", (e) => { const k = $one("#clipInkMode").value; setInk(k, $all("[data-ink]").map((n) => n.value)); e.stopPropagation(); });
+      $one("#clipInkColors").addEventListener("click", (e) => { const act = e.target.closest("[data-ink-act]")?.dataset.inkAct, list = inkInput("cs").value.split(","); if (!act) return; if (act === "more") list.push(["#a855f7", "#22c55e", "#ffd60a", "#ef4444"][list.length % 4]); else list.pop(); setInk("cs", list); showInk(); });
     }
     for (const r of $all('#clipScale')) r.max = "400";
     for (const type of ["input", "change"]) panel.addEventListener(type, () => setTimeout(dimUnused));
@@ -109,8 +135,8 @@
     put("main", $one("#clipTextContentGroup"), $one("#clipSubStyleGroup"), wrap("#clipScale"), wrap("#clipRotation"), wrap("#clipOpacity"), $one("#clipPlaceGroup"), $one("#clipFrameGroup"));
     put("color", $one("#clipGradeGroup"));
     put("fx", $one("#clipFxGroup"), $one("#clipMaskGroup"), $one("#clipKeyGroup"));
-    put("motion", $one("#clipTransitionGroup"), $one("#clipAnimGroup"), wrap("#clipAnimation"), $one("#clipKfEnable")?.closest(".insp-group"));
-    put("speed", $one("#clipSpeedGroup")?.parentElement, wrap("#clipSpeedMode"), line("#clipReverse"), wrap("#clipVolume"), sound, line("#clipNormalize"), line("#clipDenoise"), $one("#clipTrimStart")?.closest(".grid"), $one("#clipAudioFxGroup"), fade);
+    put("motion", $one("#clipTransitionGroup"), $one("#clipAnimGroup"), wrap("#clipAnimation"), $one("#clipPointGroup"), $one("#clipKfEnable")?.closest(".insp-group"));
+    put("speed", $one("#clipBeatGroup"), $one("#clipSpeedGroup")?.parentElement, wrap("#clipSpeedMode"), $one("#clipCurveGroup"), line("#clipReverse"), wrap("#clipVolume"), sound, line("#clipNormalize"), line("#clipDenoise"), $one("#clipTrimStart")?.closest(".grid"), $one("#clipAudioFxGroup"), fade);
     foot.append(...["#inspDirtyDot", "#applyClipInspectorButton", "#deleteClipInspectorButton"].map((id) => $one(id)).filter(Boolean));
     // Anything not named above stays reachable in the first tab.
     for (const node of [...panel.children]) if (node.tagName !== "AUDIO" && node !== parts && node !== foot) put("main", node);
@@ -198,6 +224,19 @@
     "#clipKfYTo": "Vị trí dọc lúc kết thúc. Khác điểm đầu thì hình trượt lên hoặc xuống.",
     "#clipFadeIn": "Số giây để clip từ từ hiện ra; clip tiếng thì to dần. 0 là vào luôn.",
     "#clipFadeOut": "Số giây để clip từ từ mờ đi ở cuối; clip tiếng thì nhỏ dần. 0 là dừng luôn.",
+    "#clipPointGroup": "Cho clip di chuyển, phóng, xoay hoặc mờ đi qua nhiều điểm. Ví dụ: điểm đầu cỡ 100, giữa clip cỡ 140 dời sang trái, cuối clip về 100.",
+    "[data-kf-field=\"x\"]": "Dời sang ngang so với chỗ đặt clip, tại điểm này. Số dương sang phải.",
+    "[data-kf-field=\"y\"]": "Dời lên xuống so với chỗ đặt clip, tại điểm này. Số dương xuống dưới.",
+    "[data-kf-field=\"s\"]": "Cỡ tại điểm này so với cỡ của clip. 100 là bằng cỡ clip, 150 là to gấp rưỡi.",
+    "[data-kf-field=\"r\"]": "Xoay thêm bao nhiêu độ tại điểm này. 360 là quay đủ một vòng.",
+    "[data-kf-field=\"o\"]": "Rõ hay mờ tại điểm này. 0 là không thấy, 100 là rõ hẳn.",
+    "[data-kf-ease]": "Cách chạy từ điểm này tới điểm sau: êm, đều, nhanh dần, chậm dần, hoặc giữ yên rồi nhảy.",
+    "#clipCurveGroup": "Cho clip lúc nhanh lúc chậm. Dùng để lướt nhanh đoạn phụ rồi chậm lại ở khoảnh khắc đẹp.",
+    "#clipBeatGroup": "Tìm nhịp của bài nhạc để cắt hình và chớp sáng đúng nhịp.",
+    '[data-beat-act="half"]': "Bấm khi chấm nhịp rơi vào giữa hai tiếng trống thay vì đúng tiếng trống.",
+    "#beatEvery": "Dùng mọi nhịp hay bỏ bớt. Mỗi 4 nhịp hợp với cắt cảnh, Mỗi nhịp hợp với chớp nhanh.",
+    '[data-beat-act="cut"]': "Xếp các clip ở track Video đầu tiên sát nhau, mỗi chỗ cắt rơi đúng vào một nhịp. Clip chỉ dài tối đa bằng file gốc.",
+    '[data-beat-act="flash"]': "Làm hình lóe sáng ở mỗi nhịp đã chọn, trên các clip của track Video.",
     // speed and sound
     "#clipSpeedGroup": "Phát nhanh hay chậm. 0.5x là chậm một nửa, 2x là nhanh gấp đôi. Clip dài ngắn theo tốc độ.",
     "#clipSpeedMode": "Đều là giữ một tốc độ. Hai kiểu còn lại làm hình nhanh dần hoặc chậm dần trong clip.",
@@ -222,6 +261,8 @@
     "#clipSubFontFamily": "Kiểu chữ. Các font ở đây đều có dấu tiếng Việt.",
     "txt.b": "Chữ nét đậm, dễ đọc trên điện thoại.", "txt.i": "Chữ nghiêng.", "txt.up": "Đổi hết thành chữ in hoa.", "txt.sh": "Bóng mờ sau chữ, giúp chữ nổi khỏi hình.",
     "txt.sp": "Khoảng cách giữa các chữ cái.", "txt.bg": "Tích để có khung màu sau chữ, rồi chọn màu.", "txt.glow": "Tích để chữ tỏa sáng như đèn neon, rồi chọn màu.", "txt.ba": "Khung màu sau chữ đậm hay nhạt.",
+    "#clipInkMode": "Tô chữ một màu, chuyển hai màu từ trên xuống, hoặc mỗi chữ cái một màu.", "txt.cv": "Uốn dòng chữ thành vòng cung. Số dương cong lên, số âm cong xuống, 0 là thẳng.",
+    "txt.shape": "Hình nằm sau chữ: bong bóng thoại, nhãn giá, ruy băng, sao nổ… Hình tự vừa với độ dài chữ.", "txt.sc": "Màu của hình sau chữ.", "txt.sa": "Hình sau chữ đậm hay nhạt.",
   };
   /** Puts data-tip on the name of each setting; one bubble serves them all. */
   function buildTips() {
@@ -290,7 +331,7 @@
     const text = kind === "text", sel = (key) => $one(`#clipInspectorPanel [data-fx="${key}"]`);
     const fill = (node, list) => { const key = list.map((v) => v[0]).join(); if (node && node.dataset.list !== key) { const keep = node.value; node.dataset.list = key; node.innerHTML = opt("", "Không") + list.map(([id, name]) => opt(id, name)).join(""); node.value = list.some((v) => v[0] === keep) ? keep : ""; } };
     fill(sel("in.id"), [...Fx.ANIM_IN, ...(text ? Fx.ANIM_IN_TEXT : [])]);
-    fill(sel("out.id"), Fx.ANIM_OUT);
+    fill(sel("out.id"), [...Fx.ANIM_OUT, ...(text ? Fx.ANIM_OUT_TEXT : [])]);
     fill(sel("combo.id"), [...Fx.ANIM_COMBO, ...(text ? Fx.ANIM_COMBO_TEXT : [])]);
     $all("#clipInspectorPanel [data-kinds]").forEach((g) => { g.style.display = g.dataset.kinds.split(" ").includes(kind) ? "" : "none"; });
   }
@@ -331,13 +372,13 @@
   }
   const withExtra = (clip, part) => { const x = { ...structuredClone(Fx.extra(clip)), ...part }; for (const k in x) if (x[k] === undefined || x[k] === "") delete x[k]; return { fxJson: Object.keys(x).length ? JSON.stringify(x) : "" }; };
 
-  function tile(look, name, attr, tag = "button") {
-    const b = document.createElement(tag);
+  function tile(look, name, attr, effect) {
+    const b = document.createElement("button");
     b.type = "button"; b.className = "fx-tile"; b.title = name;
     for (const k in attr) b.dataset[k] = attr[k];
     const pic = document.createElement("span"); pic.className = "fx-pic"; b.appendChild(pic);
     const cap = document.createElement("span"); cap.className = "fx-cap"; cap.textContent = name; b.appendChild(cap);
-    if (look) Pv.paintTile(pic, look, scene);
+    if (look) Pv.paintTile(pic, look, scene, effect);
     return b;
   }
   function section(host, title, tiles) {
@@ -356,7 +397,7 @@
     }
     if (effects && !effects.childElementCount) {
       section(effects, "Gốc", [tile(Fx.look({}), "Không hiệu ứng", { effect: "none" })]);
-      for (const [g, list] of groupsOf(Fx.EFFECTS)) section(effects, g, list.map((f) => tile(Fx.look({ fx_effect: f.id, fx_json: '{"fxAmt":70}' }), f.name, { effect: f.id })));
+      for (const [g, list] of groupsOf(Fx.EFFECTS)) section(effects, g, list.map((f) => tile(Fx.look({ fx_effect: f.id, fx_json: '{"fxAmt":70}' }), f.name, { effect: f.id }, f.id)));
       effects.addEventListener("click", (e) => {
         const b = e.target.closest("[data-effect]");
         if (b) applyLook(b.title, () => ({ fxEffect: b.dataset.effect }), $one("#libEffectAll")?.checked);
@@ -370,10 +411,24 @@
   }
 
   // ---------- transitions: the tile plays the real movement on hover ----------
+  /** Wipes with a shape: both pictures painted on one canvas. */
+  function paintShaped(pic, type, u) {
+    let c = pic.querySelector("canvas");
+    if (!c) { pic.textContent = ""; c = document.createElement("canvas"); c.width = 80; c.height = 60; pic.appendChild(c); }
+    const g = c.getContext("2d"), W = 80, H = 60, film = Fx.wipePixels(type, u, W, H), d = g.createImageData(W, H);
+    for (let i = 0; i < W * H; i++) {
+      const k = film.mask[i] / 255, r = film.alpha ? film.alpha[i] / 255 : 0;
+      [[37, 234], [99, 88], [235, 12]].forEach(([a, b], n) => { const v = a + (b - a) * k; d.data[i * 4 + n] = v + ((film.grey ? film.grey[i] : 0) - v) * r; });
+      d.data[i * 4 + 3] = 255;
+    }
+    g.putImageData(d, 0, 0);
+    if (type.light) { const x = (-0.25 + 1.5 * (u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) ** 2)) * W, q = g.createLinearGradient(x - 14, 0, x + 14, 0); q.addColorStop(0, "#fff0"); q.addColorStop(0.5, "#fff"); q.addColorStop(1, "#fff0"); g.fillStyle = q; g.fillRect(x - 14, 0, 28, H); }
+  }
   function paintTransition(pic, type, u) {
+    if (type.m) return paintShaped(pic, type, u);
     const [a, b, cover] = pic.children, put = (node, v) => {
       const s = { ...Fx.NEUTRAL, ...v };
-      node.style.transform = `translate(${s.x * 100}%,${s.y * 100}%) scale(${s.s}) rotate(${s.r}deg)`;
+      node.style.transform = `translate(${s.x * 100}%,${s.y * 100}%) scale(${s.s * s.sx},${s.s * s.sy}) rotate(${s.r}deg)`;
       node.style.opacity = s.o; node.style.filter = s.b ? `blur(${s.b / 9}px)` : "";
       node.style.clipPath = s.wx || s.wy ? `inset(${Math.max(0, s.wy) * 100}% ${Math.max(0, -s.wx) * 100}% ${Math.max(0, -s.wy) * 100}% ${Math.max(0, s.wx) * 100}%)` : "";
     };
@@ -415,9 +470,7 @@
     Fx.TEXT_STYLES.forEach((s, i) => {
       const b = document.createElement("button");
       b.type = "button"; b.className = "fx-tile text"; b.title = s.name; b.dataset.textStyle = i;
-      const t = document.createElement("span"); t.className = "fx-pic"; const w = document.createElement("b"); w.textContent = "Chữ";
-      w.style.cssText = `color:${s.color};padding:1px 5px;font-size:17px;paint-order:stroke fill;${s.stroke ? `-webkit-text-stroke:${s.stroke * 1.6}px ${s.strokeColor};` : ""}${s.txt.bg ? `background:${s.txt.bg};` : ""}${s.txt.glow ? `text-shadow:0 0 4px ${s.txt.glow},0 0 9px ${s.txt.glow};` : ""}${s.txt.i ? "font-style:italic;" : ""}`;
-      t.appendChild(w); b.appendChild(t);
+      const t = document.createElement("span"); t.className = "fx-pic"; t.appendChild(More.textPicture([{ ...s, text: s.txt.cv || s.txt.cs ? "Chữ đẹp" : "Chữ", px: s.txt.cv || s.txt.cs ? 22 : 30 }])); b.appendChild(t);
       const c = document.createElement("span"); c.className = "fx-cap"; c.textContent = s.name; b.appendChild(c);
       host.appendChild(b);
     });
@@ -482,7 +535,7 @@
   }
 
   function init() {
-    buildInspector(); buildTabs(); buildTips(); buildTransitions(); buildTextStyles();
+    buildInspector(); buildTabs(); buildTips(); buildTransitions(); buildTextStyles(); More.buildLibrary();
     const build = () => { buildLooks(); markActive(); };
     if (scene.complete) build(); else scene.addEventListener("load", build, { once: true });
     $one("#recordMicButton")?.addEventListener("click", (e) => record(e.currentTarget));

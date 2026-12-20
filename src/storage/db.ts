@@ -5259,17 +5259,10 @@ export function updateClip(
   return next;
 }
 
-function splitFxJson(raw: string | undefined): [string, string] {
-  if (!raw) return ["", ""];
-  try {
-    const { in: enter, out: leave, ...rest } = JSON.parse(raw) as Record<string, unknown>;
-    return [JSON.stringify({ ...rest, ...(enter ? { in: enter } : {}) }), JSON.stringify({ ...rest, ...(leave ? { out: leave } : {}) })];
-  } catch {
-    return [raw, raw];
-  }
-}
-
-export function splitClip(clipId: string, atTime: number): { left: TimelineClipRecord; right: TimelineClipRecord } | undefined {
+/** `halves` comes from splitExtra in timeline-fx.js: the fx_json of each half
+ *  and the share of the source that the first one plays. */
+export interface ClipHalves { left: string; right: string; share: number; curved: boolean; leftSpeed: number; rightSpeed: number }
+export function splitClip(clipId: string, atTime: number, halves?: ClipHalves): { left: TimelineClipRecord; right: TimelineClipRecord } | undefined {
   const current = getClip(clipId);
   if (!current) return undefined;
   const offset = atTime - current.start_time;
@@ -5284,14 +5277,15 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
     x: kfAt(current.kf_x_from, current.kf_x_to),
     y: kfAt(current.kf_y_from, current.kf_y_to),
   };
-  // An "in" animation belongs to the first half, an "out" to the second.
-  const [leftFx, rightFx] = splitFxJson(current.fx_json);
+  const share = halves?.share ?? offset / current.duration, source = current.duration * (current.speed || 1);
+  const speedOf = (part: number) => (halves?.curved ? Math.round((current.speed || 1) * part * 1000) / 1000 : current.speed);
   const left = updateClip(clipId, {
-    fx_json: leftFx,
+    fx_json: halves?.left ?? current.fx_json,
+    speed: speedOf(halves?.leftSpeed ?? 1),
     fade_out: 0,
     ...(current.animation === "fade-out" ? { animation: "none" } : {}),
     duration: offset,
-    trim_out: current.trim_out + (current.duration - offset),
+    trim_out: current.trim_out + source * (1 - share),
     ...(kfMid.scale != null ? { kf_scale_to: kfMid.scale } : {}),
     ...(kfMid.x != null ? { kf_x_to: kfMid.x } : {}),
     ...(kfMid.y != null ? { kf_y_to: kfMid.y } : {}),
@@ -5305,16 +5299,16 @@ export function splitClip(clipId: string, atTime: number): { left: TimelineClipR
     textContent: current.text_content,
     startTime: atTime,
     duration: current.duration - offset,
-    trimIn: current.trim_in + offset * (current.speed || 1),
+    trimIn: current.trim_in + source * share,
     trimOut: current.trim_out,
   });
   // The right half inherits the look/sound settings of the original clip
   // (createClip starts from defaults), with keyframes re-mapped above.
   const rightUpdated = updateClip(right.id, {
     pos_x: current.pos_x, pos_y: current.pos_y, scale: current.scale, rotation: current.rotation,
-    opacity: current.opacity, volume: current.volume, speed: current.speed,
+    opacity: current.opacity, volume: current.volume, speed: speedOf(halves?.rightSpeed ?? 1),
     animation: ["fade-in", "slide-up", "slide-down", "slide-left", "slide-right"].includes(current.animation) ? "none" : current.animation,
-    fade_out: current.fade_out, fx_json: rightFx,
+    fade_out: current.fade_out, fx_json: halves?.right ?? current.fx_json,
     sub_font_size: current.sub_font_size, sub_color: current.sub_color, sub_font_family: current.sub_font_family,
     brightness: current.brightness, contrast: current.contrast, saturation: current.saturation,
     temperature: current.temperature, reverse: current.reverse, bg_blur: current.bg_blur,

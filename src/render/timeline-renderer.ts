@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { FFMPEG_BIN } from "../utils/binaries.js";
 import { muxAudioOntoVideo } from "./video-tools.js";
 import { loadTimelineFx, type ClipState, type MotionPart } from "./timeline-fx.js";
 import { buildTimelineAss } from "./timeline-text.js";
+import { warpAudioFile } from "./warp-audio.js";
 import { listTracks, listClips, getAsset, type TimelineClipRecord, type TimelineTrackRecord, type AssetRecord } from "../storage/db.js";
 
 const RENDER_FPS = 30;
@@ -40,7 +41,7 @@ function formatSrtTime(seconds: number): string {
 
 function clampSpeed(speed: number): number {
   if (!speed || Number.isNaN(speed)) return 1;
-  return Math.min(2, Math.max(0.5, speed));
+  return Math.min(4, Math.max(0.25, speed));
 }
 
 export interface ResolveAssetPath {
@@ -100,8 +101,9 @@ export async function renderProjectTimeline(
 
   report("Ghép video/overlay/text", 10);
   const silentVideoPath = join(outputDir, "timeline-silent.mp4");
-  const ass = textClips.length || subtitleClips.length
-    ? buildTimelineAss(fx, textClips, subtitleClips, tracks.find((t) => t.track_type === "subtitle" && !t.muted), width, height, RENDER_FPS)
+  const flyers = [...visualClips.flatMap((c) => fx.sprites(c, 0, width, height)), ...fx.lightSprites(fx.pairTransitions(visualClips, transitionClips), width, height)];
+  const ass = textClips.length || subtitleClips.length || flyers.length
+    ? buildTimelineAss(fx, textClips, subtitleClips, tracks.find((t) => t.track_type === "subtitle" && !t.muted), width, height, RENDER_FPS, flyers)
     : "";
   await renderVisualComposite(visualClips, transitionClips, width, height, durationSec, silentVideoPath, resolve(outputDir), ass, resolveAssetPath, new Set(byType("overlay").map((c) => c.id)));
 
@@ -139,17 +141,17 @@ export async function renderProjectTimeline(
 function partExpr(part: MotionPart, key: keyof ClipState, neutral: number, at: (p: MotionPart, t: number) => Partial<ClipState>): string | null {
   const span = part.kind === "loop" ? part.sec : part.b - part.a;
   const steps = part.lin ? 1 : part.kind === "loop" ? 24 : Math.min(24, Math.max(8, Math.ceil(span * 20)));
+  const knots = part.knots ?? Array.from({ length: steps + 1 }, (_, i) => i / steps), count = knots.length - 1;
   // The last sample of a loop is its end, not its wrapped-around start.
-  const values = Array.from({ length: steps + 1 }, (_, i) => (part.kind === "loop" ? part.f(i / steps) : at(part, part.a + (span * i) / steps))[key] ?? neutral);
+  const values = knots.map((u) => (part.kind === "loop" || part.knots ? part.f(u) : at(part, part.a + span * u))[key] ?? neutral);
   if (values.every((v) => Math.abs(v - neutral) < 1e-5)) return null;
   const n = (v: number) => String(Math.round(v * 1e5) / 1e5);
   const clock = part.kind === "loop" ? `mod(t-${n(part.a)},${n(span)})` : `clip(t-${n(part.a)},0,${n(span)})`;
-  const step = span / steps;
   const segments = values.slice(0, -1).map((v, i) => {
-    const slope = (values[i + 1] - v) / step;
-    const body = `(${n(v)}+(${n(slope)})*(${clock}-${n(i * step)}))`;
-    const open = i === 0 ? "" : `gte(${clock},${n(i * step)})*`;
-    const shut = i === steps - 1 ? "" : `lt(${clock},${n((i + 1) * step)})*`;
+    const t0 = knots[i] * span, t1 = knots[i + 1] * span, slope = (values[i + 1] - v) / Math.max(1e-5, t1 - t0);
+    const body = `(${n(v)}+(${n(slope)})*(${clock}-${n(t0)}))`;
+    const open = i === 0 ? "" : `gte(${clock},${n(t0)})*`;
+    const shut = i === count - 1 ? "" : `lt(${clock},${n(t1)})*`;
     return `${open}${shut}${body}`;
   });
   return `(${segments.join("+")})`;
@@ -216,18 +218,15 @@ async function renderVisualComposite(
     const sum = (key: keyof ClipState) => expr(key, 0);
 
     // ---- time ----
-    // Speed ramps use the exact integral of an exponential speed curve so
-    // the rendered segment still fills the clip's timeline slot precisely.
-    const RAMP_K = 1.1;
-    const ramp = (clip.speed_mode === "ramp-up" || clip.speed_mode === "ramp-down") && asset.type !== "image";
+    // A speed curve says which share of the source has played after each share
+    // of the clip; read backwards it gives every source frame its time.
+    const map = asset.type !== "image" ? tl.speedMap(clip) : null;
+    const ramp = map !== null;
     let setptsExpr = `(PTS-STARTPTS)/${speed}`;
-    if (ramp) {
-      const sLow = (speed * (1 - Math.exp(-RAMP_K))) / RAMP_K;
-      const sHigh = (speed * (Math.exp(RAMP_K) - 1)) / RAMP_K;
-      setptsExpr =
-        clip.speed_mode === "ramp-up"
-          ? `((${sourceSpan.toFixed(3)}/TB/(${sLow.toFixed(4)}*${RAMP_K}))*(1-exp(-${RAMP_K}*(PTS-STARTPTS)/(${sourceSpan.toFixed(3)}/TB))))`
-          : `((${sourceSpan.toFixed(3)}/TB/(${sHigh.toFixed(4)}*${RAMP_K}))*(exp(${RAMP_K}*(PTS-STARTPTS)/(${sourceSpan.toFixed(3)}/TB))-1))`;
+    if (map) {
+      const N = map.table.length - 1, f = (v: number) => v.toFixed(6);
+      const pieces = map.table.slice(0, -1).map((q, i) => `${i ? `gte(ld(0),${f(q)})*` : ""}${i < N - 1 ? `lt(ld(0),${f(map.table[i + 1])})*` : ""}(${f(i / N)}+(ld(0)-${f(q)})*${f(1 / N / Math.max(1e-6, map.table[i + 1] - q))})`);
+      setptsExpr = `(st(0,(PTS-STARTPTS)*TB/${sourceSpan.toFixed(4)})*0+${pieces.join("+")})*${clip.duration.toFixed(4)}/TB`;
     }
     // Reverse buffers the whole trimmed segment in memory, so it is capped.
     const reversed = Boolean(clip.reverse) && asset.type === "video" && sourceSpan <= 60;
@@ -239,7 +238,7 @@ async function renderVisualComposite(
     let timing: string;
     if (asset.type === "image") timing = `trim=duration=${(clip.duration + held).toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB,fps=${RENDER_FPS}`;
     else if (freeze) timing = `trim=${trimIn.toFixed(3)}:${(trimIn + 0.04).toFixed(3)},setpts=PTS-STARTPTS+${startExpr}/TB,fps=${RENDER_FPS},tpad=stop_mode=clone:stop_duration=${(clip.duration + held).toFixed(3)}`;
-    else timing = `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan + extraSpan).toFixed(3)}${reversed ? ",reverse" : ""},setpts=${setptsExpr}+${startExpr}/TB,fps=${RENDER_FPS}${tail}`;
+    else timing = `trim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan + extraSpan).toFixed(3)}${reversed ? ",reverse" : ""},setpts='${setptsExpr}+${startExpr}/TB',fps=${RENDER_FPS}${tail}`;
 
     const chain: string[] = [timing];
     const crop = x.crop;
@@ -270,7 +269,9 @@ async function renderVisualComposite(
 
     // ---- look ----
     const colour = look.stages.length ? `,lut3d=file=${await lutFile(look.stages)}` : "";
-    if (look.mirror) {
+    if (look.mirror === "hv") {
+      chain.push(`format=rgba,crop=iw/2:ih/2:0:0,split[m${idx}a][m${idx}b];[m${idx}b]hflip[m${idx}c];[m${idx}a][m${idx}c]hstack,split[m${idx}d][m${idx}e];[m${idx}e]vflip[m${idx}f];[m${idx}d][m${idx}f]vstack`);
+    } else if (look.mirror) {
       const h = look.mirror === "h";
       chain.push(`format=rgba,${h ? "crop=iw/2:ih:0:0" : "crop=iw:ih/2:0:0"},split[m${idx}a][m${idx}b];[m${idx}b]${h ? "hflip" : "vflip"}[m${idx}c];[m${idx}a][m${idx}c]${h ? "hstack" : "vstack"}`);
     }
@@ -345,9 +346,10 @@ async function renderVisualComposite(
     if (turn !== 0 || turnExprs.length) {
       chain.push(`rotate=a='(${[String(turn), ...turnExprs].join("+")})*PI/180':ow='hypot(iw,ih)':oh='hypot(iw,ih)':c=black@0`);
     }
-    if (scaleExprs.length) {
-      const mult = `(${scaleExprs.join("*")})/${peak.toFixed(4)}`;
-      chain.push(`scale=w='max(2,iw*${mult})':h='max(2,ih*${mult})':eval=frame`);
+    const wide = expr("sx", 1), tall = expr("sy", 1);
+    if (scaleExprs.length || wide.length || tall.length) {
+      const mult = (list: string[]) => `${[...scaleExprs, ...list, "1"].join("*")}/${peak.toFixed(4)}`;
+      chain.push(`scale=w='max(2,iw*${mult(wide)})':h='max(2,ih*${mult(tall)})':eval=frame`);
     }
 
     // ---- place it ----
@@ -373,6 +375,10 @@ async function renderVisualComposite(
 
     const nextLabel = `ov${idx}`;
     const wipeX = sum("wx"), wipeY = sum("wy");
+    const shaped = transitions.find((t) => t.b?.id === clip.id && t.type.m);
+    // See-through frames that last only as long as the clip, on whole frames.
+    const first = Math.floor(start * RENDER_FPS + 1e-6) / RENDER_FPS;
+    const clear = `color=c=black@0:s=${width}x${height}:r=${RENDER_FPS}:d=${(stop - first + 0.1).toFixed(3)},format=rgba,setpts=PTS+${first.toFixed(5)}/TB`;
     const blendMode = overlayClipIds.has(clip.id) ? clip.blend_mode || "normal" : "normal";
     if (blendMode !== "normal") {
       // Blend modes: the clip is first composited over a NEUTRAL canvas (black
@@ -389,9 +395,39 @@ async function renderVisualComposite(
       // Wipe: draw the clip in a see-through frame pushed one way and push
       // the frame back the other way; its edge uncovers the clip.
       const sx = wipeX.length ? `(W*(${wipeX.join("+")}))` : "0", sy = wipeY.length ? `(H*(${wipeY.join("+")}))` : "0";
-      filterParts.push(`color=c=black@0:s=${width}x${height}:r=${RENDER_FPS}:d=${durationSec.toFixed(3)},format=rgba[wp${idx}]`);
+      filterParts.push(`${clear}[wp${idx}]`);
       filterParts.push(`[wp${idx}][${label}]overlay=x='${xExpr}-${sx}':y='${yExpr}-${sy}':format=auto:${enable}[wq${idx}]`);
-      filterParts.push(`${base}[wq${idx}]overlay=x='${sx}':y='${sy}':${enable}[${nextLabel}]`);
+      filterParts.push(`${base}[wq${idx}]overlay=x='${sx}':y='${sy}':${enable}:eof_action=pass[${nextLabel}]`);
+    } else if (shaped) {
+      // A wipe with a shape (heart, torn paper...): the clip is drawn in a
+      // see-through frame whose alpha is cut by a small film of the shape.
+      const mw = Math.round(width / 8) * 2, mh = Math.round(height / 8) * 2, from = Math.floor(shaped.at * RENDER_FPS + 1e-6) / RENDER_FPS;
+      const masks: Uint8Array[] = [], rims: Uint8Array[] = [];
+      for (let f = 0; ; f++) {
+        const u = (from + f / RENDER_FPS - shaped.at) / shaped.d, film = tl.wipePixels(shaped.type, u, mw, mh);
+        masks.push(film.mask);
+        if (film.grey && film.alpha) { const two = new Uint8Array(mw * mh * 2); for (let i = 0; i < mw * mh; i++) { two[i * 2] = film.grey[i]; two[i * 2 + 1] = film.alpha[i]; } rims.push(two); }
+        if (u >= 1) break;
+      }
+      const film = async (name: string, fmt: string, frames: Uint8Array[]) => {
+        await writeFile(join(workDir, name), Buffer.concat(frames));
+        ffArgs.push("-f", "rawvideo", "-pix_fmt", fmt, "-video_size", `${mw}x${mh}`, "-framerate", String(RENDER_FPS), "-i", name);
+        return inputIdx++;
+      };
+      const mi = await film(`timeline-wipe-${idx}.gray`, "gray", masks);
+      filterParts.push(`${clear}[wp${idx}]`);
+      filterParts.push(`[wp${idx}][${label}]overlay=x='${xExpr}':y='${yExpr}':format=auto:${enable},split[wa${idx}][wb${idx}]`);
+      filterParts.push(`[${mi}:v]scale=${width}:${height},format=gray,setpts=PTS+${from.toFixed(5)}/TB[wm${idx}]`);
+      filterParts.push(`[wb${idx}]alphaextract,format=gray[wc${idx}];[wc${idx}][wm${idx}]blend=all_mode=multiply:eof_action=repeat,format=gray[wd${idx}]`);
+      filterParts.push(`[wa${idx}][wd${idx}]alphamerge[we${idx}]`);
+      filterParts.push(`${base}[we${idx}]overlay=0:0:${enable}:eof_action=pass[${nextLabel}]`);
+      if (rims.length) {
+        const ri = await film(`timeline-rim-${idx}.ya8`, "ya8", rims);
+        filterParts.push(`[${ri}:v]format=rgba,scale=${width}:${height},setpts=PTS+${from.toFixed(5)}/TB[wr${idx}]`);
+        filterParts.push(`[${nextLabel}][wr${idx}]overlay=0:0:eof_action=pass:enable='between(t,${shaped.at.toFixed(3)},${(shaped.at + shaped.d).toFixed(3)})'[ovr${idx}]`);
+        base = `[ovr${idx}]`;
+        continue;
+      }
     } else {
       filterParts.push(`${base}[${label}]overlay=x='${xExpr}':y='${yExpr}':${enable}[${nextLabel}]`);
     }
@@ -403,7 +439,7 @@ async function renderVisualComposite(
   transitions.forEach((t, i) => {
     if (!t.type.cover || !t.a || !t.b) return;
     const half = (t.d / 2).toFixed(3);
-    filterParts.push(`color=c=${t.type.cover}:s=${width}x${height}:r=${RENDER_FPS}:d=${t.d.toFixed(3)},format=rgba,fade=t=in:st=0:d=${half}:alpha=1,fade=t=out:st=${half}:d=${half}:alpha=1,setpts=PTS+${t.at.toFixed(3)}/TB[cv${i}]`);
+    filterParts.push(`color=c=${t.type.cover.replace("#", "0x")}:s=${width}x${height}:r=${RENDER_FPS}:d=${t.d.toFixed(3)},format=rgba,fade=t=in:st=0:d=${half}:alpha=1,fade=t=out:st=${half}:d=${half}:alpha=1,setpts=PTS+${t.at.toFixed(3)}/TB[cv${i}]`);
     filterParts.push(`${base}[cv${i}]overlay=0:0:enable='between(t,${t.at.toFixed(3)},${(t.at + t.d).toFixed(3)})'[cw${i}]`);
     base = `[cw${i}]`;
   });
@@ -479,7 +515,9 @@ async function mixTimelineAudio(
   const ffArgs: string[] = ["-y"];
   const filterParts: string[] = [];
   const labels: string[] = [];
+  const tl = await loadTimelineFx();
   const entries: Array<{ label: string; isVoice: boolean; duck: boolean }> = [];
+  const scratch: string[] = [];
   let idx = 0;
 
   for (const clip of audioClips) {
@@ -487,7 +525,6 @@ async function mixTimelineAudio(
     if (!asset || (asset.type !== "audio" && asset.type !== "video")) continue;
     const localPath = await resolveAssetPath(asset);
     if (asset.type === "video" && !(await hasSound(localPath))) continue;
-    ffArgs.push("-i", localPath);
     const speed = clampSpeed(Number(clip.speed) || 1);
     const trimIn = Math.max(0, Number(clip.trim_in) || 0);
     const sourceSpan = clip.duration * speed;
@@ -506,8 +543,21 @@ async function mixTimelineAudio(
       clip.volume_from >= 0 && clip.volume_to >= 0 && clip.volume_from !== clip.volume_to
         ? `,volume='(${(clip.volume_from / 100).toFixed(3)}+(${(clip.volume_to / 100).toFixed(3)}-${(clip.volume_from / 100).toFixed(3)})*t/${clip.duration.toFixed(3)})':eval=frame`
         : "";
+    const cut = `atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS`;
+    // Two tempo filters in a row below half speed, as one alone cannot do it.
+    let timed = `${cut},${speed < 0.5 ? `atempo=0.5,atempo=${speed * 2}` : `atempo=${speed}`}`;
+    const map = tl.speedMap(clip);
+    if (map) {
+      const raw = `${outPath}.curve${idx}`, form = ["-f", "f32le", "-ar", "44100", "-ac", "2"];
+      await run(FFMPEG_BIN, ["-y", "-i", localPath, "-vn", "-af", `${cut},apad=whole_dur=${sourceSpan.toFixed(3)}`, ...form, `${raw}.in`]);
+      await warpAudioFile(`${raw}.in`, `${raw}.out`, clip.duration, map.table);
+      await rm(`${raw}.in`, { force: true });
+      scratch.push(`${raw}.out`);
+      ffArgs.push(...form, "-i", `${raw}.out`);
+      timed = "anull";
+    } else ffArgs.push("-i", localPath);
     filterParts.push(
-      `[${idx}:a]atrim=${trimIn.toFixed(3)}:${(trimIn + sourceSpan).toFixed(3)}${clip.reverse ? ",areverse" : ""},asetpts=PTS-STARTPTS,atempo=${speed},${voiceFxSteps(clip)}` +
+      `[${idx}:a]${timed},${voiceFxSteps(clip)}` +
         `aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volume}${rampStep}${audioFadeSteps}` +
         `${clip.denoise ? ",afftdn=nf=-25" : ""}${clip.normalize ? ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100" : ""}${eqSteps(clip)},adelay=${delayMs}|${delayMs}[${label}]`,
     );
@@ -566,5 +616,5 @@ async function mixTimelineAudio(
     "-ar", "44100",
     outPath,
   );
-  await run(FFMPEG_BIN, ffArgs);
+  await run(FFMPEG_BIN, ffArgs).finally(() => Promise.all(scratch.map((f) => rm(f, { force: true }))));
 }

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { loadTimelineFx } from "./render/timeline-fx.js";
 import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -651,9 +652,9 @@ function r2Key(ownerEmail: string, projectId: string, category: string, fileName
 }
 
 function isAllowedFilePath(pathname: string, extraRoots: string[] = []): boolean {
-  const target = resolve(pathname).toLowerCase();
-  const allowedRoots = [resolve("output").toLowerCase(), resolve("storage").toLowerCase(), ...extraRoots.map((root) => resolve(root).toLowerCase())];
-  return allowedRoots.some((root) => target === root || target.startsWith(`${root}\\`));
+  const plain = (p: string) => resolve(p).toLowerCase().replaceAll("\\", "/");
+  const target = plain(pathname);
+  return ["output", "storage", ...extraRoots].map(plain).some((root) => target === root || target.startsWith(`${root}/`));
 }
 
 async function sendFileByPath(req: IncomingMessage, res: ServerResponse, pathname: string, headOnly = false, extraRoots: string[] = [], downloadName?: string) {
@@ -912,34 +913,17 @@ async function maybeGenerateProxy(assetId: string, localFile: string, projectId:
   }
 }
 
-// Built-in sticker/SFX pack shipped with the app (public/assets/stickers,
-// public/assets/sfx) — see public/assets/LICENSES.md for sourcing/licensing.
-// A fixed allowlist, not a free-form path, so this route can never be used
-// to register an arbitrary file on the server's disk as a project asset.
-const LIBRARY_ASSETS = new Set<string>([
-  "assets/stickers/fire.png", "assets/stickers/laugh.png", "assets/stickers/wow.png",
-  "assets/stickers/eyes.png", "assets/stickers/heart.png", "assets/stickers/thumbsup.png",
-  "assets/stickers/check.png", "assets/stickers/cross.png", "assets/stickers/party.png",
-  "assets/stickers/money.png", "assets/stickers/cart.png", "assets/stickers/star.png",
-  "assets/stickers/pin.png", "assets/stickers/love_eyes.png", "assets/stickers/clap.png",
-  "assets/stickers/point_right.png", "assets/stickers/warning.png", "assets/stickers/100.png",
-  "assets/stickers/thinking.png", "assets/stickers/cry.png",
-  "assets/stickers/heart_beat.gif", "assets/stickers/star_twinkle.gif",
-  "assets/stickers/sale_tag.gif", "assets/stickers/arrow_bounce.gif",
-  "assets/sfx/ding.mp3", "assets/sfx/pop.mp3", "assets/sfx/whoosh.mp3",
-  "assets/sfx/error.mp3", "assets/sfx/success.mp3", "assets/sfx/click.mp3",
-  "assets/stickers/shape-arrow-curve.png", "assets/stickers/shape-arrow-down.png", "assets/stickers/shape-arrow-right.png",
-  "assets/stickers/shape-bubble.png", "assets/stickers/shape-burst.png", "assets/stickers/shape-check.png",
-  "assets/stickers/shape-circle.png", "assets/stickers/shape-cross.png", "assets/stickers/shape-focus.png",
-  "assets/stickers/shape-heart.png", "assets/stickers/shape-rect.png", "assets/stickers/shape-ribbon.png",
-  "assets/stickers/shape-solid.png", "assets/stickers/shape-sparkle.png", "assets/stickers/shape-star.png",
-  "assets/stickers/shape-underline.png",
-  "assets/sfx/swoosh.mp3", "assets/sfx/riser.mp3", "assets/sfx/boom.mp3",
-  "assets/sfx/shutter.mp3", "assets/sfx/coin.mp3", "assets/sfx/typing.mp3",
-  "assets/sfx/beep.mp3", "assets/sfx/heartbeat.mp3", "assets/sfx/sparkle.mp3",
-  "assets/sfx/drum.mp3", "assets/sfx/countdown.mp3", "assets/sfx/glitch.mp3",
-  "assets/frames/frame-gold.png", "assets/frames/frame-neon.png", "assets/frames/frame-phone.png",
-]);
+// Stickers, sounds, music and frames shipped with the app (public/assets), see
+// public/assets/LICENSES.md for where they come from. The name is checked here
+// and the file must exist, so a new file only needs adding to the folder and to
+// the list in public/assets/timeline-more.js.
+const LIBRARY_PATH = /^assets\/(stickers|sfx|music|frames)\/[a-z0-9_-]+\.(png|gif|mp3)$/;
+/** This machine's copy of a library file. The stored path belongs to the
+ *  machine that inserted it (web or PC, or an older install folder). */
+function libraryFile(filePath: string): string {
+  const path = /\/public\/(assets\/[^/]+\/[^/]+)$/.exec(filePath.replaceAll("\\", "/"))?.[1] ?? "";
+  return LIBRARY_PATH.test(path) ? resolve(PUBLIC_DIR, path) : "";
+}
 
 // ---------------------------------------------------------------------------
 // R2 storage management: usage measurement, classification-aware cleanup.
@@ -2191,14 +2175,14 @@ async function handleAddLibraryAsset(req: IncomingMessage, res: ServerResponse, 
   }
   const body = await readJsonBody(req) as { libraryPath?: unknown };
   const libraryPath = typeof body.libraryPath === "string" ? body.libraryPath : "";
-  if (!LIBRARY_ASSETS.has(libraryPath)) {
+  if (!LIBRARY_PATH.test(libraryPath)) {
     sendJson(res, 400, { error: "Unknown built-in asset" });
     return;
   }
   // Idempotent: re-clicking "Chèn" for the same sticker/SFX reuses the asset
   // already registered for this project instead of piling up duplicate rows.
   const fileName = libraryPath.split("/").pop()!;
-  const existing = listAssets(project.id).find((a) => a.file_name === fileName && a.file_path.endsWith(libraryPath));
+  const existing = listAssets(project.id).find((a) => a.file_name === fileName && a.file_path.replaceAll("\\", "/").endsWith(libraryPath));
   if (existing) {
     sendJson(res, 200, { ok: true, asset: existing });
     return;
@@ -2494,7 +2478,7 @@ function resultPaths(outputDir: string) {
 }
 
 async function localFileForRender(ownerEmail: string, projectId: string, filePath: string, fileName: string) {
-  if (!isR2Path(filePath)) return filePath;
+  if (!isR2Path(filePath)) return libraryFile(filePath) || filePath;
   const targetPath = resolve(
     STORAGE_DIR,
     projectId,
@@ -2959,7 +2943,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         footageEntries.filter(Boolean) as Array<[string, { path: string; startSec: number | null; endSec: number | null }]>,
       );
       const hasVideoAssets = assets.some((asset) => asset.type === "video" && !sceneVisualIds.has(asset.id));
-      const backgroundAudio = assets.find((asset) => asset.type === "audio" && !asset.file_name.startsWith("voiceover-"));
+      const backgroundAudio = assets.find((asset) => asset.type === "audio" && !asset.file_name.startsWith("voiceover-") && !/[\\/]assets[\\/]sfx[\\/]/.test(asset.file_path));
       const backgroundAudioPath = backgroundAudio
         ? await localFileForRender(project.owner_email, projectId, backgroundAudio.file_path, backgroundAudio.file_name)
         : undefined;
@@ -10676,13 +10660,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         res.end();
         return;
       }
-      const resolvedPath = resolve(path);
-      if (!isUserFile(user.email, resolvedPath)) {
+      const shipped = libraryFile(path);
+      const resolvedPath = shipped || resolve(path);
+      if (!isUserFile(user.email, shipped ? path : resolvedPath)) {
         sendJson(res, 403, { error: "File does not belong to the current user" });
         return;
       }
       const settings = getUserSettings(user.email);
-      const extraRoots = settings.save_root ? [settings.save_root] : [];
+      const extraRoots = [...(settings.save_root ? [settings.save_root] : []), ...(shipped ? [resolve(PUBLIC_DIR, "assets")] : [])];
       await sendFileByPath(req, res, resolvedPath, req.method === "HEAD", extraRoots, downloadName);
       return;
     }
@@ -11205,7 +11190,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           const scenes = listScenes(project.id);
           const wordCount = scenes.reduce((sum, s) => sum + s.voice_text.trim().split(/\s+/).filter(Boolean).length, 0);
           const voiceAsset = listAssets(project.id)
-            .filter((a) => a.type === "audio")
+            .filter((a) => a.type === "audio" && !libraryFile(a.file_path))
             .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
           return {
             ...project,
@@ -12140,7 +12125,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sendJson(res, 400, { error: "Missing atTime" });
         return;
       }
-      const result = splitClip(clip.id, atTime);
+      const result = splitClip(clip.id, atTime, (await loadTimelineFx()).splitExtra(clip, atTime - clip.start_time));
       if (!result) {
         sendJson(res, 400, { error: "Split point must be inside the clip" });
         return;
@@ -12208,7 +12193,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         if (!titles.has(asset.project_id)) titles.set(asset.project_id, getUserProject(user.email, asset.project_id)?.title ?? null);
         const title = titles.get(asset.project_id);
         if (title === null || title === undefined) continue;
-        if (!isR2Path(asset.file_path) && !existsSync(asset.file_path)) continue;
+        if (libraryFile(asset.file_path) || (!isR2Path(asset.file_path) && !existsSync(asset.file_path))) continue;
         items.push({ ...asset, project_title: title });
         if (items.length >= 400) break;
       }
@@ -12234,7 +12219,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         let path = from.local_path && existsSync(from.local_path) ? from.local_path : "";
         if (!path) {
           path = await localFileForRender(user.email, projectId, from.file_path, from.file_name);
-          if (path !== from.file_path) fetched = path;
+          if (isR2Path(from.file_path)) fetched = path;
         }
         let stored = "";
         if (isR2Configured()) stored = await uploadFileToR2(path, r2Key(user.email, projectId, "source", from.file_name), from.mime_type);
@@ -12286,7 +12271,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         const open = async () => {
           if (asset.local_path && existsSync(asset.local_path)) return asset.local_path;
           const path = await localFileForRender(user.email, asset.project_id, asset.file_path, asset.file_name);
-          if (path !== asset.file_path) copy = path;
+          if (isR2Path(asset.file_path)) copy = path;
           return path;
         };
         sendJson(res, 200, await captionsForAsset(asset, user.email, open, body.scriptOnly === true));

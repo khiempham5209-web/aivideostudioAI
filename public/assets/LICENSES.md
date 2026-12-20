@@ -26,9 +26,16 @@ beep, heartbeat, sparkle, drum, countdown, glitch (12 mp3).
 Source: **self-generated** by `scripts/make-library-assets.py`, 2026-12-19 — no
 outside material, no license/attribution applies.
 
+## Library of 2026-12-19: animated stickers, labels, drawings, SFX, music
+`stickers/g-*.gif`, `label-*.png`, `num-*.png`, `draw-*.png`, all other
+`sfx/*.mp3` not named above, and the 12 songs in `music/`.
+Source: **self-generated** by `scripts/make-library-extra.py` (drawn and
+synthesised from code, 2026-12-19). No samples, recordings or outside artwork,
+so no license/attribution applies. `sfx/*-2.mp3` are louder copies of ding, pop,
+whoosh, error, success and click (the old files stay for old projects).
+
 ## Adding more later
 - Any new Twemoji file: same CC-BY 4.0 terms, no extra step needed.
 - A different source (Kenney.nl SFX/music, Pixabay, OpenMoji, GIPHY/Tenor):
-  add its own license line here before shipping it, and add it to
-  `LIBRARY_ASSETS` in `src/api.ts` (server allowlist) — a file not in that
-  allowlist cannot be inserted into a project from the picker.
+  add its own license line here before shipping it. The file name must be plain
+  (a-z, 0-9, - and _) and the item listed in `public/assets/timeline-more.js`.
