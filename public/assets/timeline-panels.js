@@ -132,7 +132,7 @@
     if (sound) sound.dataset.kinds = "video overlay";
     const fade = $one("#clipFadeIn")?.closest(".grid");
     if (fade) fade.id = "clipFadeRow";
-    put("main", $one("#clipTextContentGroup"), $one("#clipSubStyleGroup"), wrap("#clipScale"), wrap("#clipRotation"), wrap("#clipOpacity"), $one("#clipPlaceGroup"), $one("#clipFrameGroup"));
+    put("main", $one("#clipTextContentGroup"), $one("#clipSubStyleGroup"), wrap("#clipScale"), wrap("#clipRotation"), wrap("#clipOpacity"), $one("#clipPlaceGroup"), $one("#clipFrameGroup"), $one("#clipStabGroup"));
     put("color", $one("#clipGradeGroup"));
     put("fx", $one("#clipFxGroup"), $one("#clipMaskGroup"), $one("#clipKeyGroup"));
     put("motion", $one("#clipTransitionGroup"), $one("#clipAnimGroup"), wrap("#clipAnimation"), $one("#clipPointGroup"), $one("#clipKfEnable")?.closest(".insp-group"));
@@ -172,6 +172,8 @@
     "crop.r": "Bỏ bớt mép phải của hình. Dùng để cắt viền, chữ hoặc logo thừa.",
     "crop.t": "Bỏ bớt mép trên của hình. Dùng để cắt viền, chữ hoặc logo thừa.",
     "crop.b": "Bỏ bớt mép dưới của hình. Dùng để cắt viền, chữ hoặc logo thừa.",
+    "#clipStabGroup": "Làm êm video quay tay bị rung. App tạo một bản đã chống rung rồi dùng bản đó khi xem và khi xuất, file gốc giữ nguyên.",
+    stab: "Nhẹ: giữ khung gần như cũ. Vừa: hợp với đa số video cầm tay. Mạnh: êm nhất nhưng hình bị phóng nhiều hơn.",
     // color
     "#clipGradeGroup": "Chỉnh màu riêng cho clip này, không đụng tới clip khác.",
     "#clipBrightness": "Làm cả hình sáng lên hoặc tối đi. 100 là giữ nguyên.",
@@ -334,6 +336,7 @@
     fill(sel("out.id"), [...Fx.ANIM_OUT, ...(text ? Fx.ANIM_OUT_TEXT : [])]);
     fill(sel("combo.id"), [...Fx.ANIM_COMBO, ...(text ? Fx.ANIM_COMBO_TEXT : [])]);
     $all("#clipInspectorPanel [data-kinds]").forEach((g) => { g.style.display = g.dataset.kinds.split(" ").includes(kind) ? "" : "none"; });
+    More.hideForStill();
   }
 
   async function align(how) {

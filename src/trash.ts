@@ -9,7 +9,7 @@ import { deleteR2Object, deleteR2Prefix, isR2Configured, r2PrefixSize } from "./
 import { clearContentQueueRow, deleteProductRowsFromSheet, isProductSheetConfigured, pushProductUpdatesToSheet, restoreContentQueueRow } from "./cloud/product-sheet-sync.js";
 import {
   closeProjectOrders, createClaudeRequest, deleteProduct, deleteProject, deleteProjectHistory, deleteProjectNotifications, deleteSiteSetting, getProduct, getProject,
-  listAssets, listProducts, listProjects, listRenderJobsOfProject, listSiteSettings, listTrashOwners, restoreProductRow, setProjectQueueRow,
+  listAssets, listProducts, listProjects, listRenderJobsOfProject, listScenes, listSiteSettings, listTrashOwners, restoreProductRow, setProjectQueueRow,
   setProjectTrash, setSiteSetting, updateRenderJob, type ProductRecord, type ProjectRecord,
 } from "./storage/db.js";
 
@@ -34,6 +34,24 @@ export interface TrashEntry {
   keepRows: Array<{ row: number; topic: string }>;
   sheetError?: string;
   purgedAt: string | null;
+  /** Những gì có trong các dự án, chụp lại lúc xóa hẳn. */
+  contents?: string[];
+}
+
+/** Đếm từng loại trong dự án: scene, voice, clip, ảnh, video hoàn chỉnh… */
+export function trashContents(entry: Pick<TrashEntry, "projects" | "contents" | "purgedAt">): string[] {
+  if (entry.purgedAt) return entry.contents ?? [];
+  const counts = new Map<string, number>();
+  const add = (name: string, n: number) => { if (n) counts.set(name, (counts.get(name) ?? 0) + n); };
+  for (const { id } of entry.projects) {
+    add("scene", listScenes(id).length);
+    for (const asset of listAssets(id)) {
+      add(asset.type === "audio" ? (/^voice/i.test(asset.file_name) ? "voice" : "nhạc/âm thanh") : asset.type === "video" ? "clip video" : asset.type === "image" ? "ảnh" : "file khác", 1);
+    }
+    add("thumbnail", getProject(id)?.thumbnail_path ? 1 : 0);
+    add("video hoàn chỉnh", listRenderJobsOfProject(id).filter((job) => job.status === "completed" && job.video_path).length);
+  }
+  return ["scene", "voice", "nhạc/âm thanh", "clip video", "ảnh", "thumbnail", "video hoàn chỉnh", "file khác"].flatMap((name) => (counts.has(name) ? [`${counts.get(name)} ${name}`] : []));
 }
 
 const keyOf = (owner: string, id = "") => `trash:${owner}:${id}`;
@@ -228,11 +246,12 @@ async function removeFiles(entry: TrashEntry, clean: Clean) {
 }
 
 export async function purgeTrash(entry: TrashEntry, clean: Clean): Promise<void> {
+  const contents = trashContents(entry);
   // File trước, dữ liệu sau: file xóa lỗi thì mục vẫn ở thùng rác để thử lại.
   await removeFiles(entry, clean);
   for (const { id } of entry.projects) { deleteProject(id); deleteProjectHistory(entry.ownerEmail, id); }
   deleteProjectNotifications(entry.ownerEmail, entry.projects.map((p) => p.id));
-  await save({ ...entry, purgedAt: new Date().toISOString(), product: null });
+  await save({ ...entry, contents, purgedAt: new Date().toISOString(), product: null });
 }
 
 /** Chạy lúc mở app và mỗi 6 giờ, trên cả PC lẫn máy chủ: mỗi nơi dọn file của mình. */

@@ -504,7 +504,7 @@
       const asset = ctx.assetOf(clip);
       if (!asset || (asset.type !== "video" && asset.type !== "image")) return;
       keep.add(clip.id);
-      const url = ctx.urlOf(asset);
+      const url = ctx.urlOf(asset, clip);
       let L = layers.get(clip.id);
       if (L && L.url !== url) { drop(clip.id); L = null; }
       if (!L) { L = makeLayer(clip, asset, url); layers.set(clip.id, L); }

@@ -17,7 +17,7 @@ import {
 } from "../assets/audio-tools.js";
 import { indexSfxLibrary, pickSfxForScene, defaultPlayback } from "../assets/sfx-selector.js";
 import { composeTemplate } from "./template-composer.js";
-import { cameraMovesFor, cutFootageToDuration, fitClipToDuration, imageToKenBurnsClip, concatVideos, muxAudioOntoVideo, buildKaraokeAss, type KaraokeLine } from "./video-tools.js";
+import { cameraMovesFor, cutFootageToDuration, fitClipToDuration, imageToKenBurnsClip, concatVideos, concatWithTransitions, transitionTailSec, muxAudioOntoVideo, buildKaraokeAss, type KaraokeLine } from "./video-tools.js";
 import { fetchPexelsMedia, isPexelsConfigured, deriveVisualQueriesBatch } from "../assets/pexels-client.js";
 import { fetchPixabayMedia, isPixabayConfigured } from "../assets/pixabay-client.js";
 import { log } from "../utils/logger.js";
@@ -268,6 +268,8 @@ export interface TemplatePipelineOptions {
   footagePlan?: Record<string, { path: string; startSec?: number | null; endSec?: number | null }>;
   /** Story: mỗi tranh tĩnh một kiểu lia máy khác cảnh liền trước. */
   varyCamera?: boolean;
+  /** Transition between scenes, see scene-transitions.ts; empty = straight cuts. */
+  transition?: string;
   backgroundAudioPath?: string;
   audioOnly?: boolean;
   burnSubtitles?: boolean;
@@ -568,6 +570,8 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   const lastIdx = script.scenes.length - 1;
   const cameraMoves = options.varyCamera ? cameraMovesFor(script.scenes.map((s) => s.voiceText ?? "")) : null;
   const fittedClips: string[] = [];
+  const transition = options.transition ?? "";
+  const sceneSec = script.scenes.map((scene, i) => sceneAudio.find((a) => a.id === scene.id)!.durationSec + (i < lastIdx ? SCENE_GAP_SEC : OUTRO_HOLD_SEC));
   let footageCursor = 0;
 
   // Batch-derive stock-search queries (shared by both Pexels and Pixabay
@@ -590,8 +594,9 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   for (let i = 0; i < script.scenes.length; i++) {
     const scene = script.scenes[i];
     report(`Đang dựng hình scene ${i + 1}/${script.scenes.length}`, 20 + Math.round((i / script.scenes.length) * 65));
-    const dur = sceneAudio.find((a) => a.id === scene.id)!.durationSec;
-    const visualDur = dur + (i < lastIdx ? SCENE_GAP_SEC : OUTRO_HOLD_SEC);
+    // Drawn a little longer when the next scene comes in over this one.
+    const tailSec = i < lastIdx ? transitionTailSec(transition, i + 1, sceneSec[i + 1], RENDER_FPS) : 0;
+    const visualDur = sceneSec[i] + (tailSec ? tailSec + 1 / RENDER_FPS : 0);
 
     const rawClip = join(clipsDir, `scene-${scene.id}.mp4`);
     const fitClip = join(clipsDir, `scene-${scene.id}-fit.mp4`);
@@ -602,7 +607,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     const sourceNote = `${fitClip}.src`;
     const sourceKey = plannedFootage?.path
       ? [await fileStamp(plannedFootage.path), plannedFootage.startSec ?? "", plannedFootage.endSec ?? "", visualDur.toFixed(2), cameraMoves?.[i] ?? ""].join("|")
-      : "auto";
+      : tailSec ? "auto|tail" : "auto";
     const previousSource = existsSync(sourceNote) ? await readFile(sourceNote, "utf8") : plannedFootage?.path ? "" : "auto";
     if (previousSource !== sourceKey) {
       await rm(fitClip, { force: true });
@@ -641,7 +646,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
         await cutFootageToDuration(footagePath, startSec, visualDur, fitClip, script.aspect, RENDER_FPS);
       }
       log.info(`  scene ${scene.id}: footage ${footageIndex + 1} @ ${startSec.toFixed(2)}s → ${visualDur.toFixed(2)}s`);
-      footageCursor += visualDur;
+      footageCursor += sceneSec[i];
       fittedClips.push(fitClip);
     } else if (isPexelsConfigured() || isPixabayConfigured()) {
       // AI-script-generated scenes already carry an English visualQuery
@@ -704,10 +709,13 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
 
   // STEP 7 — concat clips + mux voice
   log.step(7, TOTAL_STEPS, "Concat clips + mux audio");
-  report("Ghép video + trộn âm thanh", 88);
+  report("Ghép video + trộn âm thanh", transition ? 85 : 88);
   const silentVideo = join(outputDir, "video-silent.mp4");
   const videoPath = join(outputDir, "video.mp4");
-  await concatVideos(fittedClips, silentVideo);
+  if (transition) {
+    await concatWithTransitions(fittedClips, sceneSec, transition, silentVideo, RENDER_FPS,
+      (done, total) => report(`Chuyển cảnh ${done}/${total}`, 85 + Math.round((done / total) * 4)));
+  } else await concatVideos(fittedClips, silentVideo);
   await muxAudioOntoVideo(silentVideo, voiceMp3, videoPath, options.burnSubtitles ? karaokeAssPath : undefined, script.aspect);
 
   // STEP 8 — done

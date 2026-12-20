@@ -5,7 +5,7 @@ import os from "node:os";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import dotenv from "dotenv";
 import { targetVoiceWords } from "./voice-rate.js";
 import { generateScriptFromPrompt, generateProductFactSheet, generateProductConcepts, callGemini, DEFAULT_MODEL, type ProductFactSheet } from "./agent/prompt-to-script.js";
@@ -20,12 +20,17 @@ import { toSlug } from "./utils/slug.js";
 import { hashPassword, verifyPassword, generateTotpSecret, verifyTotpCode, buildTotpQrCode } from "./auth/local-auth.js";
 import { FFMPEG_BIN, FFPROBE_BIN } from "./utils/binaries.js";
 import { assembleClips, probeMedia } from "./render/clip-assembler.js";
+import { cleanTransition } from "./render/scene-transitions.js";
+import { STAB_MAX_SEC, pruneStabilized, stabFileName, stabLevel, stabProgress, stabilizedFile } from "./render/stabilize.js";
+import { canReadChannelProfile, fetchChannelAvatar, readChannelProfile } from "./channel-profile.js";
 import { buildClipPlan, checkSubmission, planPartStatus, retimePlan, scriptKeyOf, type ClipFile, type ClipPlan, type ClipSlotName, type PlanScene } from "./clip-plan.js";
 import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
 import { CHAT_MAX_FILES, deleteChatFiles, fileLine, listChatFiles, saveChatFile, withAgentFiles } from "./chat-files.js";
-import { blockedItemIds, listTrash, moveToTrash, previewTrash, purgeTrash, restoreTrash, sweepTrash, visibleQueue, TRASH_DAYS, type TrashTarget } from "./trash.js";
+import { forgetFileTrash, listFileTrash, newFileTrash, saveFileTrash, type FileTrash } from "./file-trash.js";
+import { listTrashOwners } from "./storage/db.js";
+import { blockedItemIds, listTrash, moveToTrash, previewTrash, purgeTrash, restoreTrash, sweepTrash, trashContents, visibleQueue, TRASH_DAYS, type TrashTarget } from "./trash.js";
 import { fetchShopeeGallery, deriveShopeeItemId } from "./assets/shopee-gallery.js";
 import { deleteR2Object, downloadR2Buffer, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2UploadUrl, signedR2Url, uploadBufferToR2, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
 import {
@@ -977,7 +982,7 @@ function collectKnownR2Paths(ownerEmail: string): Map<string, { projectId: strin
 
 /** Normalises assets + render-job finals + bucket orphans into the single
  *  item shape the sweeper rulebook decides on. */
-function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[]): SweepItem[] {
+function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[], binned: Map<string, string> = new Map()): SweepItem[] {
   const items: SweepItem[] = [];
   const projectUpdated = new Map<string, string>();
   for (const project of listProjects(ownerEmail, true)) projectUpdated.set(project.id, project.updated_at);
@@ -1046,12 +1051,17 @@ function buildSweepItems(ownerEmail: string, objects: R2ObjectInfo[]): SweepItem
       sizeBytes: obj.size,
       storageClass: null,
       expiresAt: null,
-      trashedAt: null,
+      trashedAt: binned.get(uri) ?? null,
       localSaved: false,
       projectUpdatedAt: null,
     });
   }
   return items;
+}
+
+/** File đang nằm trong thùng rác: uri -> lúc bỏ vào. */
+async function binnedUris(ownerEmail: string): Promise<Map<string, string>> {
+  return new Map((await listFileTrash(ownerEmail)).filter((e) => !e.purgedAt).map((e) => [e.uri, e.at]));
 }
 
 const SUPABASE_FREE_QUOTA_BYTES = 500 * 1024 * 1024;
@@ -1295,7 +1305,7 @@ async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
     byCategoryMap.set(cat, catEntry);
   }
 
-  const items = buildSweepItems(user.email, objects);
+  const items = buildSweepItems(user.email, objects, await binnedUris(user.email));
   const now = new Date();
   const byClassMap = new Map<string, { storageClass: string; bytes: number; objects: number }>();
   const pendingConfirm: Array<SweepItem & { reason: string }> = [];
@@ -1314,7 +1324,7 @@ async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
   const known = collectKnownR2Paths(user.email);
   const presentUris = new Set(objects.map((o) => r2Uri(o.key)));
   const orphans = items
-    .filter((i) => i.ref.startsWith("orphan:"))
+    .filter((i) => i.ref.startsWith("orphan:") && !i.trashedAt)
     .map((i) => ({ uri: i.uri, sizeBytes: i.sizeBytes, lastModified: objects.find((o) => r2Uri(o.key) === i.uri)?.lastModified ?? null }));
   const missing = [...known.keys()]
     .filter((uri) => !presentUris.has(uri))
@@ -1352,7 +1362,7 @@ async function handleStorageUsage(req: IncomingMessage, res: ServerResponse) {
 
 /** Permanently removes one sweep item's R2 object and clears its DB
  *  reference. Returns a log line; throws are captured by the caller. */
-async function deleteSweepItem(item: SweepItem): Promise<string> {
+async function deleteSweepItem(item: Pick<SweepItem, "ref" | "uri" | "fileName">): Promise<string> {
   if (item.uri) await deleteR2Object(item.uri);
   const kind = item.ref.slice(0, item.ref.indexOf(":"));
   const id = item.ref.slice(item.ref.indexOf(":") + 1);
@@ -1389,22 +1399,25 @@ async function handleStorageSweep(req: IncomingMessage, res: ServerResponse) {
 
   // Explicit user-confirmed actions first (these run even in dry-run mode:
   // the refs themselves ARE the confirmation).
-  const initialByRef = new Map(buildSweepItems(user.email, objects).map((i) => [i.ref, i]));
+  const initialByRef = new Map(buildSweepItems(user.email, objects, await binnedUris(user.email)).map((i) => [i.ref, i]));
   for (const ref of trashRefs) {
     const item = initialByRef.get(ref);
     if (!item) { report.skipped.push(`${ref}: not found`); continue; }
     if (deleteRefs.has(ref)) continue; // handled as immediate delete below
     const stamp = now.toISOString();
+    if (!item.uri || !/^(asset|job|orphan):/.test(ref) || item.trashedAt) { report.skipped.push(`${ref}: cannot be trashed`); continue; }
+    try { await saveFileTrash(newFileTrash(user.email, { ...item, uri: item.uri, sizeBytes: item.sizeBytes || (objects.find((o) => r2Uri(o.key) === item.uri)?.size ?? 0) }, stamp)); }
+    catch (error) { report.errors.push(error instanceof Error ? error.message : String(error)); continue; }
     if (ref.startsWith("asset:")) updateAssetStorage(ref.slice(6), { trashed_at: stamp });
     else if (ref.startsWith("job:")) updateRenderJob(ref.slice(4), { trashed_at: stamp });
-    else { report.skipped.push(`${ref}: orphans cannot be trashed — delete immediately or keep`); continue; }
     console.log(`[storage-sweep] trashed ${ref} (${item.fileName}) at ${stamp} — grace 7 days`);
     report.trashed.push(ref);
   }
 
   // Rebuild AFTER the trash mutations so the returned plan reflects the
   // state the user just created, not the pre-trash snapshot.
-  const items = buildSweepItems(user.email, objects);
+  const bin = (await listFileTrash(user.email)).filter((e) => !e.purgedAt);
+  const items = buildSweepItems(user.email, objects, new Map(bin.map((e) => [e.uri, e.at])));
   const plan = items.map((item) => ({ item, decision: decideSweepAction(item, now) }));
   if (!dryRun || deleteRefs.size > 0) {
     for (const { item, decision } of plan) {
@@ -1413,6 +1426,8 @@ async function handleStorageSweep(req: IncomingMessage, res: ServerResponse) {
       if (!immediate && dryRun) continue;
       try {
         const line = await deleteSweepItem(item);
+        const inBin = bin.find((e) => e.uri === item.uri);
+        if (inBin) await saveFileTrash({ ...inBin, purgedAt: new Date().toISOString() }).catch(() => {});
         console.log(`[storage-sweep] ${line} — ${immediate ? "user-confirmed immediate delete" : decision.reason}`);
         report.deleted.push(`${item.ref}: ${decision.reason}${immediate ? " (immediate)" : ""}`);
       } catch (error) {
@@ -2951,6 +2966,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         footageDir: hasVideoAssets ? resolve(STORAGE_DIR, projectId, "source") : undefined,
         footagePlan,
         varyCamera: isStory,
+        transition: cleanTransition(renderParts.sceneTransition),
         backgroundAudioPath,
         burnSubtitles,
         onProgress: (step, progress) => {
@@ -3000,6 +3016,48 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
   })();
 }
 
+const stabDir = (projectId: string) => resolve(STORAGE_DIR, projectId, "stab");
+const clipStabLevel = (fxJson: string) => stabLevel((safeParseJson(fxJson || "{}") as Record<string, unknown> | null)?.stab);
+/** Steadied copies have no asset row: the owner is the owner of the project. */
+const isOwnStabFile = (email: string, path: string) => {
+  const id = /^[\w-]+$/.exec(basename(dirname(dirname(path))))?.[0];
+  return Boolean(id && dirname(path) === stabDir(id) && getUserProject(email, id));
+};
+const stabErrors = new Map<string, string>();
+const stabPruned = new Set<string>();
+/** POST /api/projects/:id/stabilize { assetId, level, start }: makes (start) or
+ *  asks after the steadied copy of a video. Answers at once with
+ *  { status: "doing" | "done" | "error", progress, path, note }. */
+async function handleStabilize(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const level = stabLevel(body.level);
+  const asset = listAssets(projectId).find((a) => a.id === body.assetId && a.type === "video");
+  if (!asset || !level) { sendJson(res, 400, { error: "Không tìm thấy video cần chống rung." }); return; }
+  const fail = (note: string) => sendJson(res, 200, { status: "error", progress: 0, note });
+  if (DISABLE_WEB_RENDER) { fail("Bản web không chống rung được. Mở app trên máy tính để xem và xuất."); return; }
+  if ((asset.duration ?? 0) > STAB_MAX_SEC) { fail("Video dài quá 5 phút nên không chống rung được. Cắt ngắn file rồi thử lại."); return; }
+  const dir = stabDir(projectId), name = stabFileName(asset.id, level), key = `${projectId}/${name}`;
+  // Once per run of the app, before any screen holds a link to these files.
+  if (!stabPruned.has(projectId)) {
+    stabPruned.add(projectId);
+    await pruneStabilized(dir, new Set([name, ...listClips(projectId).flatMap((c) => (c.source_asset_id && clipStabLevel(c.fx_json) ? [stabFileName(c.source_asset_id, clipStabLevel(c.fx_json))] : []))]));
+  }
+  const path = join(dir, name);
+  if (existsSync(path)) { sendJson(res, 200, { status: "done", progress: 100, path }); return; }
+  if (body.start === true) {
+    stabErrors.delete(key);
+    stabilizedFile(() => localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name), dir, asset.id, level)
+      .catch((error) => { stabErrors.set(key, error instanceof Error ? error.message : String(error)); console.error(`[stabilize] ${key}:`, stabErrors.get(key)); });
+  }
+  const progress = stabProgress(dir, asset.id, level);
+  if (progress !== null) { sendJson(res, 200, { status: "doing", progress }); return; }
+  fail(stabErrors.get(key) || "Chưa chống rung xong. Chọn lại mức rồi bấm Áp dụng.");
+}
+
 function startTimelineRenderJob(projectId: string, jobId: string) {
   void (async () => {
     const project = getProject(projectId);
@@ -3025,7 +3083,11 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
         projectId,
         outputDir,
         aspect,
-        (asset) => localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name),
+        (asset, clip) => {
+          const local = () => localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name);
+          const level = clip && asset.type === "video" ? clipStabLevel(clip.fx_json) : 0;
+          return level && (asset.duration ?? 0) <= STAB_MAX_SEC ? stabilizedFile(local, stabDir(projectId), asset.id, level) : local();
+        },
         (step, progress) => {
           if (isCancelled()) return;
           updateRenderJob(jobId, { current_step: step, progress: Math.min(89, progress) });
@@ -3560,11 +3622,11 @@ function assembleClipPlanIfReady(projectId: string) {
       const clips = [];
       for (const item of plan.items) {
         if (!item.clip.file) throw new Error(`Thiếu file của clip ${item.n}.`);
-        clips.push({ file: await local({ file_path: item.clip.file.filePath, file_name: item.clip.file.fileName }), start: item.start, end: item.end });
+        clips.push({ file: await local({ file_path: item.clip.file.filePath, file_name: item.clip.file.fileName }), start: item.start, end: item.end, continues: item.continues });
       }
       const fileName = `video-final-${timestampForPath()}.mp4`;
       const outFile = resolve(STORAGE_DIR, projectId, fileName);
-      await assembleClips({ clips, voiceFile: await local(voice), musicFile: music ? await local(music) : null, aspect: plan.aspect, workDir, outFile });
+      await assembleClips({ clips, transition: cleanTransition(parts.sceneTransition), voiceFile: await local(voice), musicFile: music ? await local(music) : null, aspect: plan.aspect, workDir, outFile });
       const size = (await stat(outFile)).size;
       if (!current()) { await rm(outFile, { force: true }); return; }
       const storedPath = isR2Configured() ? await uploadFileToR2(outFile, r2Key(project.owner_email, projectId, "clip-final", fileName), "video/mp4") : outFile;
@@ -4995,6 +5057,40 @@ async function handleFetchShopeeGallery(req: IncomingMessage, res: ServerRespons
   sendJson(res, 200, { ok: true, added: merged.length - existing.length, product: productToJson(updated) });
 }
 
+/** Xóa hẳn một file trong thùng rác. Trả về false nếu file đã được dùng lại: chỉ bỏ khỏi thùng rác. */
+async function purgeFileTrash(entry: FileTrash): Promise<boolean> {
+  const id = entry.ref.slice(entry.ref.indexOf(":") + 1);
+  const usedAgain = entry.ref.startsWith("asset:") ? Boolean(getAsset(id)) && !getAsset(id)!.trashed_at
+    : entry.ref.startsWith("job:") ? Boolean(getRenderJob(id)?.video_path) && !getRenderJob(id)!.trashed_at
+      : collectKnownR2Paths(entry.ownerEmail).has(entry.uri);
+  if (usedAgain) { await forgetFileTrash(entry); return false; }
+  await deleteSweepItem({ ref: entry.ref, uri: entry.uri, fileName: entry.name });
+  invalidateStorageScan();
+  await saveFileTrash({ ...entry, purgedAt: new Date().toISOString() });
+  return true;
+}
+
+async function restoreFileTrash(entry: FileTrash): Promise<void> {
+  const id = entry.ref.slice(entry.ref.indexOf(":") + 1);
+  if (entry.ref.startsWith("asset:") && getAsset(id)) updateAssetStorage(id, { trashed_at: null });
+  if (entry.ref.startsWith("job:") && getRenderJob(id)) updateRenderJob(id, { trashed_at: null });
+  await forgetFileTrash(entry);
+}
+
+/** Quá 7 ngày thì xóa hẳn; tên file còn giữ 60 ngày để tra lại. */
+async function sweepFileTrash(now = Date.now()): Promise<void> {
+  if (!isR2Configured()) return;
+  const day = 86_400_000;
+  for (const owner of listTrashOwners()) {
+    for (const entry of await listFileTrash(owner)) {
+      try {
+        if (!entry.purgedAt) { if (now - Date.parse(entry.at) >= TRASH_DAYS * day) await purgeFileTrash(entry); }
+        else if (now - Date.parse(entry.purgedAt) > 60 * day) await forgetFileTrash(entry);
+      } catch (error) { console.error(`[file-trash] ${entry.id} failed:`, error instanceof Error ? error.message : String(error)); }
+    }
+  }
+}
+
 /** GET /api/trash, GET /api/trash/preview, POST /api/trash, POST /api/trash/:id/restore, DELETE /api/trash/:id */
 async function handleTrash(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, restore: boolean) {
   const user = requireUser(req, res);
@@ -5002,10 +5098,23 @@ async function handleTrash(req: IncomingMessage, res: ServerResponse, url: URL, 
   const changed = () => { invalidateStatsCache(user.email); emitDesktopDataChanged(); emitNotificationsChanged(); };
   try {
     if (req.method === "GET" && !id) {
-      const entries = await listTrash(user.email);
+      const [entries, files] = await Promise.all([listTrash(user.email), listFileTrash(user.email)]);
+      const titles = new Map(files.length ? listProjects(user.email, true).map((p) => [p.id, p.title || p.topic]) : []);
       sendJson(res, 200, {
         ok: true, days: TRASH_DAYS,
+        files: files.map((e) => ({
+          id: e.id, label: e.name, at: e.at, purgedAt: e.purgedAt, bytes: e.bytes, orders: 0, projects: [], product: false, content: null, sheet: null, sheetError: "",
+          file: e.ref.startsWith("orphan:") ? "File mồ côi, không dự án nào dùng" : `File của dự án: ${titles.get(e.projectId ?? "") ?? "không rõ"}`,
+        })),
         items: entries.filter((e) => !e.purgedAt).map((e) => ({ id: e.id, label: e.label, at: e.at, bytes: e.bytes, projects: e.projects.length, product: Boolean(e.product), content: Boolean(e.content) })),
+        // Bảng ở màn Quản lý dung lượng: cả mục đang giữ lẫn mục đã xóa hẳn (lưu vết 60 ngày).
+        log: entries.map((e) => ({
+          id: e.id, label: e.label, at: e.at, purgedAt: e.purgedAt, bytes: e.bytes, orders: e.orders,
+          projects: e.projects.map((p) => p.title), contents: trashContents(e),
+          product: Boolean(e.product || e.sheet || (!e.projects.length && !e.content)), content: e.content?.topic ?? null,
+          sheet: e.sheet?.pending || e.content?.pending ? "pending" : e.sheet || e.content ? "done" : e.keepRows?.length ? "kept" : null,
+          sheetError: e.sheetError ?? "",
+        })),
         sheetOwed: entries.filter((e) => e.sheet?.pending || e.content?.pending).map((e) => ({ label: e.label, reason: e.sheetError ?? "" })),
       });
       return;
@@ -5033,6 +5142,17 @@ async function handleTrash(req: IncomingMessage, res: ServerResponse, url: URL, 
       sendJson(res, 200, { ok: true, id: entry.id, orders: entry.orders, sheetOwed: Boolean(entry.sheet?.pending || entry.content?.pending), sheetError: entry.sheetError ?? "" });
       return;
     }
+    if (id?.startsWith("file-")) {
+      const file = (await listFileTrash(user.email)).find((e) => e.id === id && !e.purgedAt);
+      if (!file) { sendJson(res, 404, { error: "Mục này không còn trong thùng rác." }); return; }
+      if (req.method === "POST" && restore) await restoreFileTrash(file);
+      else if (req.method === "DELETE") {
+        if (!await purgeFileTrash(file)) { sendJson(res, 409, { error: "File này đang được dự án dùng lại nên không xóa, đã đưa ra khỏi thùng rác." }); return; }
+      } else { sendJson(res, 405, { error: "Không có thao tác này." }); return; }
+      changed();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
     const entry = id ? (await listTrash(user.email)).find((e) => e.id === id) : undefined;
     if (!entry || (entry.purgedAt && req.method === "DELETE")) { sendJson(res, 404, { error: "Mục này không còn trong thùng rác." }); return; }
     if (req.method === "POST" && restore) await restoreTrash(entry);
@@ -5046,7 +5166,7 @@ async function handleTrash(req: IncomingMessage, res: ServerResponse, url: URL, 
 }
 
 // Thùng rác: quá 7 ngày thì xóa hẳn. PC và máy chủ đều chạy, mỗi nơi dọn file của mình.
-const runTrashSweep = () => void sweepTrash(sanitizeFileName).then((n) => { if (n) emitDesktopDataChanged(); }).catch((error) => console.error("[trash] sweep failed:", error instanceof Error ? error.message : String(error)));
+const runTrashSweep = () => void sweepFileTrash().catch((error) => console.error("[file-trash] sweep failed:", error instanceof Error ? error.message : String(error))).then(() => sweepTrash(sanitizeFileName)).then((n) => { if (n) emitDesktopDataChanged(); }).catch((error) => console.error("[trash] sweep failed:", error instanceof Error ? error.message : String(error)));
 setTimeout(runTrashSweep, 3 * 60_000).unref();
 setInterval(runTrashSweep, 6 * 3_600_000).unref();
 
@@ -5259,8 +5379,46 @@ async function syncProductsWithSheet(
 // ---- Plan Project VIP (05/12/2026): channels, Claude requests, product
 // approval gate, per-part production state, ops dashboard ----
 
-const CHANNEL_PLATFORMS = ["tiktok", "shopee", "facebook", "youtube"] as const;
+const CHANNEL_PLATFORMS = ["tiktok", "shopee", "facebook", "youtube", "instagram", "threads", "x", "zalo"] as const;
 const CLAUDE_REQUEST_KINDS = ["channel_reload", "product_search", "story_key", "aff_script", "story_production"] as const;
+
+/** Tình trạng hiện tại của dự án, từng scene, file và lần render gần nhất (tab Lịch sử). */
+function projectHistory(project: NonNullable<ReturnType<typeof getUserProject>>) {
+  const latestJob = getLatestJobForProject(project.id);
+  return [
+    { type: "project", label: project.title, at: project.updated_at, detail: "Cập nhật dự án", status: project.status },
+    ...listScenes(project.id).map((scene) => ({ type: "scene", label: `Scene ${scene.scene_order + 1}`, at: scene.updated_at, detail: scene.voice_text.slice(0, 200), status: "saved" })),
+    ...listAssets(project.id).map((asset) => ({ type: asset.type === "audio" && /^voice/i.test(asset.file_name) ? "voice" : asset.type, label: asset.file_name, at: asset.created_at, bytes: asset.file_size, status: "saved" })),
+    ...(latestJob ? [{ type: "job", label: "Tạo voice/video", at: latestJob.updated_at, detail: latestJob.status === "running" ? `Đang chạy ${latestJob.progress}%` : latestJob.error_message || "Lần gần nhất", status: latestJob.status }] : []),
+  ];
+}
+
+function newestFirst<T extends { at: string }>(items: T[]): T[] {
+  return items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+/** Ô "Thông tin kênh": TikTok lấy từ API đã kết nối, nền tảng khác đọc trang công khai theo link. */
+async function handleChannelProfile(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const platform = url.searchParams.get("platform") ?? "", link = url.searchParams.get("link") ?? "";
+  if (platform === "tiktok") {
+    const connection = getTikTokConnection(user.email);
+    const avatar = await fetchChannelAvatar(connection?.avatar_url ?? null);
+    sendJson(res, 200, { ok: true, profile: connection ? { name: connection.display_name, avatar, at: connection.last_sync_at } : null });
+    return;
+  }
+  if (!link || !canReadChannelProfile(platform)) {
+    sendJson(res, 200, { ok: true, profile: null, unsupported: !canReadChannelProfile(platform) });
+    return;
+  }
+  try {
+    sendJson(res, 200, { ok: true, profile: await readChannelProfile(platform, link, url.searchParams.get("fresh") === "1") });
+  } catch (error) {
+    const reason = error instanceof Error && !/fetch failed|aborted|timeout/i.test(error.message) ? error.message : "Không kết nối được tới nền tảng";
+    sendJson(res, 200, { ok: true, profile: null, reason });
+  }
+}
 
 async function handleListChannelSnapshots(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
@@ -6545,7 +6703,7 @@ async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResp
   if (!user) return;
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const platform = String(body.platform ?? "tiktok");
-  if (!CHANNEL_PLATFORMS.includes(platform as never)) {
+  if (!CHANNEL_PLATFORMS.includes(platform as never) && !/^khac-[a-z0-9]{1,20}$/.test(platform)) { // khac-…: nền tảng tự đặt tên
     sendJson(res, 400, { error: "platform không hợp lệ" });
     return;
   }
@@ -6905,6 +7063,7 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     const cm = body.clipMode as Record<string, unknown>;
     current.clipMode = { enabled: cm.enabled === true && project.mode === "affiliate", maker: cm.maker === "me" || isOtherAgent(cm.maker) ? cm.maker : "Muse", setting: typeof cm.setting === "string" ? cm.setting.trim().slice(0, 500) : "" };
   }
+  if (typeof body.sceneTransition === "string") current.sceneTransition = cleanTransition(body.sceneTransition);
   if (body.characterConfig && typeof body.characterConfig === "object") {
     const cc = body.characterConfig as Record<string, unknown>;
     const clean = (v: unknown, cap: number) => typeof v === "string" ? v.trim().slice(0, cap) : "";
@@ -10662,7 +10821,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       const shipped = libraryFile(path);
       const resolvedPath = shipped || resolve(path);
-      if (!isUserFile(user.email, shipped ? path : resolvedPath)) {
+      if (!isUserFile(user.email, shipped ? path : resolvedPath) && !isOwnStabFile(user.email, resolvedPath)) {
         sendJson(res, 403, { error: "File does not belong to the current user" });
         return;
       }
@@ -11295,6 +11454,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       await handleApproveProduct(req, res, approveProductMatch[1]);
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/channels/profile") {
+      await handleChannelProfile(req, res, url);
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/api/channels/snapshots") {
       await handleListChannelSnapshots(req, res, url);
       return;
@@ -11535,6 +11698,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/history") {
+      const user = requireUser(req, res);
+      if (!user) return;
+      sendJson(res, 200, { history: newestFirst(listProjects(user.email).flatMap((project) => projectHistory(project).map((item) => ({ ...item, project: project.title })))) });
+      return;
+    }
+
     const projectHistoryMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/history$/);
     if (req.method === "GET" && projectHistoryMatch) {
       const user = requireUser(req, res);
@@ -11544,14 +11714,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sendJson(res, 404, { error: "Project not found" });
         return;
       }
-      const latestJob = getLatestJobForProject(project.id);
-      const items = [
-        { type: "project", label: "Tao/cap nhat project", at: project.updated_at, detail: project.status },
-        ...listScenes(project.id).map((scene) => ({ type: "scene", label: `Scene ${scene.scene_order + 1}`, at: scene.updated_at, detail: scene.voice_text.slice(0, 120) })),
-        ...listAssets(project.id).map((asset) => ({ type: "asset", label: asset.file_name, at: asset.created_at, detail: `${asset.type} - ${asset.file_size} bytes` })),
-        ...(latestJob ? [{ type: "job", label: "Render/voice job gan nhat", at: latestJob.updated_at, detail: `${latestJob.status} ${latestJob.progress}%` }] : []),
-      ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
-      sendJson(res, 200, { history: items });
+      sendJson(res, 200, { history: newestFirst(projectHistory(project)) });
       return;
     }
 
@@ -12131,6 +12294,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         return;
       }
       sendJson(res, 200, { ok: true, left: result.left, right: result.right });
+      return;
+    }
+
+    const stabMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/stabilize$/);
+    if (req.method === "POST" && stabMatch) {
+      await handleStabilize(req, res, stabMatch[1]);
       return;
     }
 

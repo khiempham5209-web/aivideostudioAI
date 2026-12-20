@@ -2172,6 +2172,18 @@ function getWatermark(table: string): string | null {
   const wm = row?.watermark ? normalizeStamp(row.watermark) : "";
   return wm || null;
 }
+/** Many small writes as one disk sync. One sync per write froze the server
+ *  for 1–4 seconds after a merge on slow disks. Synchronous work only. */
+function inOneWrite(work: () => void) {
+  db.exec("BEGIN");
+  try {
+    work();
+    db.exec("COMMIT");
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
+    throw error;
+  }
+}
 function setWatermark(table: string, watermark: string) {
   const next = normalizeStamp(watermark);
   if (!next) return;
@@ -2325,17 +2337,19 @@ export async function loadPostgresIntoSqlite() {
   if (failedTables.length) {
     console.error(`Postgres mirror restore kept local data for ${failedTables.length} table(s) whose replace failed: ${failedTables.join(", ")}`);
   }
-  for (const [table, stamp] of Object.entries(MERGE_TABLE_STAMPS)) {
-    const entry = (fetched as Record<string, { ok: boolean; rows: DbRow[] }>)[table];
-    if (!entry?.ok) continue;
-    let max = "";
-    for (const row of entry.rows) {
-      const v = normalizeStamp(row[stamp]);
-      if (v > max) max = v;
+  inOneWrite(() => {
+    for (const [table, stamp] of Object.entries(MERGE_TABLE_STAMPS)) {
+      const entry = (fetched as Record<string, { ok: boolean; rows: DbRow[] }>)[table];
+      if (!entry?.ok) continue;
+      let max = "";
+      for (const row of entry.rows) {
+        const v = normalizeStamp(row[stamp]);
+        if (v > max) max = v;
+      }
+      if (max) setWatermark(table, max);
     }
-    if (max) setWatermark(table, max);
-  }
-  setWatermark("__last_sync__", new Date().toISOString());
+    setWatermark("__last_sync__", new Date().toISOString());
+  });
   console.log(`Postgres metadata mirror enabled (${fetched.projects.ok ? fetched.projects.rows.length : 0} projects loaded).`);
 }
 
@@ -3094,18 +3108,20 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
       console.error(`Bridge merge: tombstone apply FAILED. Cause: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  // Prune expired sessions locally so merged-in dead rows do not pile up.
-  try { db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(new Date().toISOString()); } catch { /* table shape guard */ }
-  // Advance watermarks only for tables that fetched AND merged cleanly.
-  for (const { table, maxStamp } of fetched) {
-    if (maxStamp && !mergeFailures.includes(table)) setWatermark(table, maxStamp);
-  }
-  if (tombstoneMax && tombstonesApplied) setWatermark("__tombstones__", tombstoneMax);
-  setWatermark("__last_sync__", new Date().toISOString());
   const failed = [...fetchFailures, ...mergeFailures];
-  if (repairScenes && !failed.includes("scenes")) setWatermark(SCENES_REPAIR_KEY, new Date().toISOString());
-  emptyMergeStreak = fetched.some((f) => f.rows.length > 0) || tombstones.length ? 0 : emptyMergeStreak + 1;
-  recordSyncTransfer(fetched, tombstones.length, failed.length === 0, guardWarnings.length ? guardWarnings.join(" ") : null);
+  inOneWrite(() => {
+    // Prune expired sessions locally so merged-in dead rows do not pile up.
+    try { db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(new Date().toISOString()); } catch { /* table shape guard */ }
+    // Advance watermarks only for tables that fetched AND merged cleanly.
+    for (const { table, maxStamp } of fetched) {
+      if (maxStamp && !mergeFailures.includes(table)) setWatermark(table, maxStamp);
+    }
+    if (tombstoneMax && tombstonesApplied) setWatermark("__tombstones__", tombstoneMax);
+    setWatermark("__last_sync__", new Date().toISOString());
+    if (repairScenes && !failed.includes("scenes")) setWatermark(SCENES_REPAIR_KEY, new Date().toISOString());
+    emptyMergeStreak = fetched.some((f) => f.rows.length > 0) || tombstones.length ? 0 : emptyMergeStreak + 1;
+    recordSyncTransfer(fetched, tombstones.length, failed.length === 0, guardWarnings.length ? guardWarnings.join(" ") : null);
+  });
   if (failed.length) {
     lastMergeError = `tables failed to merge: ${failed.join(", ")}`;
     lastMergeErrorAt = new Date().toISOString();
@@ -3212,7 +3228,8 @@ export function createProject(data: {
     mode: data.mode ?? (data.productId ? "affiliate" : "content"),
     platform: data.platform ?? "generic",
     review_status: "pending",
-    parts_json: null,
+    // Dự án mới bật sẵn chuyển cảnh "Tự phối"; dự án cũ không có khóa này = cắt thẳng.
+    parts_json: JSON.stringify({ sceneTransition: "mix" }),
     created_at: created,
     updated_at: created,
   };
@@ -5904,16 +5921,17 @@ export function getStats(ownerEmail: string) {
   const finishedJobs = jobOutcomeRows.finished ?? 0;
   const completionRate = finishedJobs > 0 ? Math.round(((jobOutcomeRows.completed ?? 0) / finishedJobs) * 1000) / 10 : null;
 
+  // Ngày theo giờ Việt Nam, đếm mọi dự án theo ngày tạo (xong hay dở đều tính).
+  const vnKey = (offset: number) => new Date((vnDay - offset) * oneDayMs).toISOString().slice(0, 10);
   const dailyRows = db.prepare(`
-    SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
+    SELECT date(created_at, '+7 hours') AS day, COUNT(*) AS count
     FROM projects
     WHERE ${NOT_TRASHED} AND owner_email = ? AND created_at >= ?
     GROUP BY day
-  `).all(ownerEmail, new Date(now - 6 * oneDayMs).toISOString()) as Array<{ day: string; count: number }>;
+  `).all(ownerEmail, new Date((vnDay - 6) * oneDayMs - vnOffsetMs).toISOString()) as Array<{ day: string; count: number }>;
   const dailyMap = new Map(dailyRows.map((row) => [row.day, row.count]));
   const dailyProjectCounts = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(now - (6 - i) * oneDayMs);
-    const key = d.toISOString().slice(0, 10);
+    const key = vnKey(6 - i);
     return { day: key, count: dailyMap.get(key) ?? 0 };
   });
 

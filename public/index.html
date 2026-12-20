@@ -168,9 +168,6 @@
           radial-gradient(circle at 22% 8%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 34%),
           var(--bg);
       }
-      body.light .topbar {
-        background: color-mix(in srgb, var(--nav) 92%, transparent);
-      }
       body.light .card,
       body.light .panel {
         background: var(--panel);
@@ -290,9 +287,6 @@
       body.light .track-actions-v3 button {
         background: #fffdf8;
       }
-      body.light .history-dot {
-        color: var(--accent-deep);
-      }
       body.light .login-screen,
       body.light .server-wait-screen {
         background:
@@ -349,17 +343,18 @@
       .app {
         min-height: 100vh;
         display: grid;
-        grid-template-columns: 280px minmax(0, 1fr);
+        grid-template-columns: 232px minmax(0, 1fr);
       }
 
       .sidebar {
         position: sticky;
         top: 0;
+        z-index: 45;
         height: 100vh;
         display: flex;
         flex-direction: column;
         gap: 18px;
-        padding: 22px 18px;
+        padding: 22px 13px;
         border-right: 1px solid var(--line);
         background: color-mix(in srgb, var(--nav) 92%, transparent);
         backdrop-filter: blur(18px);
@@ -756,6 +751,9 @@
       }
 
       .page-head-info { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; opacity: .8; }
+      #voice .page-head { align-items: center; }
+      #approveContentPanel { margin-left: auto; }
+      #approveContentButton { min-height: 38px; height: 38px; padding: 0 16px; font-size: 13px; white-space: nowrap; }
       #minanVoicePanel {
         display: flex;
         flex-wrap: wrap;
@@ -777,6 +775,8 @@
       .job-set { border-top: 1px solid rgba(127,127,127,.3); padding-top: 10px; display: grid; gap: 10px; }
       .job-set-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
       .job-set-head > .tiny { flex: 1 1 260px; font-size: 12.5px; line-height: 1.5; }
+      .clip-transition { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
+      .clip-transition select { width: auto; }
       .job-set-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
       .job-set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(172px, 1fr)); gap: 10px; }
       .job-set-grid .lb { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 13px; font-weight: 700; white-space: nowrap; }
@@ -953,9 +953,49 @@
          sit on one vertically centred line in both themes. The old
          per-screen rules mixed 38px buttons, ~40px selects, a shorter
          production select and the global label bottom margin. */
-      #tiktokApiPanel { grid-column: span 2; display: flex; flex-direction: column; gap: 8px; }
-      #tiktokApiPanel .api-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
-      #tiktokApiPanel .btn { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+      #channelLatestCards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .channel-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+      .action-menu { position: relative; }
+      .action-menu-list { position: absolute; z-index: 60; top: calc(100% + 6px); right: 0; width: 280px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
+      .action-menu-list button, .action-menu-list a { display: block; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+      .action-menu-list button:hover, .action-menu-list a:hover, .action-menu-list :focus-visible { background: rgba(127, 127, 127, .16); }
+      .action-menu-list .danger { color: var(--danger, #ff6b6b); }
+      #tiktokApiPanel { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+      .menu-title { padding: 8px 10px 0; color: var(--muted); font-size: 12px; font-weight: 700; }
+      #tiktokApiStatus { padding: 4px 10px 8px; line-height: 1.5; }
+      #channelProfile { padding: 0; }
+      #channelProfile > .empty { margin: 16px; }
+      .channel-cover { position: relative; height: 96px; overflow: hidden; background: linear-gradient(120deg, color-mix(in srgb, var(--site) 62%, transparent), color-mix(in srgb, var(--site) 8%, transparent)); }
+      .channel-cover svg { position: absolute; right: 18px; top: -14px; width: 124px; height: 124px; opacity: .16; transform: rotate(-10deg); }
+      .channel-cover path { fill: var(--text); }
+      .channel-id { display: flex; align-items: flex-end; gap: 16px; margin-top: -42px; padding: 0 18px; position: relative; }
+      .channel-id .avatar { position: relative; flex: none; width: 92px; height: 92px; }
+      .channel-id .avatar > img, .channel-id .avatar > span { display: grid; place-items: center; box-sizing: border-box; width: 92px; height: 92px; border: 4px solid var(--panel); border-radius: 50%; object-fit: cover; background: var(--panel-2, var(--panel)); }
+      .channel-id .avatar > span svg { width: 36px; height: 36px; }
+      .channel-id .avatar i { position: absolute; right: -2px; bottom: 2px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); }
+      .channel-id-text { flex: 1; min-width: 0; padding-bottom: 2px; }
+      .channel-id-text strong { display: block; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+      .channel-state { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-bottom: 8px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 99px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+      .channel-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #8a94a6; }
+      .channel-state.on::before { background: #2ecc8f; }
+      .channel-state.bad::before { background: #f0a93b; }
+      .channel-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 18px 18px 4px; }
+      .channel-tiles div { padding: 12px 10px; border: 1px solid var(--line); border-radius: 12px; text-align: center; background: rgba(127, 127, 127, .05); }
+      .channel-tiles b { display: block; font-size: 19px; line-height: 1.3; }
+      .channel-tiles b.up { color: #2ecc8f; }
+      .channel-tiles b.down { color: #ff6b6b; }
+      .channel-tiles span { color: var(--muted); font-size: 12px; }
+      .channel-facts { margin: 12px 18px 0; }
+      .channel-facts div { display: flex; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line); }
+      .channel-facts div:first-child { border-top: 0; }
+      .channel-facts dt { flex: 0 0 120px; color: var(--muted); font-size: 13px; }
+      .channel-facts dd { flex: 1; min-width: 0; margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+      .channel-note { margin: 0 18px 18px; font-size: 13px; color: var(--muted); }
+      @media (max-width: 860px) {
+        .action-menu-list { right: auto; left: 0; }
+        .channel-id { flex-wrap: wrap; }
+        .channel-state { order: 3; }
+      }
       .snap-table { width: 100%; min-width: 440px; border-collapse: collapse; font-size: 13px; }
       .snap-table th, .snap-table td { padding: 7px 8px; text-align: center; white-space: nowrap; border-bottom: 1px solid var(--line); }
       .snap-table th { color: var(--muted); font-weight: 700; }
@@ -1077,15 +1117,122 @@
       #projectList { overflow-x: auto; }
       .project-table td:nth-child(2), .project-table td:nth-child(3) { white-space: nowrap; }
 
-      /* Sticky topbar fix (desktop/exe only): .main/.page overflow-x:hidden
+      /* Sticky fix (desktop/exe only): .main/.page overflow-x:hidden
          creates a scroll container that breaks position:sticky. clip
          prevents horizontal overflow without breaking sticky. Mobile
          keeps its existing behaviour untouched. */
       @media (min-width: 861px) {
-        .main, .page { overflow-x: clip; }
-        .topbar { position: sticky; top: 0; z-index: 40; }
+        .app .main, .app .page { overflow-x: clip; }
+        .topbar { display: none; }
       }
-      #syncStatusText { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+      /* Đầu thanh bên: ☰ · Chat AI · Thông báo; cuối thanh bên: khung tài
+         khoản. Điện thoại dùng .topbar (placeShellButtons chuyển nút). */
+      .sidebar .brand { gap: 10px; }
+      .sidebar .brand > div:last-child { min-width: 0; white-space: nowrap; }
+      .sidebar .brand h1 { font-size: 16px; }
+      .sidebar .brand .tiny { font-size: 11px; }
+      .sidebar .logo { width: 34px; height: 34px; flex: none; }
+      /* Chia đều chiều cao; nhỏ nhất là vừa 15 tab, nhiều hơn thì cuộn. */
+      .sidebar .nav { container-type: size; gap: 4px; }
+      .sidebar .nav button { min-height: max(34px, calc((100cqh - 57px) / 15)); padding: 0 12px; }
+      .side-links { display: flex; justify-content: space-between; gap: 6px; padding: 0 2px; font-size: 10.5px; white-space: nowrap; }
+      .side-tools { position: relative; display: flex; gap: 6px; }
+      .side-tools > .btn, .side-tools .notif-slot > .btn { min-height: 32px; height: 32px; padding: 0 5px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 11.5px; white-space: nowrap; }
+      .side-tools > .btn svg, .side-tools .notif-slot svg { width: 14px; height: 14px; flex: none; }
+      .side-tools #moreMenuButton { flex: 0 0 32px; padding: 0; }
+      .side-tools > #moreMenuButton svg { width: 16px; height: 16px; }
+      .side-tools #moreMenuButton[aria-expanded="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+      .side-tools #chatAiTopButton { flex: 1 1 auto; }
+      .side-tools .notif-slot { flex: 1 1 auto; }
+      .side-tools #notifBellButton { width: 100%; }
+      .notif-slot { position: relative; }
+      .count-badge { position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 999px; background: #fb7185; color: #000; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
+      .shell-menu { position: absolute; left: 0; z-index: 60; display: none; flex-direction: column; gap: 6px; padding: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border: 1px solid rgba(148, 163, 184, .25); border-radius: 12px; background: var(--panel); box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
+      .shell-menu.open { display: flex; }
+      .shell-menu .btn { flex: none; width: 100%; min-height: 35px; padding: 6px 12px; font-size: 13px; line-height: 1.3; text-align: left; white-space: normal; }
+      .shell-menu hr { flex: none; width: 100%; height: 1px; margin: 2px 0; border: 0; background: var(--line); }
+      /* Không khung ngoài: danh sách thay chỗ menu chính trong lúc mở. */
+      #moreMenu { top: calc(100% + 14px); right: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+      .sidebar:has(#moreMenu.open) :is(#sideNav, #sideStorageBox) { visibility: hidden; }
+      #advancedToolsNav { display: flex; flex-direction: column; gap: 6px; }
+      .account-slot { position: relative; }
+      #accountCard { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel) 70%, transparent); color: var(--text); cursor: pointer; }
+      #accountCard:hover, #accountCard:focus-visible { border-color: color-mix(in srgb, var(--accent-light) 58%, transparent); }
+      #accountCard::after { content: ""; flex: none; width: 7px; height: 7px; margin: 4px 3px 0 auto; border: solid var(--muted); border-width: 1.6px 1.6px 0 0; transform: rotate(-45deg); }
+      #accountCard[aria-expanded="true"]::after { margin-top: -4px; transform: rotate(135deg); }
+      #profileButton { flex: none; line-height: 0; }
+      .account-text { min-width: 0; line-height: 1.35; }
+      #accountCardName { display: block; overflow: hidden; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .account-sync { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+      .account-sync #serverChip { min-height: 0; padding: 0; border: 0; background: none; color: #f59e0b; font-size: inherit; font-weight: 600; }
+      .account-sync #serverChip.ok { width: 7px; height: 7px; border-radius: 50%; background: #34d399; font-size: 0; }
+      .account-sync #serverChip.warn + #syncStatusText { display: none; }
+      #syncStatusText.bad { color: #f59e0b; }
+      body.light .account-sync #serverChip.warn, body.light #syncStatusText.bad { border: 0; background: none; color: #b45309; }
+      body.light .account-sync #serverChip.ok { border: 0; background: #059669; }
+      #profileDropdown { right: 0; bottom: calc(100% + 8px); max-height: 60vh; }
+      #profileDropdown .btn { min-height: 38px; }
+      #userButton { display: flex; justify-content: center; padding: 6px 4px 9px; border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; color: var(--text); font-size: 13px; font-weight: 700; cursor: pointer; }
+      .shell-menu #logoutButton { color: #fb7185; }
+      body.light .shell-menu #logoutButton { color: #be123c; }
+      #serverErrorDropdown { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 61; display: none; width: 320px; max-height: 320px; overflow: auto; padding: 10px; border: 1px solid rgba(148, 163, 184, .25); border-radius: 10px; background: var(--panel); box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
+      .edit-project { margin-bottom: 12px; }
+      .edit-project .panel-body { display: flex; align-items: center; gap: 14px; padding: 11px 16px; }
+      .edit-project label { flex: none; margin: 0; }
+      .edit-project select { flex: 1; min-width: 0; height: 40px; min-height: 0; padding: 0 12px; }
+      @media (max-width: 860px) { .edit-project .panel-body { display: grid; gap: 6px; } .edit-project select { width: 100%; } }
+      .page-head:has(> .page-project) { align-items: center; }
+      .r2-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 8px; }
+      .r2-foot .pager-bar { margin: 0; }
+      .r2-foot :is(.btn, select), .r2-list-head .pager-bar :is(.btn, select) { height: 36px; min-height: 36px; margin: 0; }
+      .r2-list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 4px; }
+      .r2-list-head .r2-list-title, .r2-list-head .pager-bar { margin: 0; }
+      .table.trash-table th, .table.trash-table td { vertical-align: middle; text-align: center; white-space: nowrap; font-size: 13px; }
+      .table.trash-table .trash-name { font-weight: 700; white-space: normal; min-width: 180px; width: 22%; }
+      .table.trash-table .trash-parts { white-space: normal; min-width: 220px; width: 28%; overflow-wrap: anywhere; }
+      .trash-table td .tiny { margin-top: 4px; }
+      .table.project-log th, .table.project-log td { vertical-align: middle; text-align: center; white-space: nowrap; font-size: 13px; }
+      .table.project-log td:first-child { color: var(--muted); }
+      .table.project-log td.log-name { font-weight: 700; white-space: normal; min-width: 160px; max-width: 320px; overflow-wrap: anywhere; }
+      .table.project-log .log-text { text-align: left; width: 45%; }
+      .table.project-log td.log-project { white-space: normal; min-width: 160px; max-width: 260px; overflow-wrap: anywhere; }
+      .table.project-log td.log-text { white-space: normal; min-width: 240px; overflow-wrap: anywhere; }
+      .trash-acts { display: flex; justify-content: center; gap: 8px; }
+      .trash-acts .btn { min-height: 34px; white-space: nowrap; }
+      :is(.sync-log-table, .trash-table, .project-log) .pill.bad { color: #f87171; border-color: rgba(248, 113, 113, .4); background: rgba(248, 113, 113, .12); }
+      body.light :is(.sync-log-table, .trash-table, .project-log) .pill.bad { color: #b91c1c; }
+      .sync-filter { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; margin: 14px 0 10px; }
+      .sync-filter label { display: flex; align-items: center; gap: 6px; margin: 0; }
+      .sync-filter select, .sync-filter input { height: 38px; padding: 0 10px; margin: 0; }
+      .sync-filter .btn { min-height: 38px; height: 38px; padding: 0 16px; margin: 0; }
+      .sync-log-table th, .sync-log-table td { vertical-align: middle; text-align: center !important; white-space: nowrap; }
+      .sync-log-table th { padding-top: 11px; padding-bottom: 11px; }
+      .sync-log-table td.none { opacity: .4; }
+      .sync-pager, #syncLogPager { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+      .sync-pager { margin-left: auto; }
+      /* Tên cột ghim khi cuộn: màn rộng cuộn theo trang, màn hẹp cuộn trong khung bảng. */
+      :is(.sync-log-table, .table.project-log) th { position: sticky; top: 0; z-index: 2; background: var(--panel); box-shadow: inset 0 -1px var(--line); }
+      .panel-body:has(> :is(#syncLogList, #historyListBody)), :is(#syncLogList, #historyListBody) .table-wrap { overflow: visible; }
+      @media (max-width: 1239px) { :is(#syncLogList, #historyListBody) { overflow: auto; max-height: 70vh; } }
+      .sync-log-table .sync-warn { color: #f59e0b; white-space: normal; min-width: 130px; }
+      .explorer-row.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+      #explorerDetailPanel .panel-head { min-height: 55px; }
+      #explorerDetailPanel .btn[hidden] { display: none; }
+      #explorerDetailPanel .top-actions .btn { min-height: 32px; }
+      #explorerDeleteButton { color: #fb7185; }
+      body.light #explorerDeleteButton { color: #be123c; }
+      .explorer-text { margin: 4px 0 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+      @media (min-width: 861px) { #explorerDetailPanel { position: sticky; top: 12px; align-self: start; max-height: calc(100vh / var(--avs-scale, 1) - 24px); overflow-y: auto; } }
+      .page-project { display: flex; align-items: center; gap: 10px; margin: 0 0 0 auto; min-width: 0; }
+      @media (min-width: 861px) { #media .page-head .top-actions { flex-wrap: nowrap; } #assetFile { width: 240px; height: 38px; padding: 6px 10px; } }
+      .page-project .tiny { flex: none; }
+      .page-project select { width: 320px; min-width: 0; height: 38px; padding: 0 10px; text-overflow: ellipsis; }
+      @media (max-width: 860px) {
+        .page-head:has(> .page-project) { align-items: stretch; }
+        .page-project { display: grid; gap: 4px; width: 100%; margin: 0; }
+        .page-project select { width: 100%; height: 44px; }
+      }
 
       /* Voice page: Cài đặt voice (left) and Tiến trình xử lý (right)
          share row 1 and stretch to the same height while settings are
@@ -1284,6 +1431,31 @@
         font-weight: 750;
       }
 
+      #channelPlatformPicker { display: flex; flex-wrap: wrap; gap: 6px; }
+      #channelPlatformPicker button { min-height: 34px; padding: 0 16px; font-size: 13px; }
+      .channel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
+      #channelPlatformPicker button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; touch-action: manipulation; }
+      #channelPlatformPicker button svg { flex: none; }
+      #channelPlatformPicker button.active path { fill: currentColor; }
+      .ask-box { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+      @media (max-width: 860px) { #channelLatestCards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .ask-box::backdrop { background: rgba(0, 0, 0, .55); }
+      .ask-box p { margin: 0 0 16px; line-height: 1.5; overflow-wrap: anywhere; }
+      .ask-box .top-actions { display: flex; justify-content: flex-end; gap: 8px; }
+      @media (max-width: 860px) {
+        #channelPlatformPicker { width: 100%; }
+        #channelPlatformPicker { gap: 4px; }
+        #channelPlatformPicker button { flex: 1 1 auto; gap: 4px; padding: 0 4px; font-size: 12px; }
+      }
+      .channel-link-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 8px 14px; margin-top: 8px; }
+      .channel-link-rows label { display: flex; align-items: center; gap: 8px; margin: 0; }
+      .channel-link-rows span { flex: 0 0 92px; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
+      .channel-link-rows input { flex: 1 1 0; width: 0; min-width: 0; }
+      .channel-link-rows .drag-grip { flex: none; width: 26px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 17px; cursor: grab; touch-action: none; }
+      .channel-link-rows .drag-grip:hover { color: var(--text); background: rgba(127, 127, 127, .16); }
+      .channel-link-rows .dragging { border-radius: 10px; outline: 2px dashed var(--accent, #7c3aed); outline-offset: 2px; opacity: .75; }
+      .channel-link-rows input.site-name { flex: 0 0 120px; }
+      .channel-link-rows .btn { flex: none; width: 34px; min-height: 34px; padding: 0; }
       .segmented button.active,
       .quality button.active {
         border-color: color-mix(in srgb, var(--accent-light) 70%, transparent);
@@ -1858,7 +2030,7 @@
       }
 
       #r2StorageSection .r2-table th {
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 700;
         text-align: center;
         text-transform: uppercase;
@@ -1869,17 +2041,11 @@
       #r2StorageSection .r2-table td {
         padding: 8px 10px;
         vertical-align: middle;
-      }
-
-      #r2StorageSection .r2-table th.r2-num,
-      #r2StorageSection .r2-table td.r2-num {
-        text-align: right;
-        white-space: nowrap;
-      }
-
-      /* Headers are all centered (incl. SIZE); only body numbers stay right. */
-      #r2StorageSection .r2-table th.r2-num {
         text-align: center;
+      }
+
+      #r2StorageSection .r2-table td.r2-num {
+        white-space: nowrap;
       }
 
       #r2StorageSection .r2-table td.r2-nowrap {
@@ -1974,7 +2140,6 @@
 
       #r2StorageSection .r2-table .r2-actions {
         white-space: nowrap;
-        text-align: right;
       }
       #r2StorageSection .r2-table .r2-actions .btn {
         min-height: 30px;
@@ -2447,6 +2612,7 @@
           position: sticky;
           top: 0;
           z-index: 30;
+          border-bottom: 0;
           margin: -14px -14px 12px;
           padding: 10px 14px;
           align-items: center;
@@ -2464,12 +2630,6 @@
         .top-actions {
           flex-wrap: nowrap;
           gap: 8px;
-        }
-        #serverChip,
-        #serverErrorDropdown,
-        #settingsButton,
-        #profileButton {
-          display: none;
         }
         #notifBellButton {
           min-width: 44px;
@@ -2725,6 +2885,8 @@
           grid-template-columns: 1fr 1fr;
         }
         .page-head-info { justify-content: flex-start; }
+        #voice .page-head { align-items: stretch; }
+        #approveContentPanel { margin-left: 0; }
         #minanVoicePanel { justify-content: flex-start; max-width: none; }
         #minanVoicePanel .btn { width: auto; }
         #shopViewBar { flex: 1 1 100%; justify-content: flex-start; margin-left: 0; }
@@ -2949,9 +3111,12 @@
       .tl-marquee { position:fixed; z-index:200; border:1.5px solid var(--accent-light); background:color-mix(in srgb, var(--accent) 18%, transparent); border-radius:4px; pointer-events:none; }
       .track-pick { cursor:pointer; }
       .timeline-inner { user-select:none; }
-      .timeline-tools-v3 .btn { padding-left:11px; padding-right:11px; }
+      .timeline-tools-v3 .btn { padding-left:10px; padding-right:10px; }
       .timeline-tools-v3 { border:1px solid var(--line); border-radius:10px 10px 0 0; display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
-      .timeline-tools-v3 .zoom-slider { width:150px; }
+      .tl-end { display:flex; align-items:center; flex:1 1 auto; gap:8px; min-width:0; }
+      .tl-end .tl-group:first-child { flex:0 1 auto; min-width:0; }
+      .timeline-tools-v3 .zoom-slider { flex:1 1 150px; width:150px; min-width:50px; max-width:150px; }
+      @media (min-width:1500px) { .tl-end { flex-basis:480px; } .tl-end .tl-group:first-child { flex-grow:1; max-width:370px; } .timeline-tools-v3 .zoom-slider { flex-basis:60px; width:60px; } }
       .time-ruler-v3 { display:flex; height:38px; border-bottom:1px solid var(--line); color:var(--muted); font-size:11px; background:var(--panel-2); }
       .ruler-label-v3 { flex:0 0 180px; position:sticky; left:0; z-index:7; display:flex; align-items:center; padding-left:8px; background:var(--panel-2); color:var(--text); border-right:1px solid var(--line); font-weight:700; }
       .ruler-scale-v3 { position:relative; flex:none; }
@@ -3091,7 +3256,9 @@
       .clip-v3 .clip-thumb.has-strip { position:absolute; inset:0; width:auto; height:auto; flex:none; border-radius:inherit; background-repeat:repeat-x; background-size:auto 100%; opacity:.55; }
       .clip-v3 .clip-label-text { position:relative; z-index:1; text-shadow:0 1px 4px rgba(0,0,0,.85); }
       .clip-v3 .clip-wave { position:absolute; left:0; right:0; bottom:0; height:62%; background-size:100% 100%; background-repeat:no-repeat; opacity:.9; pointer-events:none; }
-      .lib-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+      .lib-tabs { display:flex; gap:5px; flex-wrap:wrap; position:sticky; top:0; z-index:6; margin:-8px -16px 2px; padding:8px 16px; background:var(--panel); }
+      .lib-tabs .lib-tab { padding:6px 9px; }
+      #sidePageLibrary > .panel-body { overflow:visible; }
       .lib-tab { border:1px solid var(--line); background:rgba(148,163,184,.10); color:var(--muted); border-radius:99px; padding:6px 12px; font-size:12.5px; cursor:pointer; }
       .lib-tab.active { background:linear-gradient(135deg,var(--purple),var(--purple-2)); color:var(--on-accent); border-color:transparent; font-weight:700; }
       .waveform { width:100%; height:24px; opacity:.75; background:repeating-linear-gradient(90deg,rgba(255,255,255,.85) 0 2px,transparent 2px 5px); mask-image:linear-gradient(0deg,transparent 10%,#000 10% 90%,transparent 90%); }
@@ -3113,8 +3280,6 @@
       .asset-category button { width:100%; text-align:left; margin-bottom:6px; }
       .asset-item-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
       .asset-item { min-height:112px; display:flex; align-items:flex-end; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--art,linear-gradient(135deg,#1e3a8a,#111827)); }
-      .history-row { display:grid; grid-template-columns:42px minmax(0,1fr) auto; gap:10px; align-items:center; padding:11px 0; border-bottom:1px solid var(--line); }
-      .history-dot { width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:color-mix(in srgb, var(--accent) 20%, transparent); color:color-mix(in srgb, var(--accent-light) 60%, white); }
       @media(max-width:1280px){.source-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.asset-browser-grid{grid-template-columns:1fr}.asset-item-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-check-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @media(max-width:860px){.source-grid,.asset-item-grid,.ai-check-grid{grid-template-columns:1fr}.sidebar{overflow-y:auto}.sidebar .nav{overflow:visible}.timeline-inner{min-width:100%}}
 
@@ -3277,10 +3442,12 @@
 
         /* Thanh đầu trang: ô tìm kiếm + chuông + chat. Chọn dự án đã có
            sẵn trong từng trang nên không lặp lại ở đây. */
-        .topbar > select, .topbar .top-actions > select, #syncStatusText { display: none; }
+        .topbar #notifBellButton .tool-label { display: none; }
+        .topbar #notifBellButton svg { width: 21px; height: 21px; }
+        .topbar #notifBellButton { display: inline-flex; align-items: center; justify-content: center; }
         .topbar .top-actions { flex: 0 0 auto; }
         #headerSearchInput { text-overflow: ellipsis; }
-        #chatAiTopButton { min-width: 44px; min-height: 44px; padding: 0; gap: 0 !important; justify-content: center; font-size: 0; }
+        #chatAiTopButton { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; padding: 0; gap: 0 !important; justify-content: center; font-size: 0; }
         #chatAiTopButton svg { width: 21px; height: 21px; }
 
         /* Đầu khung: tiêu đề một dòng riêng khi nút không đủ chỗ. */
@@ -3556,6 +3723,7 @@
               </div>
             </div>
           </div>
+          <div id="settingsChannelLinks"><label>Link kênh</label><p class="tiny" style="margin-top:4px;">Dán link trang của bạn. Ở Quản lý kênh, bấm đúp tên nền tảng là mở kênh ra trên trình duyệt. Kéo ⠿ để đổi vị trí các tag.</p><div class="channel-link-rows" id="channelLinkRows"></div><select id="channelSiteAdd" aria-label="Thêm nền tảng" style="width:auto;margin-top:10px;"></select></div>
           <div><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
           <div><label for="settingsStoryRules">Bộ quy tắc Story</label><p class="tiny" style="margin-top:4px;">Gửi kèm mọi lệnh Story giao cho agent. Mỗi dòng một quy tắc, sửa xong bấm Lưu cài đặt là lệnh sau nhận bản mới. Dòng "SỐ CẢNH CHUYỂN ĐỘNG" quyết định agent phải nộp bao nhiêu clip: đổi số sau dấu = là được.</p><textarea id="settingsStoryRules" rows="10" style="margin-top:6px;width:100%;"></textarea><button class="btn" id="storyRulesResetButton" type="button" style="margin-top:6px;min-height:34px;padding:4px 12px;font-size:13px;">Về quy tắc mặc định</button></div>
           <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Bật được nhiều agent cùng lúc. Agent đang bật sẽ hiện ở ô chọn người làm từng phần việc và ở ô Nguồn của Chat AI. Tắt là không giao việc mới; việc đã giao vẫn làm tiếp. Lưu ngay khi gạt.</p>
@@ -3608,9 +3776,17 @@
               <option value="13">13</option>
               <option value="14">14</option>
               <option value="15">15</option>
+              <option value="16">16</option>
+              <option value="17">17</option>
+              <option value="18">18</option>
+              <option value="19">19</option>
+              <option value="20">20</option>
+              <option value="21">21</option>
+              <option value="22">22</option>
+              <option value="23">23</option>
             </select>
           </label>
-          <p class="tiny" style="margin-top:6px;">Các tab còn lại nằm trong menu icon cá nhân (Công cụ nâng cao).</p>
+          <p class="tiny" style="margin-top:6px;">Thanh bên vừa tối đa 15 tab, nhiều hơn thì cuộn. Các tab còn lại nằm trong dấu ☰ ở đầu thanh bên (Công cụ nâng cao).</p>
         </div>
         <div class="panel-body field-stack" id="navCustomizeList"></div>
         <footer>
@@ -3627,6 +3803,21 @@
           <div>
             <h1>AI Video Studio</h1>
             <p class="tiny">Auto Video Web & APK</p>
+          </div>
+        </div>
+        <div class="side-tools">
+          <button class="btn" id="moreMenuButton" type="button" title="Công cụ nâng cao" aria-label="Công cụ nâng cao" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="position:relative;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span><span class="count-badge" id="chatAiUnreadBadge" style="display:none;"></span></button>
+          <div class="notif-slot">
+            <button class="btn" id="notifBellButton" type="button" title="Thông báo"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="tool-label">Thông báo</span><span class="count-badge" id="notifBadge" style="display:none;"></span></button>
+            <div id="notifDropdown" role="dialog" aria-label="Thông báo"></div>
+          </div>
+          <div class="shell-menu" id="moreMenu">
+            <div id="advancedToolsNav"></div>
+            <button class="btn" id="openNavCustomizeButton" type="button">Tùy chỉnh menu</button>
+            <button class="btn" id="desktopDownloadButton" type="button" style="display:none;">⬇️ Tải app cho Windows</button>
+            <button class="btn" id="desktopRequestAppButton" type="button" style="display:none;" title="Tải dữ liệu mới nhất từ web (dự án, sản phẩm...) mà không cần đăng nhập/kết nối lại">🔁 Request APP (lấy dữ liệu mới nhất)</button>
+            <button class="btn" id="desktopResyncButton" type="button" style="display:none;" title="Chỉ dùng khi đổi tài khoản hoặc cấu hình API key — không cần cho việc lấy dự án mới">🔄 Đồng bộ lại tài khoản web</button>
           </div>
         </div>
         <nav class="nav" id="sideNav">
@@ -3653,7 +3844,7 @@
           <button data-page="story-projects">Dự án Story</button>
         </nav>
         <div class="storage" id="sideStorageBox">
-          <div style="display:flex;justify-content:space-between;gap:10px;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;">
             <strong>Dung lượng đám mây</strong>
             <span class="tiny" id="storageText">Đang đo...</span>
           </div>
@@ -3661,7 +3852,24 @@
           <p class="tiny" id="storageWarning" style="display:none;margin-top:6px;color:#facc15;">Sắp đầy dung lượng đám mây (R2) — hãy tải video về máy ở màn "Video đã xuất" rồi xóa bớt để giải phóng chỗ.</p>
           <button class="btn" id="storageSettingsButton" style="width:100%;margin-top:8px;min-height:28px;padding:0 8px;font-size:12.5px;" title="Đo lại dung lượng đám mây R2 ngay bây giờ">Reload cloud</button>
         </div>
-        <div class="tiny" style="padding:10px 4px 2px;display:flex;gap:10px;">
+        <div class="account-slot">
+          <div id="accountCard" role="button" tabindex="0" title="Tài khoản" aria-expanded="false">
+            <span id="profileButton">👤</span>
+            <div class="account-text">
+              <span id="accountCardName">Chưa đăng nhập</span>
+              <span class="account-sync"><span class="chip" id="serverChip">Đang kết nối…</span><span id="syncStatusText"></span></span>
+            </div>
+          </div>
+          <div id="serverErrorDropdown"></div>
+          <div class="shell-menu" id="profileDropdown">
+            <div id="userButton" data-page="account" title="Xem Tài khoản & gói">Chưa đăng nhập</div>
+            <button class="btn" id="settingsButton" type="button">Cài đặt</button>
+            <button class="btn" type="button" data-page="ai-settings">Cài đặt AI/API</button>
+            <hr />
+            <button class="btn" id="logoutButton" type="button">Đăng xuất</button>
+          </div>
+        </div>
+        <div class="tiny side-links">
           <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
           <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
           <a href="https://www.hukiai258.com" target="_blank" rel="noopener">Showcase</a>
@@ -3672,38 +3880,10 @@
       <main class="main">
         <header class="topbar">
           <div id="headerSearchWrap" style="position:relative;flex:1;min-width:0;">
-            <input class="search" id="headerSearchInput" type="search" placeholder="Tìm dự án, media, voice, kịch bản... (Ctrl+K)" autocomplete="off" style="width:100%;" />
+            <input class="search" id="headerSearchInput" type="search" placeholder="Tìm dự án, media, voice, kịch bản..." autocomplete="off" style="width:100%;" />
             <div id="headerSearchResults" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 6px);max-height:360px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:6px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);"></div>
           </div>
-          <div class="top-actions">
-            <div style="position:relative;display:inline-block;">
-              <span class="chip" id="serverChip" style="cursor:default;">Đang kiểm tra server</span>
-              <span id="syncStatusText" title="Lần đồng bộ dữ liệu thành công gần nhất"></span>
-              <div id="serverErrorDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:320px;max-height:320px;overflow:auto;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:10px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);text-align:left;"></div>
-            </div>
-            <div style="position:relative;display:inline-block;">
-              <button class="btn" id="notifBellButton" type="button" title="Thông báo">🔔<span id="notifBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
-              <div id="notifDropdown" role="dialog" aria-label="Thông báo"></div>
-            </div>
-            <button class="btn" id="chatAiTopButton" type="button" data-page="chat-ai" title="Chat AI" style="position:relative;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><circle cx="8.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/></svg><span>Chat AI</span><span id="chatAiUnreadBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#fb7185;color:#000;font-size:11px;font-weight:700;border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;"></span></button>
-            <div style="position:relative;display:inline-block;">
-              <button class="btn" id="profileButton" type="button" title="Tài khoản">👤</button>
-              <div id="profileDropdown" style="display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:200px;max-height:calc(100vh - 80px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--panel,#111722);border:1px solid rgba(148,163,184,.25);border-radius:10px;padding:8px;z-index:60;box-shadow:0 20px 50px rgba(0,0,0,.4);">
-                <div id="userButton" class="tiny" data-page="account" title="Xem Tài khoản & gói" style="padding:8px;margin-bottom:8px;border-bottom:1px solid rgba(148,163,184,.25);text-align:center;font-weight:700;color:var(--text);cursor:pointer;border-radius:6px;">Chưa đăng nhập</div>
-                <button class="btn" id="settingsButton" type="button" style="width:100%;margin-bottom:6px;text-align:left;">Cài đặt</button>
-                <button class="btn" data-page="ai-settings" style="width:100%;margin-bottom:6px;text-align:left;">Cài đặt AI/API</button>
-                <div style="margin:2px 0 6px;padding-top:6px;border-top:1px solid rgba(148,163,184,.25);">
-                  <div class="tiny" style="padding:2px 8px 6px;color:var(--muted,#94a3b8);font-weight:700;">Công cụ nâng cao</div>
-                  <div id="advancedToolsNav" style="display:flex;flex-direction:column;gap:4px;"></div>
-                </div>
-                <button class="btn" id="openNavCustomizeButton" type="button" style="width:100%;margin-bottom:6px;text-align:left;">Tùy chỉnh menu</button>
-                <button class="btn" id="desktopDownloadButton" type="button" style="width:100%;margin-bottom:6px;display:none;text-align:left;">⬇️ Tải app cho Windows</button>
-                <button class="btn" id="desktopRequestAppButton" type="button" style="width:100%;margin-bottom:6px;display:none;text-align:left;" title="Tải dữ liệu mới nhất từ web (dự án, sản phẩm...) mà không cần đăng nhập/kết nối lại">🔁 Request APP (lấy dữ liệu mới nhất)</button>
-                <button class="btn" id="desktopResyncButton" type="button" style="width:100%;margin-bottom:6px;display:none;text-align:left;" title="Chỉ dùng khi đổi tài khoản hoặc cấu hình API key — không cần cho việc lấy dự án mới">🔄 Đồng bộ lại tài khoản web</button>
-                <button class="btn" id="logoutButton" style="width:100%;text-align:left;">Đăng xuất</button>
-              </div>
-            </div>
-          </div>
+          <div class="top-actions" id="topbarTools"></div>
         </header>
 
         <nav class="mobile-tabs" id="mobileNav">
@@ -3898,6 +4078,7 @@
         <section class="page" id="voice">
           <div class="page-head">
             <div><h2>Giọng đọc AI</h2><p class="muted">Chọn giọng Nam/Nữ, preview, tốc độ, pitch và âm lượng.</p></div>
+            <div id="approveContentPanel" style="display:none;"><button class="btn primary" id="approveContentButton" type="button" title="Dự án từ hàng đợi Nội dung: chọn giọng đọc phù hợp bên dưới trước, rồi bấm nút này. App sẽ tạo voice thật cho dự án và đánh dấu &quot;Đã xong&quot; trên Google Sheet.">✅ Duyệt kịch bản & Tạo Voice</button></div>
             <div id="minanVoicePanel">
               <span class="tiny" id="minanVoiceStatus">🎙️ Giọng minan: đang kiểm tra…</span>
               <button class="btn" id="minanVoicePushButton" type="button" style="display:none;" title="Đẩy giọng từ máy này lên server">⬆️ Đẩy lên server</button>
@@ -3910,13 +4091,6 @@
             <div class="panel-body field-stack">
               <label for="voicePageProjectSelect">Dự án đang tạo voice</label>
               <select id="voicePageProjectSelect"><option value="">Chưa chọn dự án</option></select>
-            </div>
-          </div>
-          <div class="panel" id="approveContentPanel" style="display:none;margin-bottom:16px;">
-            <div class="panel-head"><h3>Dự án từ hàng đợi Nội dung</h3></div>
-            <div class="panel-body field-stack">
-              <p class="tiny">Chọn giọng đọc phù hợp bên dưới trước, rồi bấm nút này để duyệt kịch bản — app sẽ tạo voice thật cho dự án và đánh dấu "Đã xong" trên Google Sheet.</p>
-              <button class="btn primary" id="approveContentButton" type="button">✅ Duyệt kịch bản & Tạo Voice</button>
             </div>
           </div>
           <div class="panel" style="margin-bottom:16px;">
@@ -4084,7 +4258,7 @@
           </div>
         </section>
 
-        <section class="page" id="project-explorer"><div class="page-head"><div><h2>Project Explorer</h2><p class="muted">Cây thành phần thật của dự án đang chọn: scene, media, timeline, export.</p></div><button class="btn primary" data-page="timeline">Mở trong Editor</button></div><div class="grid dashboard-grid"><div class="panel"><div class="panel-head"><h3 id="explorerProjectTitle">Chưa chọn dự án</h3><span class="pill" id="explorerProjectStatus"></span></div><div class="panel-body field-stack" id="explorerTree"><div class="empty">Hãy chọn 1 dự án ở thanh trên.</div></div></div><div class="panel"><div class="panel-head"><h3>Chi tiết</h3></div><div class="panel-body field-stack" id="explorerDetail"><div class="empty">Chọn 1 mục trong cây bên trái để xem chi tiết.</div></div></div></div></section>
+        <section class="page" id="project-explorer"><div class="page-head"><div><h2>Project Explorer</h2><p class="muted">Cây thành phần thật của dự án đang chọn: scene, media, timeline, export.</p></div><button class="btn primary" data-page="timeline">Mở trong Editor</button></div><div class="grid dashboard-grid"><div class="panel"><div class="panel-head"><h3 id="explorerProjectTitle">Chưa chọn dự án</h3><span class="pill" id="explorerProjectStatus"></span></div><div class="panel-body field-stack" id="explorerTree"><div class="empty">Hãy chọn 1 dự án ở ô "Dự án đang chọn".</div></div></div><div class="panel" id="explorerDetailPanel"><div class="panel-head"><h3>Chi tiết</h3><div class="top-actions"><button class="btn" type="button" id="explorerEditButton" hidden>Sửa</button><button class="btn" type="button" id="explorerDeleteButton" hidden>Xóa</button></div></div><div class="panel-body field-stack" id="explorerDetail"><div class="empty">Chọn 1 mục trong cây bên trái để xem chi tiết.</div></div></div></div></section>
 
         <section class="page" id="products">
           <div class="page-head">
@@ -4299,15 +4473,44 @@
 
         <section class="page" id="channels">
           <div class="page-head">
-            <div><h2>Quản lý kênh</h2><p class="muted">Chỉ đọc số liệu TỔNG của kênh — follow, số video, tổng like/view. Đăng video bạn vẫn tự đăng tay. Mỗi số đều gắn nhãn nguồn: Chrome / API / Nhập tay.</p></div>
-            <button class="btn primary" id="channelReloadButton" type="button">↻ Reload data</button>
+            <div><h2>Quản lý kênh</h2><p class="muted">Theo dõi follow, video, like và view của các kênh trên mọi nền tảng.</p></div>
+            <span class="channel-actions">
+              <span class="action-menu">
+                <button class="btn" id="channelActionsButton" type="button" aria-haspopup="menu" aria-expanded="false">Thao tác ▾</button>
+                <div class="action-menu-list" id="channelActionsMenu" role="menu" hidden>
+                  <div id="tiktokApiPanel">
+                    <div class="menu-title">Kết nối TikTok API</div>
+                    <div id="tiktokApiStatus" class="tiny">Đang kiểm tra trạng thái kết nối TikTok…</div>
+                    <button type="button" role="menuitem" id="tiktokRefreshStatsButton" style="display:none;">Cập nhật qua API</button>
+                    <a role="menuitem" id="tiktokConnectButton" href="/api/tiktok/connect" style="display:none;">Kết nối TikTok</a>
+                    <button type="button" role="menuitem" class="danger" id="tiktokDisconnectButton" style="display:none;">Ngắt kết nối</button>
+                  </div>
+                  <button type="button" role="menuitem" id="channelManualButton">Nhập số liệu</button>
+                  <button type="button" role="menuitem" id="channelEditLinkButton">Cài đặt liên kết</button>
+                </div>
+              </span>
+              <button class="btn primary" id="channelReloadButton" type="button">↻ Reload data</button>
+            </span>
           </div>
-          <div class="segmented" id="channelPlatformPicker" style="margin-bottom:14px;">
-            <button class="active" type="button" data-platform="tiktok">TikTok</button>
-            <button type="button" data-platform="shopee">Shopee</button>
-            <button type="button" data-platform="facebook">Facebook</button>
-            <button type="button" data-platform="youtube">YouTube</button>
+          <div class="channel-bar">
+            <div class="segmented" id="channelPlatformPicker">
+            </div>
           </div>
+          <dialog class="ask-box" id="channelOpenDialog">
+            <p id="channelOpenText"></p>
+            <div class="top-actions"><button class="btn" type="button" data-ask="no">Hủy</button><button class="btn primary" type="button" data-ask="yes"></button></div>
+          </dialog>
+          <dialog class="ask-box" id="channelManualDialog">
+            <p><strong id="channelManualTitle"></strong></p>
+            <div class="field-stack">
+              <div><label>Tên kênh</label><input id="channelNameInput" placeholder="Ví dụ: @chichi_0591" /></div>
+              <div><label>Số follow</label><input id="channelFollowersInput" type="number" min="0" step="1" /></div>
+              <div><label>Số video đã đăng</label><input id="channelVideoCountInput" type="number" min="0" step="1" /></div>
+              <div><label>Tổng like</label><input id="channelTotalLikesInput" type="number" min="0" step="1" /></div>
+              <div><label>Tổng view</label><input id="channelTotalViewsInput" type="number" min="0" step="1" /></div>
+            </div>
+            <div class="top-actions" style="margin-top:16px;"><button class="btn" type="button" id="channelManualClose">Hủy</button><button class="btn primary" id="channelSaveSnapshotButton" type="button">Lưu mốc</button></div>
+          </dialog>
           <div id="channelReloadStatus" class="empty" style="display:none;text-align:left;margin-bottom:12px;"></div>
           <div id="channelMainPanel">
             <div class="grid metrics" id="channelLatestCards">
@@ -4315,27 +4518,11 @@
               <div class="card"><span class="muted">Số video</span><strong id="channelVideoCount">-</strong><span class="trend">Số tổng của kênh</span></div>
               <div class="card"><span class="muted">Tổng like</span><strong id="channelTotalLikes">-</strong><span class="trend">Số tổng của kênh</span></div>
               <div class="card"><span class="muted">Tổng view</span><strong id="channelTotalViews">-</strong><span class="trend">Số tổng của kênh</span></div>
-              <div class="card" id="tiktokApiPanel" title="Qua API chính thức của TikTok: app chỉ đọc số liệu tổng của kênh và lượt xem video công khai, không tự đăng bài. Reload data qua Chrome và nhập tay vẫn dùng được như cũ.">
-                <span class="muted">Kết nối TikTok API</span>
-                <div id="tiktokApiStatus" class="tiny">Đang kiểm tra trạng thái kết nối TikTok…</div>
-                <div class="api-actions">
-                  <a class="btn primary" id="tiktokConnectButton" href="/api/tiktok/connect" style="display:none;text-decoration:none;">Kết nối TikTok</a>
-                  <button class="btn primary" id="tiktokRefreshStatsButton" type="button" style="display:none;">Cập nhật qua API</button>
-                  <button class="btn" id="tiktokDisconnectButton" type="button" style="display:none;">Ngắt kết nối</button>
-                </div>
-              </div>
             </div>
             <div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));">
               <div class="panel">
-                <div class="panel-head"><h3>Nhập tay một mốc số liệu</h3></div>
-                <div class="panel-body field-stack">
-                  <div><label>Tên kênh</label><input id="channelNameInput" placeholder="Ví dụ: @chichi_0591" /></div>
-                  <div><label>Số follow</label><input id="channelFollowersInput" type="number" min="0" step="1" /></div>
-                  <div><label>Số video đã đăng</label><input id="channelVideoCountInput" type="number" min="0" step="1" /></div>
-                  <div><label>Tổng like</label><input id="channelTotalLikesInput" type="number" min="0" step="1" /></div>
-                  <div><label>Tổng view</label><input id="channelTotalViewsInput" type="number" min="0" step="1" /></div>
-                  <button class="btn primary" id="channelSaveSnapshotButton" type="button">Lưu mốc (nguồn: Nhập tay)</button>
-                </div>
+                <div class="panel-head"><h3>Thông tin kênh</h3></div>
+                <div class="panel-body" id="channelProfile"></div>
               </div>
               <div class="panel">
                 <div class="panel-head"><h3>Các mốc đã ghi</h3></div>
@@ -4343,7 +4530,6 @@
               </div>
             </div>
           </div>
-          <div id="channelClosedPanel" class="empty" style="display:none;">Nền tảng này chưa mở — khung đã có sẵn, khi nào cần mở thì bật lên, không phải sửa lại giao diện. TikTok đang là nền tảng dùng thật.</div>
         </section>
 
         <section class="page" id="aff-projects">
@@ -4456,7 +4642,7 @@
 
         <section class="page" id="animations"><div class="page-head"><div><h2>Animation Library</h2><p class="muted">Chọn 1 clip trên Timeline trước, rồi bấm animation để áp dụng — mọi animation ở đây đều render thật vào video xuất.</p></div><button class="btn primary" data-page="timeline">Mở Timeline</button></div><div class="grid dashboard-grid"><div class="panel"><div class="panel-head"><h3>Text animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="fade-in">Fade in</button><button class="btn apply-animation-btn" data-animation="fade-out">Fade out</button><button class="btn apply-animation-btn" data-animation="slide-up">Slide up</button><button class="btn apply-animation-btn" data-animation="slide-down">Slide down</button><button class="btn apply-animation-btn" data-animation="slide-left">Slide left</button><button class="btn apply-animation-btn" data-animation="slide-right">Slide right</button></div></div><div class="panel"><div class="panel-head"><h3>Image / Logo animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="fade-in">Fade in</button><button class="btn apply-animation-btn" data-animation="fade-out">Fade out</button><button class="btn apply-animation-btn" data-animation="zoom-in">Zoom in</button><button class="btn apply-animation-btn" data-animation="pulse">Pulse</button><button class="btn apply-animation-btn" data-animation="ken-burns">Ken Burns</button></div></div><div class="panel"><div class="panel-head"><h3>Video animation</h3></div><div class="panel-body field-stack"><button class="btn apply-animation-btn" data-animation="zoom-in">Zoom in</button><button class="btn apply-animation-btn" data-animation="ken-burns">Ken Burns</button><button class="btn apply-animation-btn" data-animation="shake">Shake</button><button class="btn apply-animation-btn" data-animation="slide-up">Slide up</button><button class="btn apply-animation-btn" data-animation="slide-down">Slide down</button></div></div></div></section>
 
-        <section class="page" id="history"><div class="page-head"><div><h2>Lịch sử dự án</h2><p class="muted">Theo dõi scene, media và job thay đổi trong dự án đang chọn.</p></div><button class="btn" id="refreshHistoryButton">Làm mới</button></div><div class="panel"><div class="panel-head"><h3>Hoạt động — <span id="historyProjectName">chưa chọn dự án</span></h3></div><div class="panel-body" id="historyListBody"><div class="empty">Hãy chọn 1 dự án để xem lịch sử.</div></div></div></section>
+        <section class="page" id="history"><div class="page-head"><div><h2>Lịch sử dự án</h2><p class="muted">Theo dõi scene, media và job của mọi dự án, hoặc chọn riêng một dự án.</p></div><label class="page-project"><span class="tiny">Dự án</span><select id="historyProject"><option value="">Tất cả</option></select></label><button class="btn" id="refreshHistoryButton">Làm mới</button></div><div class="panel"><div class="panel-head"><h3>Hoạt động</h3></div><div class="panel-body"><div class="r2-list-head"><div class="sync-filter" style="margin:0;"><label class="tiny">Loại <select id="historyType" style="width:auto;"><option value="">Tất cả</option><option value="project">Dự án</option><option value="scene">Kịch bản</option><option value="voice">Voice</option><option value="audio">Nhạc/âm thanh</option><option value="image">Ảnh</option><option value="video">Video</option><option value="other">File khác</option><option value="job">Render</option></select></label></div><div class="pager-bar pager-bar-end history-pager"></div></div><div id="historyListBody"><div class="empty">Đang tải…</div></div></div></div></section>
 
         <section class="page" id="account"><div class="page-head"><div><h2>Tài khoản và gói</h2><p class="muted">Thông tin đăng nhập, credits, dung lượng và giới hạn xử lý.</p></div></div><div class="grid dashboard-grid"><div class="panel"><div class="panel-head"><h3>Hồ sơ</h3><span class="pill ok">Đã xác minh</span></div><div class="panel-body field-stack"><div><label>Email</label><input id="accountEmail" value="" disabled></div><div><label>Tên hiển thị</label><input id="accountName" value="" disabled></div><div><label>Ngôn ngữ</label><input id="accountLanguage" value="" disabled></div></div></div><div class="panel"><div class="panel-head"><h3>Dung lượng & thống kê</h3><span class="pill">Real-time</span></div><div class="panel-body field-stack"><div class="card"><span class="muted">Credits AI</span><strong id="accountCredits">0</strong><span class="trend">Chưa nối hệ thống billing</span></div><div><label>Dung lượng đã dùng</label><div class="bar"><span id="accountStorageBar" style="width:0%;"></span></div><p class="tiny" id="accountStorageText" style="margin-top:7px;">0 B / 0 GB</p></div><div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px;"><div><label>Tổng video</label><strong id="accountTotalVideos">0</strong></div><div><label>Video hoàn thành</label><strong id="accountCompletedVideos">0</strong></div></div></div></div></div>
           <div class="panel" style="margin-top:14px;"><div class="panel-head"><h3>Bộ nhớ chi tiết</h3><span class="pill">Server + máy này</span></div><div class="panel-body"><div class="grid" style="grid-template-columns:1fr 1fr;gap:12px;"><div class="card"><span class="muted">Dung lượng trên server</span><strong id="storageUsed">0 B</strong><span class="trend" id="storageQuota">Đang đo quota</span></div><div class="card" id="localDiskCard" style="display:none;"><span class="muted">Dung lượng trên máy này</span><strong id="localDiskUsed">0 B</strong><span class="trend" id="localDiskFree">Đang đo ổ đĩa</span></div></div></div></div>
@@ -4479,6 +4665,7 @@
                 <div><label>Chất lượng</label><div class="quality"><button>480p</button><button>720p</button><button class="active">1080p</button><button>4K</button></div></div>
                 <div><label for="format">Định dạng</label><select id="format"><option>MP4</option><option>MOV</option></select></div>
                 <div><label for="codec">Codec</label><select id="codec"><option>AVC H.264</option><option>HEVC H.265</option></select></div>
+                <div title="Hiệu ứng nối giữa các cảnh khi app trên máy tính ghép video. Không làm đổi độ dài và voice."><label for="exportTransition">🔀 Chuyển cảnh</label><select id="exportTransition" disabled></select></div>
                 <button class="btn primary" id="renderButton">Xuất video</button>
                 <button class="btn" id="cancelButton">Hủy render</button>
                 <div class="progress"><div style="display:flex;justify-content:space-between;"><strong>Thanh tiến trình xử lý</strong><span id="exportPct">0%</span></div><div class="bar"><span id="exportBar" style="width:0%;"></span></div></div>
@@ -4527,7 +4714,7 @@
             <div class="card"><span class="muted">Tỷ lệ render thành công</span><strong id="statCompletionRate">-</strong><span class="trend" id="statCompletionTrend">Chưa có job nào</span></div>
           </div>
           <div class="grid dashboard-grid" style="margin-top:14px;">
-            <div class="panel"><div class="panel-head"><h3>Dự án tạo mới — 7 ngày gần đây</h3></div><div class="panel-body"><div class="chart" id="dailyProjectsChart"></div></div></div>
+            <div class="panel"><div class="panel-head"><h3>Dự án tạo mới — 7 ngày gần đây</h3><span class="pill" id="dailyProjectsTotal"></span></div><div class="panel-body"><div class="chart" id="dailyProjectsChart"></div></div></div>
             <div class="panel"><div class="panel-head"><h3>Top video</h3></div><div class="panel-body"><table class="table"><thead><tr><th>Video</th><th>Xuất</th><th>Dung lượng</th></tr></thead><tbody id="statsRows"></tbody></table></div></div>
           </div>
         </section>
@@ -4537,25 +4724,29 @@
           </div>
           <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
             <button class="btn primary" id="storageTabLog" type="button">📜 Log lịch sử truyền</button>
-            <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button><button class="btn" data-open-trash type="button">🗑 Thùng rác</button>
+            <button class="btn" id="storageTabServers" type="button">🗄️ Quản lý dung lượng các server</button><button class="btn" id="storageTabTrash" type="button">🗑 Thùng rác</button>
+          </div>
+          <div id="storagePaneTrash" style="display:none;">
+            <div class="panel"><div class="panel-head"><div><h3>Thùng rác</h3><p class="tiny" id="trashTabNote" style="margin:4px 0 0;"></p></div><button class="btn" id="trashTabRefresh" type="button">Làm mới</button></div><div class="panel-body">
+              <div class="r2-list-head"><div class="sync-filter" style="margin:0;"><label class="tiny">Trạng thái <select id="trashTabFilter" style="width:auto;"><option value="all">Tất cả</option><option value="kept">Đang giữ</option><option value="purged">Đã xóa hẳn</option></select></label></div><div class="pager-bar pager-bar-end trash-pager"></div></div>
+              <div id="trashTabList" style="overflow-x:auto;"><div class="empty">Đang tải…</div></div>
+            </div></div>
           </div>
           <div id="storagePaneLog">
             <div class="panel"><div class="panel-head"><h3>Log lịch sử truyền dữ liệu (Neon sync)</h3><span style="display:flex;gap:8px;"><button class="btn primary" id="syncDashboardBtn" type="button">📊 Dashboard</button><button class="btn" id="syncLogRefresh" type="button">Làm mới</button></span></div><div class="panel-body">
               <div id="syncLogSummaryCard" class="tiny">Chưa tải.</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px;align-items:center;">
+              <div class="sync-filter">
                 <label class="tiny">Máy <select id="syncLogDevice" style="width:auto;flex:0 0 auto;"><option value="all">Tất cả</option></select></label>
                 <label class="tiny">Từ <input type="date" id="syncLogFrom" style="width:auto;flex:0 0 auto;"></label>
                 <label class="tiny">đến <input type="date" id="syncLogTo" style="width:auto;flex:0 0 auto;"></label>
                 <label class="tiny">Bảng <select id="syncLogTable" style="width:auto;flex:0 0 auto;"><option value="all">Tất cả</option></select></label>
                 <label class="tiny">Dung lượng <select id="syncLogThreshold" style="width:auto;flex:0 0 auto;"><option value="" selected>Tất cả (từ 0 B)</option><option value="0">&gt;0 B (có dữ liệu)</option><option value="1024">&gt;1 KB</option><option value="10240">&gt;10 KB</option><option value="51200">&gt;50 KB</option><option value="102400">&gt;100 KB (bất thường)</option><option value="512000">&gt;500 KB</option><option value="1048576">&gt;1 MB</option><option value="errors">Chỉ lượt lỗi</option></select></label>
+                <button class="btn primary" id="syncLogSearch" type="button">Tìm</button>
                 <button class="btn" id="syncLogReset" type="button">Bỏ lọc</button>
+                <div class="sync-pager"><span class="tiny" id="syncLogPager"></span><select aria-label="Số lượt mỗi trang" id="syncLogPageSize" style="width:auto;flex:0 0 auto;"><option>50</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option></select></div>
               </div>
               <p class="tiny" id="syncLogFiltered"></p>
-              <div id="syncLogList" class="tiny" style="overflow:auto;"></div>
-              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px;">
-                <span class="tiny" id="syncLogPager"></span>
-                <select id="syncLogPageSize" style="width:auto;flex:0 0 auto;"><option>50</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option></select>
-              </div>
+              <div id="syncLogList" class="tiny"></div>
             </div></div>
           </div>
           <div id="syncDashboardModal" class="sdash-ov" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="syncDashboardTitle">
@@ -4648,7 +4839,7 @@
             <div class="panel-body field-stack">
               <div class="empty" id="chatAiEmptyState" style="text-align:left;">Kênh Muse — cầu nối chưa được kích hoạt. Khi cầu nối hoàn thành, bạn sẽ chat trực tiếp với Muse ngay tại đây.</div>
               <div id="chatAiMessages" style="display:none;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;padding:4px 2px;"></div>
-              <button class="btn primary" id="chatAiQuoteSelButton" type="button" style="display:none;position:fixed;z-index:80;padding:5px 12px;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.35);">Trích dẫn</button>
+              <button id="chatAiQuoteSelButton" type="button" style="display:none;position:fixed;z-index:80;min-width:110px;padding:10px 12px;text-align:left;background:var(--panel);color:var(--text);border:1px solid var(--line-2);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;">Trích dẫn</button>
               <div id="chatAiReplyBar" style="display:none;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--line);border-left:3px solid var(--accent, #6ea8fe);border-radius:8px;padding:6px 10px;margin-bottom:8px;">
                 <span class="tiny" style="flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Đang trả lời: <span id="chatAiReplyExcerpt" style="color:var(--text);"></span></span>
                 <button class="btn" id="chatAiReplyCancel" type="button" title="Hủy trả lời" aria-label="Hủy trả lời" style="flex:0 0 auto;padding:2px 8px;line-height:1;">✕</button>
@@ -4674,7 +4865,7 @@
     </div>
 
     <script src="assets/timeline-fx.js?v=3"></script>
-    <script src="assets/timeline-preview.js?v=4"></script>
+    <script src="assets/timeline-preview.js?v=5"></script>
     <script>
       const state = { projects: [], voices: [], assets: [], activeProjectId: "", activeJobId: "", currentJob: null, selectedVoiceId: "", voiceMode: "1", selectedVoice2Id: "", pollTimer: 0, activeJobs: {}, user: null, stats: null, settings: null, scenes: [], editingSceneId: "", editingSceneMode: "add", selectedTimelineSceneId: "", selectedTimelineAssetId: "", lastVideoPath: "", lastAudioPath: "", deletedMediaPaths: [], assetsProjectId: "", saveDirectoryHandle: null, pendingUploadKind: "", timelineTracks: [], timelineClips: [], selectedClipId: "", timelineZoom: 100, timelinePlayhead: 0, voicePreviewUrl: "", jobs: [], assetCategory: "all", selectedAssetId: "", previewFit: "contain" };
       // "1 giọng" mode omits voice2Id entirely (single-voice, unchanged from before this feature existed).
@@ -4854,8 +5045,10 @@
       let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
 
       function ensureRuntimeControls() {
-        if (!$("#activeProjectSelect")) {
-          $("#headerSearchWrap").insertAdjacentHTML("afterend", `<select id="activeProjectSelect" class="search" style="width:min(360px,30vw);"><option value="">Chưa chọn dự án</option></select>`);
+        // Màn làm việc theo dự án đang chọn mà chưa có ô chọn riêng.
+        for (const page of ["media", "assets", "music", "ai-prompt", "project-explorer"]) {
+          const title = $(`#${page} .page-head > div`);
+          if (title && !$(`#${page} .page-project`)) title.insertAdjacentHTML("afterend", '<label class="page-project"><span class="tiny">Dự án đang chọn</span><select data-page-project><option value="">Chọn dự án để thao tác</option></select></label>');
         }
         $("#renderButton").textContent = "Xuất video";
         const settingsBody = $("#settingsModal .panel-body");
@@ -5041,10 +5234,11 @@
               <div id="r2StorageBreakdown" class="tiny"></div>
               <div id="r2UnsavedFinals"></div>
               <div id="r2PendingConfirm"></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <div class="r2-foot"><div class="top-actions">
                 <button class="btn" id="r2ScanButton" type="button">Quét dung lượng</button>
                 <button class="btn" id="r2PlanButton" type="button">Xem kế hoạch dọn dẹp</button>
                 <button class="btn" id="r2SweepButton" type="button">Dọn ngay phần rác tự động</button>
+              </div><div class="pager-bar pager-bar-end r2-pager"></div>
               </div>
               <div id="r2SweepResult" class="tiny" style="white-space:pre-wrap;margin-top:6px;"></div>
               <p class="tiny">Quy tắc dọn: file tạm (proxy / trao đổi / bản nháp của việc đã đóng) hết hạn thì tự dọn được. Video hoàn chỉnh CHƯA xác nhận đã lưu về PC thì không bao giờ tự xóa — chỉ nằm trong danh sách chờ bạn duyệt, và khi duyệt cũng vào thùng rác giữ 7 ngày trước khi xóa hẳn.</p>
@@ -5092,6 +5286,7 @@
           const r2BadgeClass = (reason) => "r2-badge r2-tone-" + (r2ReasonTone[reason] || "neutral");
           const r2TableHead = "<colgroup><col style='width:8%'><col style='width:7%'><col style='width:8%'><col style='width:17%'><col style='width:11%'><col style='width:8%'><col style='width:15%'><col style='width:26%'></colgroup><thead><tr><th>DATE</th><th>TIME</th><th>TYPE</th><th>FILE NAME</th><th>PROJECT</th><th class='r2-num'>SIZE</th><th>NOTE</th><th>ACTION</th></tr></thead>";
           const r2Post = (url, payload) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          let r2PendingPage = 1;
           async function r2LoadUsage(force) {
             const status = $("#r2StorageStatus");
             if (!status) return;
@@ -5131,20 +5326,32 @@
                 uf.querySelectorAll("[data-r2-saved]").forEach((btn) => btn.addEventListener("click", async () => { await r2Post("/api/storage/mark-saved", { kind: "job", id: btn.getAttribute("data-r2-saved") }); toast("Đã đánh dấu: video này đã lưu về PC."); r2LoadUsage(true); }));
               }
               const pc = $("#r2PendingConfirm");
-              if (pc) {
+              const drawPending = () => {
+                const items = d.pendingConfirm || [];
                 pc.innerHTML = (d.pendingConfirm || []).length
-                  ? "<p class='r2-list-title'>Danh sách chờ duyệt xóa (duyệt = vào thùng rác giữ 7 ngày, hoặc xóa ngay):</p>"
+                  ? "<div class='r2-list-head'><p class='r2-list-title'>Danh sách chờ duyệt xóa (duyệt = vào thùng rác giữ 7 ngày, hoặc xóa ngay):</p></div>"
                     + "<div class='r2-table-wrap'><table class='table r2-table'>" + r2TableHead + "<tbody>"
-                    + d.pendingConfirm.map((it) => {
+                    + items.map((it) => {
                         const st = r2ItemStamp(it, r2OrphanModified);
                         const proj = r2ProjLabel(it.projectId);
                         return "<tr><td class='r2-nowrap'>" + (st ? st.date : "—") + "</td><td class='r2-nowrap'>" + (st ? st.time : "—") + "</td><td class='r2-nowrap'>" + r2Esc(r2TypeLabel(it)) + "</td><td class='r2-filename' title='" + r2Esc(it.fileName) + "'>" + r2Esc(it.fileName) + "</td><td class='r2-project' title='" + r2Esc(proj) + "'>" + r2Esc(proj) + "</td><td class='r2-num'>" + r2Fmt(it.sizeBytes) + "</td><td><span class='" + r2BadgeClass(it.reason) + "' title='" + r2Esc(r2ReasonText[it.reason] || it.reason) + "'>" + r2Esc(r2ReasonShort[it.reason] || r2ReasonText[it.reason] || it.reason) + "</span></td><td class='r2-actions'><button class='btn' type='button' data-r2-trash='" + r2Esc(it.ref) + "'>Cho vào thùng rác</button><button class='btn' type='button' data-r2-delete='" + r2Esc(it.ref) + "'>Xóa ngay</button></td></tr>";
                       }).join("")
                     + "</tbody></table></div>"
                   : "<p class='tiny'>Không có mục nào chờ duyệt xóa.</p>";
-                pc.querySelectorAll("[data-r2-trash]").forEach((btn) => btn.addEventListener("click", async () => { const r = await r2Post("/api/storage/sweep", { dryRun: true, trashRefs: [btn.getAttribute("data-r2-trash")] }); toast("Đã cho vào thùng rác: " + (r.trashed || []).length + " mục (giữ 7 ngày)."); r2LoadUsage(true); }));
+                const range = drawListPagers($$(".r2-pager"), {
+                  total: items.length, page: r2PendingPage, prefKey: "pageSizes.r2", unit: "file",
+                  go: (next) => {
+                    r2PendingPage = next;
+                    drawPending();
+                    pc.scrollIntoView({ block: "start", behavior: "instant" }); // thanh ở dưới: về đầu trang mới
+                  },
+                });
+                r2PendingPage = range.page;
+                pc.querySelectorAll("tbody tr").forEach((row, i) => { if (i < range.start || i >= range.end) row.remove(); });
+                pc.querySelectorAll("[data-r2-trash]").forEach((btn) => btn.addEventListener("click", async () => { const r = await r2Post("/api/storage/sweep", { dryRun: true, trashRefs: [btn.getAttribute("data-r2-trash")] }); toast((r.trashed || []).length ? "Đã cho vào thùng rác, giữ 7 ngày. Xem ở tab Thùng rác." : "Chưa cho vào thùng rác được" + ((r.errors || [])[0] ? ": " + r.errors[0] : ".")); r2LoadUsage(true); window.refreshTrashCount?.().catch(() => {}); }));
                 pc.querySelectorAll("[data-r2-delete]").forEach((btn) => btn.addEventListener("click", async () => { if (!window.confirm("Xóa ngay file này khỏi R2? Không qua thùng rác.")) return; const r = await r2Post("/api/storage/sweep", { dryRun: false, deleteRefs: [btn.getAttribute("data-r2-delete")] }); toast("Đã xóa: " + (r.deleted || []).length + " mục."); r2LoadUsage(true); }));
-              }
+              };
+              if (pc) drawPending();
             } catch (e) {
               status.textContent = "Quét thất bại: " + (e && e.error ? e.error : "lỗi không rõ");
             }
@@ -5168,14 +5375,27 @@
           });
 
           const syncLogState = { page: 1 };
+          // Mỗi mảng một cột trong log. Bảng nào chưa có trong danh sách thì tính vào "Tài khoản · Máy".
+          const SYNC_LOG_AREAS = [
+            ["Dự án", "projects scenes assets timeline_tracks timeline_clips render_jobs video_gen_jobs"],
+            ["Việc giao agent", "claude_requests agents"],
+            ["Chat · Thông báo", "chat_read_markers notifications"],
+            ["Kho · Kênh", "products tiktok_connections channel_snapshots"],
+            ["Tài khoản · Máy", ""],
+            ["Mục đã xóa", "sync_tombstones"],
+          ];
+          const syncLogArea = (table) => { const k = SYNC_LOG_AREAS.findIndex((a) => a[1].split(" ").includes(table)); return k < 0 ? 4 : k; };
           async function loadSyncLog() {
             const card = $("#syncLogSummaryCard"), list = $("#syncLogList");
             if (!card || !list) return;
-            const dev = $("#syncLogDevice")?.value || "all";
-            const from = $("#syncLogFrom")?.value || "";
-            const to = $("#syncLogTo")?.value || "";
-            const tbl = $("#syncLogTable")?.value || "all";
-            const threshold = $("#syncLogThreshold")?.value || "";
+            // Bộ lọc chỉ áp dụng khi bấm Tìm; sang trang/làm mới dùng lại bộ lọc đang áp dụng.
+            const { dev, from, to, tbl, threshold } = syncLogState.filter ||= {
+              dev: $("#syncLogDevice")?.value || "all",
+              from: $("#syncLogFrom")?.value || "",
+              to: $("#syncLogTo")?.value || "",
+              tbl: $("#syncLogTable")?.value || "all",
+              threshold: $("#syncLogThreshold")?.value || "",
+            };
             const pageSize = $("#syncLogPageSize")?.value || "50";
             const qs = new URLSearchParams({ device: dev, table: tbl, page: String(syncLogState.page), pageSize });
             if (from) qs.set("from", from);
@@ -5206,13 +5426,18 @@
               const filt = $("#syncLogFiltered");
               if (filt) filt.innerHTML = `<b>Tổng theo bộ lọc:</b> ${r.filtered.merges.toLocaleString("vi-VN")} lượt · ${r.filtered.rows.toLocaleString("vi-VN")} dòng · <b>${r2Fmt(r.filtered.approxBytes)}</b>`;
               list.innerHTML = (r.entries || []).length
-                ? "<table class='table'><thead><tr><th style='white-space:nowrap;'>Thời gian</th><th>Máy</th><th>Bảng đã kéo</th><th style='white-space:nowrap;text-align:right;'>Dòng</th><th style='white-space:nowrap;text-align:right;'>Dung lượng</th><th></th></tr></thead><tbody>" +
-                  r.entries.map((e) => `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td><td>${(e.tables || []).filter((t) => t.rows > 0).map((t) => t.table + " (" + t.rows.toLocaleString("vi-VN") + ")").join(", ") || "— không có gì mới"}${e.warning ? `<div style="color:#f59e0b;">${r2Esc(e.warning)}</div>` : ""}</td><td style="text-align:right;">${e.totalRows.toLocaleString("vi-VN")}</td><td style="text-align:right;white-space:nowrap;">${r2Fmt(e.approxBytes)}</td><td>${e.ok ? "✅" : "⚠️ lỗi"}</td></tr>`).join("") + "</tbody></table>"
+                ? `<div class="table-wrap"><table class="table sync-log-table"><thead><tr><th>Thời gian</th><th>Máy</th>${SYNC_LOG_AREAS.map((a) => `<th>${a[0]}</th>`).join("")}<th>Tổng</th><th>Trạng thái</th></tr></thead><tbody>${r.entries.map((e) => {
+                  const pulled = (e.tables || []).filter((t) => t.rows > 0), names = (list) => list.map((t) => `${t.table} (${t.rows.toLocaleString("vi-VN")})`).join(", ");
+                  return `<tr><td>${new Date(e.at).toLocaleString("vi-VN")}</td><td>${r2Esc(e.deviceLabel || "—")}</td>${SYNC_LOG_AREAS.map((a, k) => {
+                    const own = pulled.filter((t) => syncLogArea(t.table) === k);
+                    return own.length ? `<td title="${r2Esc(names(own))}">${r2Fmt(own.reduce((sum, t) => sum + (t.approxBytes || 0), 0))}</td>` : '<td class="none">—</td>';
+                  }).join("")}<td title="${e.totalRows.toLocaleString("vi-VN")} dòng"><strong>${r2Fmt(e.approxBytes)}</strong></td><td><span style="font-size:16px;" role="img" title="${e.ok ? "Thành công" : "Lỗi"}" aria-label="${e.ok ? "Thành công" : "Lỗi"}">${e.ok ? "✅" : "❌"}</span>${e.warning ? `<div class="sync-warn">${r2Esc(e.warning)}</div>` : ""}</td></tr>`;
+                }).join("")}</tbody></table></div>`
                 : "Chưa có lượt đồng bộ nào khớp bộ lọc (chi tiết lưu trên máy này 30 ngày).";
               const pager = $("#syncLogPager");
               if (pager) {
                 const btn = (label, pg, dis) => `<button class="btn" type="button" data-syncpage="${pg}" ${dis ? "disabled" : ""}>${label}</button>`;
-                pager.innerHTML = `Trang ${r.page}/${r.totalPages} · ${btn("‹ Trước", r.page - 1, r.page <= 1)} ${btn("Sau ›", r.page + 1, r.page >= r.totalPages)}`;
+                pager.innerHTML = `<span>Trang ${r.page}/${r.totalPages}</span> ${btn("‹ Trước", r.page - 1, r.page <= 1)} ${btn("Sau ›", r.page + 1, r.page >= r.totalPages)}`;
                 pager.querySelectorAll("[data-syncpage]").forEach((b) => b.addEventListener("click", () => { syncLogState.page = Number(b.dataset.syncpage); loadSyncLog(); }));
               }
             } catch (e) { card.textContent = "Không tải được log đồng bộ."; }
@@ -5433,7 +5658,7 @@
               const dev = $("#syncLogDevice"); if (dev && e.deviceId && [...dev.options].some((o) => o.value === e.deviceId)) dev.value = e.deviceId;
               /* log lọc ngày theo giờ UTC — chỉ lọc máy + bất thường để lượt này chắc chắn hiện ra */ if ($("#syncLogFrom")) $("#syncLogFrom").value = ""; if ($("#syncLogTo")) $("#syncLogTo").value = "";
               if ($("#syncLogThreshold")) $("#syncLogThreshold").value = "102400";
-              closeSyncDashboard(); syncLogState.page = 1; loadSyncLog().then(() => $("#syncLogList")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+              closeSyncDashboard(); syncLogState.page = 1; syncLogState.filter = null; loadSyncLog().then(() => $("#syncLogList")?.scrollIntoView({ behavior: "smooth", block: "start" }));
             }));
           }
           async function sdashNeonPost(apiKey, projectId) {
@@ -5465,13 +5690,20 @@
           $("#syncDashboardModal")?.addEventListener("click", (e) => { if (e.target.id === "syncDashboardModal") closeSyncDashboard(); });
           document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#syncDashboardModal")?.style.display === "flex") closeSyncDashboard(); });
 
-          ["#syncLogDevice", "#syncLogFrom", "#syncLogTo", "#syncLogTable", "#syncLogThreshold", "#syncLogPageSize"].forEach((sel) => {
-            $(sel)?.addEventListener("change", () => { syncLogState.page = 1; loadSyncLog(); });
+          $("#syncLogPageSize")?.addEventListener("change", () => { syncLogState.page = 1; loadSyncLog(); });
+          $("#syncLogSearch")?.addEventListener("click", async (e) => {
+            const button = e.currentTarget;
+            syncLogState.page = 1; syncLogState.filter = null;
+            button.disabled = true;
+            try { await loadSyncLog(); } finally { button.disabled = false; }
+          });
+          ["#syncLogFrom", "#syncLogTo"].forEach((sel) => {
+            $(sel)?.addEventListener("keydown", (e) => { if (e.key === "Enter") $("#syncLogSearch").click(); });
           });
           $("#syncLogReset")?.addEventListener("click", () => {
             if ($("#syncLogDevice")) $("#syncLogDevice").value = "all"; if ($("#syncLogTable")) $("#syncLogTable").value = "all";
             if ($("#syncLogFrom")) $("#syncLogFrom").value = ""; if ($("#syncLogTo")) $("#syncLogTo").value = ""; if ($("#syncLogThreshold")) $("#syncLogThreshold").value = "";
-            syncLogState.page = 1; loadSyncLog();
+            syncLogState.page = 1; syncLogState.filter = null; loadSyncLog();
           });
 
           async function loadServerUsage() {
@@ -5513,13 +5745,17 @@
             const logBtn = $("#storageTabLog"), srvBtn = $("#storageTabServers");
             if (logPane) logPane.style.display = which === "log" ? "" : "none";
             if (srvPane) srvPane.style.display = which === "servers" ? "" : "none";
+            $("#storagePaneTrash").style.display = which === "trash" ? "" : "none";
+            $("#storageTabTrash").classList.toggle("primary", which === "trash");
             logBtn?.classList.toggle("primary", which === "log");
             srvBtn?.classList.toggle("primary", which === "servers");
+            if (which === "trash") { refreshTrashCount().catch(showError); return; }
             loadServerUsage();
             if (which === "servers") window.r2LoadUsage?.(false);
           };
           $("#storageTabLog")?.addEventListener("click", () => showStorageTab("log"));
           $("#storageTabServers")?.addEventListener("click", () => showStorageTab("servers"));
+          $("#storageTabTrash")?.addEventListener("click", () => showStorageTab("trash"));
           window.r2LoadUsage = r2LoadUsage;
         }
         const r2Link = $("#openStorageManagerLink");
@@ -6381,7 +6617,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             chatAiQuoteSelBtn.style.display = "";
             const bw = chatAiQuoteSelBtn.offsetWidth || 96;
             chatAiQuoteSelBtn.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, rect.left + rect.width / 2 - bw / 2)) + "px";
-            chatAiQuoteSelBtn.style.top = Math.max(8, rect.top - 42) + "px";
+            chatAiQuoteSelBtn.style.top = Math.max(8, rect.top - 48) + "px";
           };
           document.addEventListener("selectionchange", () => {
             window.clearTimeout(chatAiSelTimer);
@@ -6439,7 +6675,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           $("#voicePageProjectSelect")?.insertAdjacentHTML("afterend", `<div class="project-picker-row" id="voiceProjectPicker"></div>`);
         }
         if (!$("#timelineProjectSelect")) {
-          document.querySelector("#timeline .editor-shell")?.insertAdjacentHTML("beforebegin", `<div class="panel" style="margin-bottom:12px;"><div class="panel-body field-stack"><label for="timelineProjectSelect">Dự án đang chỉnh sửa</label><select id="timelineProjectSelect"><option value="">Chọn dự án để thao tác</option></select></div></div>`);
+          document.querySelector("#timeline .editor-shell")?.insertAdjacentHTML("beforebegin", `<div class="panel edit-project"><div class="panel-body"><label for="timelineProjectSelect">Dự án đang chỉnh sửa</label><select id="timelineProjectSelect"><option value="">Chọn dự án để thao tác</option></select></div></div>`);
           $("#timelineProjectSelect")?.addEventListener("change", () => {
             if (!$("#timelineProjectSelect").value) return clearProjectSelection();
             const project = state.projects.find((p) => p.id === $("#timelineProjectSelect").value);
@@ -6684,7 +6920,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         $("#serverChip").style.cursor = ok ? "default" : "pointer";
       }
 
-      // Trạng thái đồng bộ cạnh chip server: lần gộp dữ liệu thành công
+      // Trạng thái đồng bộ trong khung tài khoản: lần gộp dữ liệu thành công
       // gần nhất từ /health (bridgeMerge.lastMergeOkAt). Nạp lúc mở app,
       // sau mỗi tín hiệu đẩy dữ liệu mới, và tối đa 1 lần/phút — không
       // poll dồn dập lên gói free.
@@ -6696,15 +6932,18 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const okAt = health?.bridgeMerge?.lastMergeOkAt || health?.pgWrite?.merge?.lastMergeOkAt;
           const err = health?.bridgeMerge?.lastMergeError;
           if (err) {
-            el.textContent = "· đồng bộ lỗi";
+            el.textContent = "Đồng bộ lỗi";
+            el.classList.add("bad");
             el.title = `Lỗi đồng bộ gần nhất: ${err}`;
             reportSyncErrorNotification(err);
           } else if (okAt) {
             const d = new Date(okAt);
-            el.textContent = `· đồng bộ ${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
+            el.classList.remove("bad");
+            el.textContent = `Đồng bộ ${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
             el.title = `Đồng bộ thành công gần nhất: ${d.toLocaleString("vi-VN")}`;
           } else {
-            el.textContent = "";
+            el.classList.remove("bad");
+            el.textContent = "Đã kết nối";
           }
         } catch {
           el.textContent = "";
@@ -6733,14 +6972,6 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           }),
         }).then(() => loadNotifications().catch(() => {})).catch(() => {});
       }
-      document.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-          e.preventDefault();
-          $("#headerSearchInput")?.focus();
-          $("#headerSearchInput")?.select();
-        }
-      });
-
       let lastErrorDetail = null;
 
       // AI script-generation fallback (server silently used a generic 6-scene
@@ -8345,11 +8576,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const profileButton = $("#profileButton");
         if (profileButton) {
           profileButton.innerHTML = avatarHtml;
-          profileButton.title = user ? `Tài khoản: ${displayName}` : "Tài khoản";
-          profileButton.style.padding = "4px";
-          profileButton.style.borderRadius = "50%";
-          profileButton.style.lineHeight = "0";
         }
+        if ($("#accountCardName")) $("#accountCardName").textContent = displayName || "Chưa đăng nhập";
         const userButton = $("#userButton");
         if (userButton) {
           userButton.innerHTML = user
@@ -8448,13 +8676,17 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const options = ['<option value="">Chọn dự án để thao tác</option>'].concat(
           state.projects.map((project) => `<option value="${project.id}">${projectDisplayLabel(project)} · ${label(project.status)}</option>`),
         ).join("");
-        if ($("#activeProjectSelect")) {
-          $("#activeProjectSelect").innerHTML = options;
-          $("#activeProjectSelect").value = state.activeProjectId || "";
-        }
+        const history = $("#historyProject"), chosen = history.value;
+        history.innerHTML = '<option value="">Tất cả</option>' + state.projects.map((project) => `<option value="${project.id}">${projectDisplayLabel(project)}</option>`).join("");
+        history.value = state.projects.some((project) => project.id === chosen) ? chosen : "";
+        $$("[data-page-project]").forEach((select) => {
+          select.innerHTML = options;
+          select.value = state.activeProjectId || "";
+        });
         if ($("#exportProjectSelect")) {
           $("#exportProjectSelect").innerHTML = options;
           $("#exportProjectSelect").value = state.activeProjectId || "";
+          syncExportTransition();
         }
         if ($("#scriptPageProjectSelect")) {
           $("#scriptPageProjectSelect").innerHTML = options;
@@ -8472,10 +8704,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if ($("#activeProjectBanner")) {
           $("#activeProjectBanner").innerHTML = project
             ? `<strong>Đang thao tác:</strong> ${project.title || "Untitled video"}${projectCopyTag(project)} <span class="tiny">· ${project.topic || ""}</span>`
-            : "Chưa chọn dự án. Hãy tạo dự án mới hoặc chọn dự án ở thanh trên.";
+            : "Chưa chọn dự án. Hãy tạo dự án mới hoặc chọn dự án ở ô phía trên.";
         }
-        if ($("#exportFolderName") && project && !$("#exportFolderName").value) {
-          $("#exportFolderName").value = (project.title || "untitled-video").toLowerCase().replace(/[^a-z0-9\u00C0-\u1EF9]+/gi, "-").replace(/^-|-$/g, "");
+        // Tên app tự điền phải đổi theo dự án; tên người dùng tự gõ thì giữ.
+        if ($("#exportFolderName") && project && (!$("#exportFolderName").value || $("#exportFolderName").value === $("#exportFolderName").dataset.auto)) {
+          $("#exportFolderName").value = $("#exportFolderName").dataset.auto = (project.title || "untitled-video").toLowerCase().replace(/[^a-z0-9\u00C0-\u1EF9]+/gi, "-").replace(/^-|-$/g, "");
         }
         updateCreatePreview();
         renderAllProjectPickers();
@@ -8981,15 +9214,19 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const box = $("#dailyProjectsChart");
         if (!box) return;
         const days = state.stats?.dailyProjectCounts;
+        const total = (days || []).reduce((sum, d) => sum + d.count, 0);
+        $("#dailyProjectsTotal").textContent = days?.length ? `Tổng ${total} dự án` : "";
         if (!days || !days.length) { box.innerHTML = '<div class="empty">Chưa có dữ liệu.</div>'; return; }
         const max = Math.max(1, ...days.map((d) => d.count));
-        box.innerHTML = `<div style="display:flex;align-items:flex-end;gap:10px;height:180px;">${days.map((d) => {
+        box.innerHTML = `<div style="display:flex;align-items:flex-end;gap:10px;height:230px;padding:14px 12px 10px;box-sizing:border-box;">${days.map((d) => {
           const h = Math.round((d.count / max) * 150);
-          const label = new Date(d.day).toLocaleDateString("vi-VN", { weekday: "short" });
+          // d.day là ngày Việt Nam dạng yyyy-mm-dd: đọc theo UTC để máy ở múi giờ nào cũng ra đúng thứ.
+          const label = new Date(`${d.day}T00:00:00Z`).toLocaleDateString("vi-VN", { weekday: "short", timeZone: "UTC" });
+          const date = d.day.slice(5).split("-").reverse().join("/");
           return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;">
-            <span class="tiny">${d.count}</span>
-            <div style="width:100%;height:${Math.max(2, h)}px;background:linear-gradient(180deg,#2dd4bf,#0f766e);border-radius:4px 4px 0 0;"></div>
-            <span class="tiny">${label}</span>
+            <strong class="day-count" style="font-size:${d.count ? 15 : 12}px;line-height:1.2;${d.count ? "" : "opacity:.6;"}">${d.count}</strong>
+            <div style="width:100%;flex:none;height:${Math.max(2, h)}px;background:linear-gradient(180deg,#2dd4bf,#0f766e);border-radius:4px 4px 0 0;"></div>
+            <span class="tiny" style="text-align:center;line-height:1.25;">${label}<br />${date}</span>
           </div>`;
         }).join("")}</div>`;
       }
@@ -9200,8 +9437,77 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function refreshTrashCount() {
         const data = await api("/api/trash");
         paintTrashCount(data.items.length);
+        trashTab.data = data;
+        const held = data.items.length + (data.files || []).filter((f) => !f.purgedAt).length;
+        if ($("#storageTabTrash")) $("#storageTabTrash").textContent = `🗑 Thùng rác${held ? ` (${held})` : ""}`;
+        if ($("#storagePaneTrash")?.offsetParent) drawTrashTab();
         return data;
       }
+
+      window.refreshTrashCount = refreshTrashCount;
+      /* Thùng rác dạng bảng, chỉ ở màn Quản lý dung lượng. Các màn khác vẫn mở hộp nhỏ. */
+      var trashTab = { page: 1, filter: "all", data: null };
+      function drawTrashTab() {
+        const data = trashTab.data, list = $("#trashTabList");
+        if (!data || !list) return;
+        const all = [...(data.log || []), ...(data.files || [])].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        const rows = all.filter((i) => trashTab.filter === "all" || (trashTab.filter === "purged") === Boolean(i.purgedAt));
+        const { page, start, end } = drawListPagers($$(".trash-pager"), {
+          total: rows.length, page: trashTab.page, prefKey: "pageSizes.trash", unit: "mục",
+          go: (next) => { trashTab.page = next; drawTrashTab(); },
+        });
+        trashTab.page = page;
+        const kept = all.filter((i) => !i.purgedAt), held = kept.reduce((sum, i) => sum + (i.bytes || 0), 0);
+        $("#trashTabNote").textContent = `${kept.length} mục đang giữ${held ? ` · ${sizeText(held)}` : ""}. Giữ ${data.days} ngày rồi tự xóa hẳn khỏi app và máy chủ. Mục đã xóa hẳn còn lưu tên 60 ngày để tra lại.`;
+        const when = (ms) => { const d = new Date(ms); return `${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} ${d.toLocaleDateString("vi-VN")}`; };
+        const kinds = (i) => [i.file ? "File" : "", i.projects.length ? "Dự án" : "", i.product ? "Sản phẩm" : "", i.content ? "Nội dung" : ""].filter(Boolean).join(" + ");
+        const parts = (i) => [
+          i.file || "",
+          // Tên dự án chỉ cần ghi khi khác tên mục hoặc có nhiều dự án.
+          i.projects.length > 1 || (i.projects.length && i.projects[0] !== i.label) ? `${i.projects.length} dự án: ${i.projects.join(", ")}` : "",
+          i.projects.length ? (i.contents || []).join(" · ") || (i.purgedAt ? "Không ghi lại chi tiết" : "Dự án chưa có scene hay file nào") : "",
+          i.product ? "Sản phẩm trong kho" : "", i.content ? `Nội dung: ${i.content}` : "",
+          i.orders ? `Đã hủy ${i.orders} việc giao cho agent` : "",
+        ].filter(Boolean).map((t) => `<div>${escapeHtml(t)}</div>`).join("");
+        const sheet = { pending: ["warn", "Chưa xóa được"], done: ["ok", "Đã xóa dòng"], kept: ["", "Giữ nguyên dòng"] };
+        const line = (i) => {
+          const until = Date.parse(i.at) + data.days * 86400000, left = Math.max(0, Math.ceil((until - Date.now()) / 86400000)), s = sheet[i.sheet];
+          return `<tr data-trash="${escapeHtml(i.id)}">
+            <td>${when(i.at)}</td><td class="trash-name">${escapeHtml(i.label)}</td><td>${kinds(i)}</td><td class="trash-parts">${parts(i)}</td>
+            <td>${sizeText(i.bytes) || "—"}</td>
+            <td>${s ? `<span class="pill ${s[0]}" title="${escapeHtml(i.sheet === "pending" ? i.sheetError || "App thử lại ở lần đồng bộ sau" : "")}">${s[1]}</span>` : "—"}</td>
+            <td>${i.purgedAt ? `<span class="pill bad">Đã xóa hẳn</span>` : `<span class="pill ok">Đang giữ</span>`}</td>
+            <td>${i.purgedAt ? `—<div class="tiny">Xóa lúc ${when(i.purgedAt)}</div>` : `<strong>${left} ngày</strong><div class="tiny">Tự xóa ${when(until)}</div>`}</td>
+            <td>${i.purgedAt ? "—" : '<div class="trash-acts"><button class="btn" type="button" data-trash-restore>Khôi phục</button><button class="btn notif-del" type="button" data-trash-purge>' + (trashTab.sure === i.id ? "Chắc chắn xóa?" : "Xóa hẳn") + '</button></div>'}</td></tr>`;
+        };
+        list.innerHTML = rows.length
+          ? `<table class="table trash-table"><thead><tr><th>Thời gian xóa</th><th>Tên</th><th>Loại</th><th>Gồm những gì</th><th>Dung lượng</th><th>Google Sheet</th><th>Trạng thái</th><th>Thời gian còn lại</th><th>Thao tác</th></tr></thead><tbody>${rows.slice(start, end).map(line).join("")}</tbody></table>`
+          : `<div class="empty">${trashTab.filter === "all" ? "Thùng rác đang trống." : "Không có mục nào khớp bộ lọc."}</div>`;
+      }
+      $("#trashTabFilter").addEventListener("change", (e) => { trashTab.filter = e.target.value; trashTab.page = 1; drawTrashTab(); });
+      $("#trashTabRefresh").addEventListener("click", () => refreshTrashCount().catch(showError));
+      $("#trashTabList").addEventListener("click", async (e) => {
+        const id = e.target.closest("[data-trash]")?.dataset.trash, button = e.target.closest("button");
+        if (!id || !button) return;
+        const purge = button.hasAttribute("data-trash-purge");
+        if (purge && trashTab.sure !== id) { // bấm lần hai mới xóa: không lấy lại được
+          trashTab.sure = id; // nhớ theo mục, bảng vẽ lại giữa chừng vẫn còn
+          drawTrashTab();
+          clearTimeout(trashTab.timer);
+          trashTab.timer = setTimeout(() => { trashTab.sure = ""; drawTrashTab(); }, 4000);
+          return;
+        }
+        clearTimeout(trashTab.timer);
+        trashTab.sure = "";
+        $$("#trashTabList button").forEach((b) => { b.disabled = true; });
+        button.textContent = "Đang làm…";
+        try {
+          await api(`/api/trash/${id}${purge ? "" : "/restore"}`, { method: purge ? "DELETE" : "POST" });
+          toast(purge ? "Đã xóa hẳn." : "Đã khôi phục.");
+        } catch (error) { showError(error); }
+        await refreshAfterTrash().catch(showError);
+        drawTrashTab();
+      });
 
       async function openTrashBox() {
         const { box, form } = openBox('<p class="tiny" style="margin:0;">Đang tải…</p>', 620);
@@ -9528,7 +9834,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           tracks: state.timelineTracks || [], selectedId: state.selectedClipId,
           clips: draft ? clips.map((c) => (c.id === draft.clipId ? { ...c, ...draft.fields } : c)) : clips,
           subtitleTrack: subtitleTrack && draft?.track ? { ...subtitleTrack, ...draft.track } : subtitleTrack,
-          assetOf: (clip) => state.assets.find((a) => a.id === clip.source_asset_id), urlOf: (asset) => fileUrl(asset.proxy_path || asset.file_path), trackOf: trackOfClip,
+          assetOf: (clip) => state.assets.find((a) => a.id === clip.source_asset_id), urlOf: (asset, clip) => (clip && asset.type === "video" && EditMore.steadyUrl(clip)) || fileUrl(asset.proxy_path || asset.file_path), trackOf: trackOfClip,
           onSelect: (id) => selectClip(id),
           onDrag: (id, fields) => { const clip = state.timelineClips.find((c) => c.id === id); if (clip) Object.assign(clip, fields); if (state.inspDraft?.clipId === id) Object.assign(state.inspDraft.fields, fields); showPlaceFields(fields); },
           onMove: (id, fields, before) => {
@@ -10699,7 +11005,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!tree) return;
         const project = activeProject();
         if (!project) {
-          tree.innerHTML = '<div class="empty">Hãy chọn 1 dự án ở thanh trên.</div>';
+          tree.innerHTML = '<div class="empty">Hãy chọn 1 dự án ở ô "Dự án đang chọn".</div>';
           if (title) title.textContent = "Chưa chọn dự án";
           if (statusPill) statusPill.textContent = "";
           return;
@@ -10734,17 +11040,52 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         tree.querySelectorAll("[data-detail-type]").forEach((el) => el.addEventListener("click", () => {
           renderExplorerDetail(el.dataset.detailType, el.dataset.detailId);
         }));
+        renderExplorerDetail(state.explorerPick?.type, state.explorerPick?.id);
       }
+
+      $("#explorerEditButton").addEventListener("click", () => {
+        const scene = (state.scenes || []).find((s) => s.id === state.explorerPick?.id);
+        if (scene) openSceneEditor("edit", scene.id, scene.voice_text || "");
+      });
+      $("#explorerDeleteButton").addEventListener("click", async () => {
+        const { type, id } = state.explorerPick || {}, projectId = state.activeProjectId;
+        const asset = type === "asset" && state.assets.find((a) => a.id === id);
+        const name = asset ? `file "${asset.file_name}"` : `Scene ${(state.scenes || []).findIndex((s) => s.id === id) + 1}`;
+        if (!confirm(`Xóa ${name}? Không lấy lại được.`)) return;
+        const button = $("#explorerDeleteButton");
+        button.disabled = true;
+        try {
+          await api(`/api/${asset ? "assets" : "scenes"}/${id}`, { method: "DELETE" });
+          state.explorerPick = null;
+          if (asset) {
+            state.assets = state.assets.filter((a) => a.id !== id);
+            clearStaleMediaForDeletedAsset(asset);
+            await loadAssets(projectId);
+          } else await loadScenes(projectId);
+          renderProjectExplorer();
+          toast(`Đã xóa ${name}.`);
+        } catch (error) { showError(error); } finally { button.disabled = false; }
+      });
 
       function renderExplorerDetail(type, id) {
         const detail = $("#explorerDetail");
         if (!detail) return;
+        const item = ({ scene: state.scenes, asset: state.assets, track: state.timelineTracks, job: state.jobs }[type] || []).find((v) => v.id === id);
+        state.explorerPick = item ? { type, id } : null;
+        $("#explorerEditButton").hidden = !item || type !== "scene";
+        $("#explorerDeleteButton").hidden = !item || !["scene", "asset"].includes(type);
+        $$("#explorerTree [data-detail-type]").forEach((el) => el.classList.toggle("picked", !!item && el.dataset.detailId === id));
+        if (!item) {
+          detail.innerHTML = '<div class="empty">Chọn 1 mục trong cây bên trái để xem chi tiết.</div>';
+          return;
+        }
         if (type === "scene") {
           const scene = (state.scenes || []).find((s) => s.id === id);
           if (!scene) return;
           const index = state.scenes.findIndex((s) => s.id === id);
-          openSceneEditor("edit", scene.id, scene.voice_text || "");
-          detail.innerHTML = `<div><label>Scene ${index + 1}</label><p class="tiny">${scene.voice_text || ""}</p></div><p class="tiny">Đã mở form sửa lời đọc (modal). Lưu ở đó sẽ cập nhật ngay tại đây.</p>`;
+          const text = (scene.voice_text || "").trim();
+          detail.innerHTML = `<div><label>Scene ${index + 1} <span class="tiny">· ${text ? text.split(/\s+/).length : 0} từ</span></label><p class="explorer-text"></p></div>`;
+          detail.querySelector(".explorer-text").textContent = text || "Chưa có lời đọc.";
           return;
         }
         if (type === "asset") {
@@ -11359,7 +11700,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
               <button class="btn" id="timelineV3AddAudioButton" type="button">+ Voice/MP3</button>
               <button class="btn" id="timelineV3AddTextButton" type="button">+ Text</button>
             </div>
-            <div class="tl-group">
+            <div class="tl-end"><div class="tl-group">
               <button class="btn" id="timelineSnapToggleButton" type="button" title="Bật/tắt nam châm bắt điểm khi kéo clip">🧲 Snap</button>
               <button class="btn" id="timelineZoomOutButton" type="button">−</button>
               <input class="zoom-slider" id="timelineZoomSlider" type="range" min="10" max="1600" value="${state.timelineZoom || 100}">
@@ -11369,7 +11710,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             <div class="tl-group">
               <input class="tl-timecode" id="timelineTimecodeInput" type="text" value="${formatTimecode(state.timelinePlayhead || 0)}" title="Thời điểm hiện tại — gõ dạng mm:ss rồi Enter để nhảy tới">
               <span class="pill" id="timelineLengthPill">${formatTimecode(duration)}</span>
-            </div>
+            </div></div>
           </div>`;
           root.closest(".timeline-v3").before(bar);
         } else {
@@ -12466,6 +12807,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!projectId) return renderScenes([]);
         const data = await api(`/api/projects/${projectId}/scenes`);
         renderScenes(data.scenes || []);
+        if ($("#project-explorer").classList.contains("active")) renderProjectExplorer();
       }
 
       async function loadTimeline(projectId, { keepSelection = false } = {}) {
@@ -12664,26 +13006,58 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       }
 
       async function loadHistory() {
-        if (!state.activeProjectId) {
-          $("#historyListBody").innerHTML = '<div class="empty">Hãy chọn 1 dự án để xem lịch sử.</div>';
-          $("#historyProjectName").textContent = "chưa chọn dự án";
-          return;
-        }
-        $("#historyProjectName").textContent = activeProject()?.title || "dự án đang chọn";
-        const data = await api(`/api/projects/${state.activeProjectId}/history`);
+        const projectId = $("#historyProject").value; // "" = tất cả dự án
+        const data = await api(projectId ? `/api/projects/${projectId}/history` : "/api/history");
+        if (projectId !== $("#historyProject").value) return; // đã đổi lựa chọn
+        if (historyView.projectId !== projectId) Object.assign(historyView, { projectId, page: 1 });
         renderHistory(data.history || []);
       }
 
+      var historyView = { page: 1, projectId: "", items: [] };
+      $("#historyProject").addEventListener("change", () => loadHistory().catch(showError));
+      $("#historyType").addEventListener("change", () => { historyView.page = 1; renderHistory(historyView.items); });
+      const LIST_SIZES = [50, 100, 200, 300];
+      /** Thanh chuyển trang. go(trang) vẽ lại; trả về khoảng dòng của trang. */
+      function drawListPagers(bars, { total, page, prefKey, unit, go }) {
+        const size = LIST_SIZES.find((n) => n === Number(prefGet(prefKey, 50))) || 50;
+        const pages = Math.max(1, Math.ceil(total / size));
+        page = Math.min(Math.max(1, page), pages);
+        bars.forEach((bar) => {
+          bar.innerHTML = !total ? "" : `
+            <span class="tiny">${total} ${unit} · trang ${page}/${pages}</span>
+            <button type="button" class="btn" ${page <= 1 ? "disabled" : ""}>‹ Trước</button>
+            <button type="button" class="btn" ${page >= pages ? "disabled" : ""}>Sau ›</button>
+            <label class="tiny">Hiển thị <select>${LIST_SIZES.map((n) => `<option value="${n}" ${n === size ? "selected" : ""}>${n}/trang</option>`).join("")}</select></label>`;
+          if (!total) return;
+          const [prev, next] = bar.querySelectorAll("button");
+          prev.addEventListener("click", () => go(page - 1));
+          next.addEventListener("click", () => go(page + 1));
+          bar.querySelector("select").addEventListener("change", (e) => { prefSet(prefKey, Number(e.target.value)); go(1); });
+        });
+        return { page, start: (page - 1) * size, end: page * size };
+      }
       function renderHistory(items) {
         const body = $("#historyListBody");
         if (!body) return;
-        if (!items.length) {
-          body.innerHTML = '<div class="empty">Chưa có hoạt động nào.</div>';
+        historyView.items = items;
+        const pick = $("#historyType"), rows = items.filter((i) => !pick.value || i.type === pick.value);
+        const { page, start, end } = drawListPagers($$(".history-pager"), {
+          total: rows.length, page: historyView.page, prefKey: "pageSizes.history", unit: "dòng",
+          go: (next) => { historyView.page = next; renderHistory(items); },
+        });
+        historyView.page = page;
+        if (!rows.length) {
+          body.innerHTML = `<div class="empty">${items.length ? "Không có mục nào thuộc loại này." : "Chưa có hoạt động nào."}</div>`;
           return;
         }
-        const typeLabel = { project: "Dự án", scene: "Kịch bản", asset: "Media", job: "Render" };
-        body.innerHTML = items.map((item, index) => `
-          <div class="history-row"><div class="history-dot">${index + 1}</div><div><strong>${typeLabel[item.type] || item.type}: ${item.label}</strong><p class="tiny">${formatDateTime(item.at)} · ${item.detail || ""}</p></div></div>`).join("");
+        const all = !historyView.projectId; // xem tất cả thì thêm cột Dự án
+        const kind = (type) => escapeHtml([...pick.options].find((o) => o.value === type)?.textContent || type);
+        const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : `${d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} ${d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })}`; };
+        const states = { saved: ["ok", "Đã lưu"], completed: ["ok", "Hoàn thành"], draft: ["warn", "Bản nháp"], generating_script: ["warn", "Đang viết kịch bản"], rendering: ["warn", "Đang render"], queued: ["warn", "Đang chờ"], running: ["warn", "Đang chạy"], failed: ["bad", "Lỗi"], cancelled: ["", "Đã hủy"] };
+        body.innerHTML = `<div class="table-wrap"><table class="table project-log"><thead><tr><th>STT</th><th>Thời gian</th>${all ? "<th>Dự án</th>" : ""}<th>Loại</th><th>Tên mục</th><th class="log-text">Nội dung</th><th>Trạng thái</th></tr></thead><tbody>${rows.slice(start, end).map((item, index) => {
+          const st = states[item.status] || ["", item.status || "—"];
+          return `<tr><td>${start + index + 1}</td><td>${when(item.at)}</td>${all ? `<td class="log-project">${escapeHtml(item.project)}</td>` : ""}<td>${kind(item.type)}</td><td class="log-name">${escapeHtml(item.label)}</td><td class="log-text">${escapeHtml(item.detail || sizeText(item.bytes) || "—")}</td><td><span class="pill ${st[0]}">${escapeHtml(st[1])}</span></td></tr>`;
+        }).join("")}</tbody></table></div>`;
       }
 
       async function loadSettingsStatus() {
@@ -12962,9 +13336,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (badge) {
           badge.textContent = notifState.unread > 99 ? "99+" : String(notifState.unread);
           badge.style.display = notifState.unread > 0 ? "block" : "none";
-          // Xám: chỉ có tin để biết. Cam: có việc cần bạn. Đỏ: có lỗi.
-          badge.style.background = count.error ? "#ef4444" : count.need ? "#f59e0b" : "#94a3b8";
-          badge.style.color = count.error ? "#fff" : "#000";
+          badge.style.background = "#dc2626";
+          badge.style.color = "#fff";
         }
         const dropdown = $("#notifDropdown");
         if (!dropdown || !dropdown.classList.contains("open")) return;
@@ -13332,12 +13705,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
       });
       $("#serverChip")?.addEventListener("click", (event) => {
+        if (!lastErrorDetail || $("#serverChip").classList.contains("ok")) return;
         event.stopPropagation();
-        if (!lastErrorDetail) return;
+        closeShellMenus();
         const box = $("#serverErrorDropdown");
         if (!box) return;
         renderServerErrorDropdown();
-        box.style.display = box.style.display === "none" ? "block" : "none";
+        box.style.display = box.style.display === "block" ? "none" : "block";
       });
       document.addEventListener("click", (event) => {
         const box = $("#serverErrorDropdown");
@@ -13355,22 +13729,45 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         box.value = box.dataset.default;
         toast("Đã điền quy tắc mặc định. Bấm Lưu cài đặt để dùng.");
       });
-      $("#profileButton")?.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const dropdown = $("#profileDropdown");
-        if (!dropdown) return;
-        dropdown.style.display = dropdown.style.display === "none" ? "block" : "none";
-        // Danh sách dài hơn cửa sổ thì cuộn ngay trong menu (tính cả Tỉ lệ hiển thị).
+      const SHELL_MENUS = { moreMenu: "moreMenuButton", profileDropdown: "accountCard" };
+      function closeShellMenus(except) {
+        for (const [menu, button] of Object.entries(SHELL_MENUS)) {
+          if (menu === except) continue;
+          $(`#${menu}`).classList.remove("open");
+          $(`#${button}`).setAttribute("aria-expanded", "false");
+        }
+      }
+      function toggleShellMenu(id) {
+        const menu = $(`#${id}`), open = !menu.classList.contains("open");
+        closeShellMenus(id);
+        $("#serverErrorDropdown").style.display = "none";
+        menu.classList.toggle("open", open);
+        $(`#${SHELL_MENUS[id]}`).setAttribute("aria-expanded", String(open));
+        if (!open || id !== "moreMenu") return;
+        // Dài tới khung tài khoản thì cuộn ngay trong menu (tính cả Tỉ lệ hiển thị).
         const zoom = Number(document.documentElement.style.zoom) || 1;
-        dropdown.style.maxHeight = `${Math.max(160, Math.floor((window.innerHeight - dropdown.getBoundingClientRect().top - 12) / zoom))}px`;
-        dropdown.scrollTop = 0;
+        menu.style.maxHeight = `${Math.max(160, Math.floor(($("#accountCard").getBoundingClientRect().top - menu.getBoundingClientRect().top - 12) / zoom))}px`;
+        menu.scrollTop = 0;
+      }
+      $("#moreMenuButton").addEventListener("click", () => toggleShellMenu("moreMenu"));
+      $("#accountCard").addEventListener("click", () => toggleShellMenu("profileDropdown"));
+      $("#accountCard").addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleShellMenu("profileDropdown"); }
       });
       document.addEventListener("click", (event) => {
-        const dropdown = $("#profileDropdown");
-        if (dropdown && dropdown.style.display === "block" && !dropdown.contains(event.target) && event.target.id !== "profileButton") {
-          dropdown.style.display = "none";
-        }
+        if (!event.target.closest(".shell-menu, #moreMenuButton, #accountCard")) closeShellMenus();
       });
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeShellMenus(); });
+      // Điện thoại không có thanh bên: Chat AI và Thông báo nằm cạnh ô tìm kiếm.
+      const phoneWidth = window.matchMedia("(max-width: 860px)");
+      function placeShellButtons() {
+        const bell = $("#notifBellButton").parentElement, chat = $("#chatAiTopButton");
+        if (phoneWidth.matches) $("#topbarTools").append(bell, chat);
+        else $("#moreMenuButton").after(chat, bell);
+        closeShellMenus();
+      }
+      phoneWidth.addEventListener("change", placeShellButtons);
+      placeShellButtons();
       document.addEventListener("click", (event) => {
         const dropdown = $("#notifDropdown");
         if (dropdown?.classList.contains("open") && !dropdown.contains(event.target) && event.target.id !== "notifBellButton") {
@@ -13469,7 +13866,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
 
       $$("[data-page]").forEach((btn) => btn.addEventListener("click", () => {
         switchPage(btn.dataset.page);
-        if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
+        closeShellMenus();
       }));
       $$(".segmented, .quality").forEach((group) => group.addEventListener("click", (e) => {
         if (e.target.tagName !== "BUTTON") return;
@@ -13575,14 +13972,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const wrap = $("#voiceName2Wrap");
         if (wrap) wrap.style.display = state.voiceMode === "2" ? "block" : "none";
       });
-      $("#activeProjectSelect").addEventListener("change", () => {
-        if (!$("#activeProjectSelect").value) return clearProjectSelection();
-        const project = state.projects.find((p) => p.id === $("#activeProjectSelect").value);
-        if (project) {
-          selectProject(project, { skipPageSwitch: true });
-          toast(`Đã áp dụng dự án "${project.title || ""}".`);
-        }
-      });
+      $$("[data-page-project]").forEach((select) => select.addEventListener("change", () => {
+        const project = state.projects.find((p) => p.id === select.value), page = select.closest(".page").id;
+        if (project) selectProject(project, { skipPageSwitch: true });
+        else clearProjectSelection();
+        if (page === "project-explorer") loadJobs().then(renderProjectExplorer).catch(showError);
+      }));
       $("#exportProjectSelect").addEventListener("change", () => {
         if (!$("#exportProjectSelect").value) return clearProjectSelection();
         const project = state.projects.find((p) => p.id === $("#exportProjectSelect").value);
@@ -13618,10 +14013,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       const NAV_VISIBLE_COUNT_KEY = "avs_nav_visible_count";
       const NAV_VISIBLE_COUNT_DEFAULT = 9;
       const NAV_VISIBLE_COUNT_MIN = 5;
-      const NAV_VISIBLE_COUNT_MAX = 15;
+      const NAV_VISIBLE_COUNT_MAX = 23;
       // Số tab hiện ở thanh bên do chính người dùng đặt trong màn Tùy chỉnh
       // menu (5–15, mặc định 9) — KHÔNG khóa cứng trong code. N mục đầu theo
-      // thứ tự config -> thanh bên; các mục còn lại -> menu icon cá nhân
+      // thứ tự config -> thanh bên; các mục còn lại -> dấu ☰
       // (Công cụ nâng cao). Trường "group" trong DEFAULT_NAV_ITEMS chỉ còn
       // giữ cho tương thích dữ liệu cũ, không dùng để chia menu nữa.
       function clampNavVisibleCount(n) {
@@ -13702,7 +14097,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         root.querySelectorAll("[data-page]").forEach((btn) => {
           btn.addEventListener("click", () => {
             switchPage(btn.dataset.page);
-            if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
+            closeShellMenus();
           });
         });
       }
@@ -13745,7 +14140,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const config = getNavConfig();
         const activePage = document.querySelector(".page.active")?.id || "dashboard";
         // Chia menu theo VỊ TRÍ, không theo nhóm cứng: N mục đầu (N do người
-        // dùng tự đặt) -> thanh bên; mọi mục còn lại -> menu icon cá nhân.
+        // dùng tự đặt) -> thanh bên; mọi mục còn lại -> dấu ☰.
         const visibleCount = getNavVisibleCount();
         const mainItems = config.slice(0, visibleCount);
         const advancedItems = config.slice(visibleCount);
@@ -13805,7 +14200,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
         const advancedNav = $("#advancedToolsNav");
         if (advancedNav) {
-          advancedNav.innerHTML = advancedItems.map((item) => `<button class="btn" data-page="${item.page}" style="width:100%;text-align:left;">${item.label}</button>`).join("");
+          advancedNav.innerHTML = advancedItems.map((item) => `<button class="btn" type="button" data-page="${item.page}">${item.label}</button>`).join("");
           bindNavClickHandlers(advancedNav);
         }
         loadSideR2Storage();
@@ -13828,7 +14223,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           </div>`);
         if (visibleCount < rows.length) {
           rows.splice(visibleCount, 0, `
-          <div class="tiny" data-nav-divider style="text-align:center;color:var(--muted,#94a3b8);padding:2px 0;">— ${visibleCount} tab phía trên hiện ở thanh bên · các tab phía dưới nằm trong menu icon cá nhân —</div>`);
+          <div class="tiny" data-nav-divider style="text-align:center;color:var(--muted,#94a3b8);padding:2px 0;">— ${visibleCount} tab phía trên hiện ở thanh bên · các tab phía dưới nằm trong dấu ☰ —</div>`);
         }
         list.innerHTML = rows.join("");
       }
@@ -13856,7 +14251,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         navCustomizePendingCount = null;
         renderNavCustomizeModal();
         $("#navCustomizeModal").classList.add("show");
-        if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
+        closeShellMenus();
       });
       $("#navVisibleCountSelect")?.addEventListener("change", (event) => {
         // Chỉ xem trước trong modal (divider chạy theo ngay) — giá trị chỉ
@@ -13909,11 +14304,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // The button now lives inside the profile dropdown — close the
         // dropdown before opening the modal (data-page buttons do the
         // same in their shared handler).
-        if ($("#profileDropdown")) $("#profileDropdown").style.display = "none";
+        closeShellMenus();
         await loadSettings().catch(showError);
         // Thanh tỉ lệ hiển thị luôn bắt đầu từ tỉ lệ đang dùng;
         // giá trị chờ của lần mở trước (chưa lưu) bị bỏ.
         window.__avsDisplayScale?.resetPending();
+        channelDraft = channelSites().map((site) => ({ ...site, link: prefGet(`channelLinks.${site.key}`, "") }));
+        drawChannelRows();
         $("#settingsModal").classList.add("show");
         renderDeviceRegistry();
       });
@@ -13955,6 +14352,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
       });
       $("#saveSettingsButton").addEventListener("click", async () => {
+        readChannelRows();
+        const noName = channelDraft.findIndex((site) => !site.name);
+        if (noName >= 0) { $$("#channelLinkRows > label")[noName].querySelector(".site-name").focus(); toast("Đặt tên cho nền tảng vừa thêm."); return; }
+        const links = $$("[data-channel-link]").map((input) => [input, readChannelLink(input.value)]), wrong = links.find(([, url]) => url === null);
+        if (wrong) { wrong[0].focus(); toast("Link kênh chưa đúng. Ví dụ: https://www.tiktok.com/@tenkenh"); return; }
         // Lưu cài đặt cũng đóng dấu client_saved_at (F1c) — cổng so sánh
         // newest-wins trong loadSettings chỉ áp cho phần ghi đè nav, các
         // mục theme/cỡ chữ vẫn áp như cũ nhưng cùng hưởng độ bền ghi.
@@ -13993,6 +14395,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // Tỉ lệ hiển thị chỉ áp dụng tại đây — sau khi lưu cài đặt
         // thành công. Lưu lỗi (PUT ném) thì tỉ lệ cũ giữ nguyên.
         window.__avsDisplayScale?.commit();
+        links.forEach(([input, url]) => { const key = `channelLinks.${input.dataset.channelLink}`; if (url !== prefGet(key, "")) prefSet(key, url || undefined); });
+        const order = channelDraft.map((site) => site.key);
+        if (order.join() !== channelSites().map((site) => site.key).join()) prefSet("channelOrder", order);
+        const extra = channelDraft.filter((site) => !CHANNEL_SITES.slice(0, 4).some((x) => x.key === site.key)).map(({ key, name }) => ({ key, name }));
+        if (JSON.stringify(extra) !== JSON.stringify(prefGet("channelExtra", []))) prefSet("channelExtra", extra);
+        loadChannels(true).catch(() => {});
         $("#settingsModal").classList.remove("show");
         await Promise.all([loadSettings(), loadStats()]);
         toast("Đã lưu cài đặt.");
@@ -15150,6 +15558,29 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       const jobSettingsUi = { open: new Set(), draft: {} };
       const SHORT_PART_LABEL = { illustrations: "🎨 Tranh cảnh", metadata: "🏷️ Tiêu đề + mô tả" };
       const PART_HINT = { voice: "Exe đọc bằng giọng minan, tạo ở màn Giọng đọc AI", illustrations: "Dàn nhân vật + tranh từng cảnh", metadata: "Tiêu đề + mô tả + hashtag" };
+      // Cùng danh sách với src/render/scene-transitions.ts. Trống = cắt thẳng.
+      const SCENE_TRANSITIONS = [["", "Không (cắt thẳng)"], ["mix", "Tự phối nhiều kiểu"], ["fade", "Mờ dần"], ["black", "Qua màn đen"], ["smooth", "Lướt mềm"], ["slide", "Trượt ngang"], ["zoom", "Phóng vào"], ["blur", "Nhòe ngang"], ["circle", "Mở vòng tròn"]];
+      const SCENE_TRANSITION_TIP = "Hiệu ứng nối giữa các cảnh khi app trên máy tính ghép video. Không làm đổi độ dài và voice. Video do agent ghép thì không áp dụng.";
+      const sceneTransitionOptions = (value) => SCENE_TRANSITIONS.map(([v, l]) => `<option value="${v}" ${v === (value || "") ? "selected" : ""}>${l}</option>`).join("");
+      /** Ô Chuyển cảnh nằm cạnh nút ghép/xuất: chọn là lưu ngay. */
+      async function saveSceneTransition(select, pid, done) {
+        select.disabled = true;
+        try {
+          const { project } = await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ sceneTransition: select.value }) });
+          [...state.projects, ...Object.values(productionUi).flatMap((ui) => ui.projects || [])].forEach((p) => { if (p.id === pid) p.parts_json = project.parts_json; });
+          if (state.activeProject?.id === pid) state.activeProject.parts_json = project.parts_json;
+          toast(done);
+        } catch (err) { showError(err); }
+        select.disabled = false;
+        syncExportTransition();
+      }
+      function syncExportTransition() {
+        const select = $("#exportTransition");
+        const project = state.projects.find((p) => p.id === ($("#exportProjectSelect")?.value || state.activeProjectId));
+        select.innerHTML = sceneTransitionOptions(project ? parseProjectParts(project).sceneTransition : "");
+        select.disabled = !project;
+      }
+      $("#exportTransition").addEventListener("change", (event) => saveSceneTransition(event.target, $("#exportProjectSelect")?.value || state.activeProjectId, "Đã lưu chuyển cảnh. Bấm Xuất video để áp dụng."));
       function jobSettingsHtml(kind, project, parts) {
         const pid = project.id;
         const aff = kind === "affiliate";
@@ -15824,12 +16255,136 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           paintChannelSnapshots();
         }));
       }
-      async function loadChannels(silent = false) {
-        fillNichePresets();
-        if (channelPlatform !== "tiktok") return;
-        loadTikTokStatus().catch(() => {});
+      // Nền tảng có sẵn logo. 4 cái đầu luôn hiện; còn lại thêm trong Cài đặt (channelExtra).
+      const CHANNEL_SITES = [
+        { key: "tiktok", name: "TikTok", hint: "https://www.tiktok.com/@tenkenh", color: "currentColor", path: "M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z" },
+        { key: "shopee", name: "Shopee", hint: "https://shopee.vn/tenshop", color: "#EE4D2D", path: "M15.9414 17.9633c.229-1.879-.981-3.077-4.1758-4.0969-1.548-.528-2.277-1.22-2.26-2.1719.065-1.056 1.048-1.825 2.352-1.85a5.2898 5.2898 0 0 1 2.8838.89c.116.072.197.06.263-.039.09-.145.315-.494.39-.62.051-.081.061-.187-.068-.281-.185-.1369-.704-.4149-.983-.5319a6.4697 6.4697 0 0 0-2.5118-.514c-1.909.008-3.4129 1.215-3.5389 2.826-.082 1.1629.494 2.1078 1.73 2.8278.262.152 1.6799.716 2.2438.892 1.774.552 2.695 1.5419 2.478 2.6969-.197 1.047-1.299 1.7239-2.818 1.7439-1.2039-.046-2.2878-.537-3.1278-1.19l-.141-.11c-.104-.08-.218-.075-.287.03-.05.077-.376.547-.458.67-.077.108-.035.168.045.234.35.293.817.613 1.134.775a6.7097 6.7097 0 0 0 2.8289.727 4.9048 4.9048 0 0 0 2.0759-.354c1.095-.465 1.8029-1.394 1.9449-2.554zM11.9986 1.4009c-2.068 0-3.7539 1.95-3.8329 4.3899h7.6657c-.08-2.44-1.765-4.3899-3.8328-4.3899zm7.8516 22.5981-.08.001-15.7843-.002c-1.074-.04-1.863-.91-1.971-1.991l-.01-.195L1.298 6.2858a.459.459 0 0 1 .45-.494h4.9748C6.8448 2.568 9.1607 0 11.9996 0c2.8388 0 5.1537 2.5689 5.2757 5.7898h4.9678a.459.459 0 0 1 .458.483l-.773 15.5883-.007.131c-.094 1.094-.979 1.9769-2.0709 2.0059z" },
+        { key: "facebook", name: "Facebook", hint: "https://www.facebook.com/tentrang", color: "#0866FF", path: "M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z" },
+        { key: "youtube", name: "YouTube", hint: "https://www.youtube.com/@tenkenh", color: "#FF0000", path: "M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" },
+        { key: "instagram", name: "Instagram", hint: "https://www.instagram.com/tenkenh", color: "#E4405F", path: "M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077" },
+        { key: "threads", name: "Threads", hint: "https://www.threads.net/@tenkenh", color: "currentColor", path: "M18.263 11.097c-.03-3.486-1.92-5.586-5.111-5.586-2.13 0-3.922.963-4.863 2.499l2.062 1.438c.535-.843 1.272-1.543 2.628-1.543 1.528 0 2.318.85 2.544 2.431a15 15 0 0 0-2.236-.173c-4.125 0-6.068 1.867-6.068 4.336s1.943 3.99 4.804 3.99c3.139 0 5.013-2.115 5.781-4.735.798.361 1.348 1.204 1.348 2.47 0 3.387-3.907 5.232-7.22 5.232-4.885 0-8.077-3.207-8.077-8.424 0-6.392 4.223-10.487 9.9-10.487 3.808 0 5.69 1.671 6.97 3.914l2.108-1.475C21.44 2.078 18.331 0 13.663 0 6.227 0 1.168 5.277 1.168 12.934c0 7 4.953 11.066 10.856 11.066 4.878 0 9.809-2.846 9.809-7.716 0-2.545-1.46-4.231-3.569-5.187m-6.33 4.855c-1.077 0-2.026-.512-2.026-1.453 0-1.483 1.822-1.934 3.606-1.934.678 0 1.34.045 1.927.173-.422 1.927-1.671 3.215-3.508 3.214Z" },
+        { key: "x", name: "X (Twitter)", hint: "https://x.com/tenkenh", color: "currentColor", path: "M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z" },
+        { key: "zalo", name: "Zalo", hint: "https://zalo.me/tentrang", color: "#0068FF", path: "M12.49 10.2722v-.4496h1.3467v6.3218h-.7704a.576.576 0 01-.5763-.5729l-.0006.0005a3.273 3.273 0 01-1.9372.6321c-1.8138 0-3.2844-1.4697-3.2844-3.2823 0-1.8125 1.4706-3.2822 3.2844-3.2822a3.273 3.273 0 011.9372.6321l.0006.0005zM6.9188 7.7896v.205c0 .3823-.051.6944-.2995 1.0605l-.03.0343c-.0542.0615-.1815.206-.2421.2843L2.024 14.8h4.8948v.7682a.5764.5764 0 01-.5767.5761H0v-.3622c0-.4436.1102-.6414.2495-.8476L4.8582 9.23H.1922V7.7896h6.7266zm8.5513 8.3548a.4805.4805 0 01-.4803-.4798v-7.875h1.4416v8.3548H15.47zM20.6934 9.6C22.52 9.6 24 11.0807 24 12.9044c0 1.8252-1.4801 3.306-3.3066 3.306-1.8264 0-3.3066-1.4808-3.3066-3.306 0-1.8237 1.4802-3.3044 3.3066-3.3044zm-10.1412 5.253c1.0675 0 1.9324-.8645 1.9324-1.9312 0-1.065-.865-1.9295-1.9324-1.9295s-1.9324.8644-1.9324 1.9295c0 1.0667.865 1.9312 1.9324 1.9312zm10.1412-.0033c1.0737 0 1.945-.8707 1.945-1.9453 0-1.073-.8713-1.9436-1.945-1.9436-1.0753 0-1.945.8706-1.945 1.9436 0 1.0746.8697 1.9453 1.945 1.9453z" },
+      ];
+      const CHANNEL_OTHER = { hint: "https://...", color: "currentColor", path: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.95a15.6 15.6 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.9 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.6 15.6 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z" };
+      const channelSite = (site) => ({ ...CHANNEL_OTHER, ...site, ...CHANNEL_SITES.find((x) => x.key === site.key) });
+      const channelSites = () => { // theo thứ tự người dùng kéo trong Cài đặt; cái chưa xếp nằm cuối
+        const order = prefGet("channelOrder", []), place = (site) => (order.indexOf(site.key) + 1) || order.length + 1;
+        return [...CHANNEL_SITES.slice(0, 4), ...prefGet("channelExtra", []).map(channelSite)].sort((a, b) => place(a) - place(b));
+      };
+      const channelLogo = (site) => `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="${site.color}" d="${site.path}"/></svg>`;
+      function drawChannelTabs() {
+        const sites = channelSites();
+        if (!sites.some((site) => site.key === channelPlatform)) channelPlatform = "tiktok"; // nền tảng vừa bị bỏ
+        const html = sites.map((site) => `<button type="button" title="Bấm đúp để mở kênh" data-platform="${escapeHtml(site.key)}">${channelLogo(site)}${escapeHtml(site.name)}</button>`).join("");
+        const box = $("#channelPlatformPicker");
+        if (box.drawn !== html) { box.drawn = html; box.innerHTML = html; } // không đổi thì giữ nút cũ, kẻo hụt bấm đúp
+        box.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.platform === channelPlatform));
+        // API chỉ có ở TikTok; nền tảng khác đọc tên, ảnh, số theo dõi từ link.
+        $("#tiktokApiPanel").style.display = channelPlatform === "tiktok" ? "" : "none";
+      }
+      /* Danh sách đang sửa trong Cài đặt; chỉ áp dụng khi bấm Lưu cài đặt. */
+      let channelDraft = [];
+      function readChannelRows() {
+        channelDraft = $$("#channelLinkRows > label").map((row) => { // thứ tự trên màn là thứ tự tag
+          const input = row.querySelector("[data-channel-link]"), name = row.querySelector(".site-name");
+          const site = channelDraft.find((x) => x.key === input.dataset.channelLink);
+          return { ...site, link: input.value, ...(name ? { name: name.value.trim() } : {}) };
+        });
+      }
+      function drawChannelRows() {
+        $("#channelLinkRows").innerHTML = channelDraft.map((site) => `<label><button class="drag-grip" type="button" data-grip title="Kéo để đổi vị trí tag (hoặc bấm phím mũi tên)" aria-label="Đổi vị trí ${escapeHtml(site.name)}">⠿</button>${site.key.startsWith("khac-") ? `${channelLogo(site)}<input class="site-name" type="text" maxlength="20" aria-label="Tên nền tảng" placeholder="Tên nền tảng" value="${escapeHtml(site.name)}">` : `<span>${channelLogo(site)}${escapeHtml(site.name)}</span>`}<input type="text" inputmode="url" data-channel-link="${escapeHtml(site.key)}" placeholder="${site.hint}" value="${escapeHtml(site.link || "")}">${CHANNEL_SITES.slice(0, 4).some((x) => x.key === site.key) ? "" : `<button class="btn" type="button" data-site-remove="${escapeHtml(site.key)}" title="Bỏ nền tảng này" aria-label="Bỏ nền tảng này">✕</button>`}</label>`).join("");
+        $("#channelSiteAdd").innerHTML = '<option value="">+ Thêm nền tảng</option>' + CHANNEL_SITES.filter((site) => !channelDraft.some((x) => x.key === site.key)).map((site) => `<option value="${site.key}">${site.name}</option>`).join("") + '<option value="khac">Khác (tự đặt tên)</option>';
+      }
+
+      // Link kênh: đặt trong Cài đặt, lưu theo tài khoản, mở trên trình duyệt.
+      const channelUrl = () => prefGet(`channelLinks.${channelPlatform}`, "");
+      const channelName = () => escapeHtml(channelSites().find((site) => site.key === channelPlatform)?.name || "");
+      /** Bấm đúp tên nền tảng: hỏi trước, đồng ý mới mở. Chưa có link thì hỏi sang Cài đặt. */
+      function askOpenChannel() {
+        const url = channelUrl(), box = $("#channelOpenDialog");
+        $("#channelOpenText").innerHTML = url
+          ? `<strong>Mở kênh ${channelName()}?</strong>`
+          : `<strong>Chưa gắn link kênh ${channelName()}.</strong><br><span class="tiny">Mở Cài đặt để dán link?</span>`;
+        box.querySelector('[data-ask="yes"]').textContent = url ? "Mở kênh" : "Mở Cài đặt";
+        if (!box.open) box.showModal();
+      }
+      function openChannelLink() {
+        if (channelUrl()) window.open(channelUrl(), "trinh-duyet");
+        else editChannelLink();
+      }
+      function editChannelLink() {
+        $("#settingsButton").click();
+        const wait = setInterval(() => { // chờ Cài đặt tải xong và hiện ra
+          const input = $(`[data-channel-link="${channelPlatform}"]`);
+          if (!input || !$("#settingsModal").classList.contains("show")) return;
+          clearInterval(wait);
+          input.scrollIntoView({ block: "center" });
+          input.focus();
+        }, 100);
+        setTimeout(() => clearInterval(wait), 10000);
+      }
+      /** Link người dùng gõ thành link đầy đủ; "" khi để trống, null khi sai. */
+      function readChannelLink(value) {
+        const text = value.trim();
+        if (!text) return "";
         try {
-          const data = await api("/api/channels/snapshots?platform=tiktok");
+          const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+          return /^https?:$/.test(url.protocol) && url.hostname.includes(".") ? url.href : null;
+        } catch { return null; }
+      }
+
+      /** Ô "Thông tin kênh" của nền tảng đang xem. fresh = đọc lại từ link, bỏ bản nhớ tạm. */
+      async function loadChannelProfile(turn, latest, fresh) {
+        const box = $("#channelProfile"), platform = channelPlatform, link = channelUrl(), key = `${platform} ${link}`;
+        const site = channelSites().find((x) => x.key === platform);
+        if (box.dataset.key !== key) { box.dataset.key = key; box.innerHTML = '<div class="empty">Đang đọc thông tin kênh…</div>'; }
+        const data = await api(`/api/channels/profile?platform=${encodeURIComponent(platform)}&link=${encodeURIComponent(link)}${fresh ? "&fresh=1" : ""}`).catch(() => ({ reason: "Không đọc được thông tin kênh" }));
+        if (turn !== channelLoad) return;
+        const p = data.profile || {}, path = link ? decodeURI(new URL(link).pathname).split("/").find((x) => x.startsWith("@")) : "";
+        const name = p.name || latest?.channel_name || "", handle = p.handle || path || "";
+        // Chưa có mốc nào thì 4 ô trên lấy tạm số đọc từ link.
+        if (!latest && p.followers) {
+          $("#channelFollowers").textContent = p.followers;
+          $("#channelFollowersAt").textContent = "Đọc từ link kênh";
+          if (p.posts) $("#channelVideoCount").textContent = p.posts;
+        }
+        const note = data.reason ? `${data.reason}.`
+          : platform === "tiktok" ? (p.name ? "" : "Kết nối TikTok trong nút Thao tác để hiện tên và ảnh kênh.")
+          : !link ? "Gắn link để app tự lấy tên, ảnh và số theo dõi của kênh."
+          : data.unsupported ? `${site.name} không cho app đọc thông tin từ link. Tên kênh lấy từ lần nhập tay gần nhất.` : "";
+        const [tone, stateText] = p.name ? ["on", platform === "tiktok" ? "Đã kết nối API" : "Đọc từ link"]
+          : platform === "tiktok" ? ["", "Chưa kết nối"] : !link ? ["", "Chưa gắn link"] : data.unsupported ? ["on", "Đã gắn link"] : ["bad", "Chưa đọc được"];
+        // Có mốc thì hiện mức tăng 7 ngày; chưa có thì hiện số đọc từ link.
+        const snaps = channelSnapshotUi.items, week = Date.now() - 7 * 86400_000;
+        const before = snaps.find((x) => Date.parse(x.created_at) <= week) || snaps.at(-1);
+        const grow = (key) => {
+          if (!latest || latest[key] == null || before[key] == null) return ["-", ""];
+          const n = latest[key] - before[key];
+          return [`${n > 0 ? "+" : n < 0 ? "−" : ""}${fmtNum(Math.abs(n))}`, n > 0 ? "up" : n < 0 ? "down" : ""];
+        };
+        const tiles = latest ? [["Follow 7 ngày", ...grow("followers")], ["View 7 ngày", ...grow("total_views")], ["Like 7 ngày", ...grow("total_likes")]]
+          : [["Theo dõi", p.followers, ""], ["Bài đăng", p.posts, ""]].filter(([, value]) => value);
+        const facts = [["Nền tảng", site.name], ["Tài khoản", handle], ["Giới thiệu", p.bio], ["Số mốc đã ghi", snaps.length ? fmtNum(snaps.length) : ""], ["Cập nhật lúc", p.at ? fmtWhen(p.at) : ""]];
+        box.style.setProperty("--site", site.color === "currentColor" ? "var(--accent, #7c3aed)" : site.color);
+        box.innerHTML = `<div class="channel-cover">${channelLogo(site)}</div>
+          <div class="channel-id"><span class="avatar">${p.avatar ? `<img alt="Ảnh kênh" src="${escapeHtml(p.avatar)}"><i>${channelLogo(site)}</i>` : `<span>${channelLogo(site)}</span>`}</span>
+            <div class="channel-id-text"><strong>${escapeHtml(name || `Kênh ${site.name}`)}</strong><span class="muted">${escapeHtml(handle || site.name)}</span></div><span class="channel-state ${tone}">${stateText}</span></div>
+          ${tiles.length ? `<div class="channel-tiles" style="grid-template-columns:repeat(${tiles.length},minmax(0,1fr));">${tiles.map(([label, value, cls]) => `<div><b class="${cls}">${escapeHtml(String(value))}</b><span>${label}</span></div>`).join("")}</div>` : ""}
+          <dl class="channel-facts">${facts.filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(String(value))}</dd></div>`).join("")}</dl>
+          ${note ? `<p class="channel-note">${escapeHtml(note)}</p>` : ""}${!link && platform !== "tiktok" ? '<button class="btn primary" type="button" data-add-link style="margin:0 18px 18px;">Gắn link kênh</button>' : ""}`;
+        box.querySelector("[data-add-link]")?.addEventListener("click", editChannelLink);
+      }
+      let channelLoad = 0;
+      async function loadChannels(silent = false, fresh = false) {
+        const turn = ++channelLoad;
+        fillNichePresets();
+        drawChannelTabs();
+        const platform = channelPlatform, isTiktok = platform === "tiktok";
+        if (isTiktok) loadTikTokStatus().catch(() => {});
+        try {
+          const data = await api(`/api/channels/snapshots?platform=${platform}`);
+          if (turn !== channelLoad) return; // đã có lượt tải mới hơn (đổi nền tảng, vừa lưu mốc)
           const snaps = data.snapshots || [];
           const latest = snaps[0];
           $("#channelFollowers").textContent = latest ? fmtNum(latest.followers) : "-";
@@ -15840,8 +16395,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (latest && !$("#channelNameInput").value) $("#channelNameInput").value = latest.channel_name || "";
           channelSnapshotUi.items = snaps;
           paintChannelSnapshots();
+          loadChannelProfile(turn, latest, fresh).catch(() => {});
+          if (!isTiktok) { $("#channelReloadStatus").style.display = "none"; return; }
           // Trạng thái yêu cầu Reload đang chờ + thông báo quá hạn (mẫu chốt Mục 1).
           const reqData = await api("/api/claude-requests?kind=channel_reload");
+          if (turn !== channelLoad) return;
           const pendingReq = (reqData.requests || []).find((r) => r.status === "pending");
           const statusBox = $("#channelReloadStatus");
           if (pendingReq) {
@@ -16062,6 +16620,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const summary = finalNote || `Đã duyệt ${count("done")}/${total} ${name}${reviewing ? ` · <strong>${reviewing} đang chờ bạn</strong>` : ""}${count("doing") ? ` · ${count("doing")} ${mode.maker === "me" ? "chờ bạn tải lên" : `${escapeHtml(agentName(mode.maker))} đang làm`}` : ""}`;
         const open = plan.status === "frames" || plan.status === "clips";
         const actions = [
+          `<label class="clip-transition" title="${SCENE_TRANSITION_TIP}">🔀 Chuyển cảnh <select data-scene-transition="${pid}" data-joined="${["final", "error"].includes(plan.status) ? 1 : ""}" ${plan.status === "assembling" ? "disabled" : ""}>${sceneTransitionOptions(parts.sceneTransition)}</select></label>`,
           reviewing > 1 ? `<button class="btn primary" type="button" data-clip-approve="all" data-slot="${slot}" data-project="${pid}">✅ Duyệt cả ${reviewing} ${name} đang chờ</button>` : "",
           open && mode.maker !== "me" && (count("doing") || count("error")) ? `<button class="btn" type="button" data-clip-plan="resend" data-project="${pid}" title="Gửi lại lệnh cho phần chưa nộp">↻ Giao lại phần chưa nộp</button>` : "",
           ["error", "final", "ready"].includes(plan.status) && plan.items.every((i) => i.clip.status === "done") ? `<button class="btn" type="button" data-clip-plan="assemble" data-project="${pid}">🎬 Ghép lại</button>` : "",
@@ -16124,6 +16683,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         };
         on("[data-clip-maker]", "change", (el) => saveMode(el.dataset.clipMaker));
         on("[data-clip-setting]", "change", (el) => saveMode(el.dataset.clipSetting));
+        on("[data-scene-transition]", "change", (el) => saveSceneTransition(el, el.dataset.sceneTransition, el.dataset.joined ? "Đã lưu chuyển cảnh. Bấm Ghép lại để áp dụng." : "Đã lưu chuyển cảnh. App sẽ dùng khi ghép video."));
         on("[data-clip-plan]", "click", (btn) => {
           const action = btn.dataset.clipPlan;
           if (action === "start" && btn.dataset.hasPlan && !confirm("Chia lại từ đầu? Các khung hình và clip đã duyệt của dự án này phải làm lại.")) return;
@@ -17097,16 +17657,81 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         } catch (err) { showError(err); }
       });
       $("#refreshRequestHistoryButton")?.addEventListener("click", () => { loadRequestHistory({ force: true }).catch(() => {}); });
-      $("#channelPlatformPicker")?.querySelectorAll("[data-platform]").forEach((btn) => btn.addEventListener("click", () => {
-        channelPlatform = btn.dataset.platform;
-        $("#channelPlatformPicker").querySelectorAll("[data-platform]").forEach((b) => b.classList.toggle("active", b === btn));
-        const isTiktok = channelPlatform === "tiktok";
-        $("#channelMainPanel").style.display = isTiktok ? "" : "none";
-        $("#channelClosedPanel").style.display = isTiktok ? "none" : "";
-        $("#channelReloadButton").style.display = isTiktok ? "" : "none";
-        if (isTiktok) loadChannels().catch(showError);
-      }));
+      $("#channelOpenDialog").addEventListener("click", (e) => {
+        const answer = e.target.dataset.ask || (e.target === e.currentTarget ? "no" : ""); // bấm ra ngoài = hủy
+        if (!answer) return;
+        e.currentTarget.close();
+        if (answer === "yes") openChannelLink();
+      });
+      $("#channelPlatformPicker").addEventListener("dblclick", (e) => { if (e.target.closest("[data-platform]")) askOpenChannel(); });
+      $("#channelPlatformPicker").addEventListener("click", (e) => {
+        const key = e.target.closest("[data-platform]")?.dataset.platform;
+        if (!key || key === channelPlatform) return;
+        channelPlatform = key;
+        $$("#channelPlatformPicker [data-platform]").forEach((b) => b.classList.toggle("active", b.dataset.platform === key));
+        $$("#channelManualDialog input").forEach((input) => { input.value = ""; });
+        channelSnapshotUi.page = 1;
+        loadChannels().catch(showError);
+      });
+      $("#channelSiteAdd").addEventListener("change", (e) => {
+        const key = e.target.value;
+        if (!key) return;
+        readChannelRows();
+        channelDraft.push(channelSite(key === "khac" ? { key: `khac-${Date.now().toString(36)}`, name: "" } : { key }));
+        drawChannelRows();
+        $$("#channelLinkRows > label").at(-1).querySelector("input").focus();
+      });
+      // Kéo ⠿ để đổi vị trí tag: hàng chạy theo con trỏ, dùng được cả chuột lẫn ngón tay.
+      $("#channelLinkRows").addEventListener("pointerdown", (e) => {
+        const row = e.target.closest("[data-grip]")?.parentElement;
+        if (!row || e.button) return;
+        e.preventDefault();
+        row.classList.add("dragging");
+        const move = (ev) => {
+          const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#channelLinkRows > label");
+          if (!over || over === row) return;
+          over[row.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING ? "after" : "before"](row);
+        };
+        const stop = () => {
+          row.classList.remove("dragging");
+          for (const [name, fn] of [["pointermove", move], ["pointerup", stop], ["pointercancel", stop]]) document.removeEventListener(name, fn);
+        };
+        for (const [name, fn] of [["pointermove", move], ["pointerup", stop], ["pointercancel", stop]]) document.addEventListener(name, fn);
+      });
+      $("#channelLinkRows").addEventListener("keydown", (e) => {
+        const row = e.target.closest("[data-grip]")?.parentElement;
+        const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+        if (!row || !step) return;
+        e.preventDefault();
+        if (step < 0) row.previousElementSibling?.before(row); else row.nextElementSibling?.after(row);
+        e.target.focus();
+      });
+      $("#channelLinkRows").addEventListener("click", (e) => {
+        if (e.target.closest("[data-grip]")) e.preventDefault(); // nằm trong nhãn: đừng nhảy vào ô link
+        const button = e.target.closest("[data-site-remove]");
+        if (!button) return;
+        e.preventDefault();
+        readChannelRows();
+        channelDraft = channelDraft.filter((site) => site.key !== button.dataset.siteRemove);
+        drawChannelRows();
+      });
+      const channelMenu = (open) => { $("#channelActionsMenu").hidden = !open; $("#channelActionsButton").setAttribute("aria-expanded", String(open)); };
+      $("#channelActionsButton").addEventListener("click", () => channelMenu($("#channelActionsMenu").hidden));
+      document.addEventListener("click", (e) => { if (!e.target.closest(".action-menu") || e.target.closest('[role="menuitem"]')) channelMenu(false); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") channelMenu(false); });
+      $("#channelEditLinkButton").addEventListener("click", editChannelLink);
+      $("#channelManualButton").addEventListener("click", () => {
+        $("#channelManualTitle").textContent = `Nhập số liệu ${channelSites().find((site) => site.key === channelPlatform).name}`;
+        $("#channelManualDialog").showModal();
+      });
+      $("#channelManualClose").addEventListener("click", () => $("#channelManualDialog").close());
       $("#channelReloadButton")?.addEventListener("click", async () => {
+        if (channelPlatform !== "tiktok") { // đọc lại từ link
+          const button = $("#channelReloadButton");
+          button.disabled = true;
+          try { await loadChannels(false, true); } finally { button.disabled = false; }
+          return;
+        }
         try {
           await createClaudeRequest("channel_reload", { platform: "tiktok" });
           toast("Đã ghi yêu cầu Reload data — Muse sẽ đọc số qua Chrome của bạn.");
@@ -17140,7 +17765,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const num = (sel) => { const v = $(sel)?.value; return v === "" || v == null ? undefined : Number(v); };
         try {
           await api("/api/channels/snapshots", { method: "POST", body: JSON.stringify({
-            platform: "tiktok",
+            platform: channelPlatform,
             channelName: $("#channelNameInput")?.value.trim() || "",
             followers: num("#channelFollowersInput"),
             videoCount: num("#channelVideoCountInput"),
@@ -17148,6 +17773,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             totalViews: num("#channelTotalViewsInput"),
           }) });
           toast("Đã lưu mốc số liệu (nguồn: Nhập tay).");
+          $("#channelManualDialog").close();
+          $$('#channelManualDialog input[type="number"]').forEach((input) => { input.value = ""; });
           await loadChannels();
         } catch (err) { showError(err); }
       });
@@ -18019,6 +18646,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       $$(".lib-tab[data-lib-tab]").forEach((tab) => tab.addEventListener("click", () => {
         $$(".lib-tab[data-lib-tab]").forEach((t) => t.classList.toggle("active", t === tab));
         $$("[data-lib-page]").forEach((page) => { page.style.display = page.dataset.libPage === tab.dataset.libTab ? "" : "none"; });
+        // Đang cuộn ở dưới mà đổi thẻ thì xem từ đầu thẻ mới (điện thoại cuộn ở khung ngoài).
+        const page = $("#sidePageLibrary"), side = page.closest(".editor-side");
+        page.scrollTop = 0;
+        side.scrollTop = Math.min(side.scrollTop, page.offsetTop);
       }));
       $$("[data-lib-page]").forEach((page) => { if (page.dataset.libPage !== "media") page.style.display = "none"; });
       let transitionAllBusy = false;
@@ -18030,9 +18661,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!boundaries.size) return toast("Chưa có điểm nối nào — cần ít nhất 2 clip video liên tiếp trên timeline.");
         const transitionTrack = state.timelineTracks.find((t) => t.track_type === "transition") || (await ensureTransitionTrack());
         if (!transitionTrack) return toast("Chưa có track Transition.");
-        pushUndoSnapshot();
         transitionAllBusy = true;
-        try {
+        await inTransitionTurn(async () => { try {
+          pushUndoSnapshot();
           const label = TRANSITION_LABELS[preset] || "Fade";
           const long = Number(document.getElementById("transitionSeconds")?.value) || 0.5;
           // One transition per cut: the new one takes the place of the old.
@@ -18045,7 +18676,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           }
           renderTimelineV3($("#timelineV3Root"));
           toast(`Đã chèn ${boundaries.size} chuyển cảnh ${label} tại mọi điểm nối.`);
-        } catch (error) { showError(error); } finally { transitionAllBusy = false; }
+        } catch (error) { showError(error); } finally { transitionAllBusy = false; } });
       });
       const COLOR_PRESETS = { chuan: [100, 100, 100, 0], am: [108, 104, 112, 25], lanh: [100, 102, 105, -25], ruc: [106, 112, 135, 5], codien: [104, 96, 88, 18], dentrang: [100, 108, 0, 0] };
       $$("#clipColorPresets button").forEach((btn) => btn.addEventListener("click", () => {
@@ -19212,7 +19843,14 @@ A believable, high-retention product advertisement shot that can be edited direc
         }
         return [...out].sort((a, b) => a - b);
       }
-      async function createTransitionAt(atTime, type, dur) {
+      // Chèn chuyển cảnh lần lượt: bấm nhanh hai lần không tạo hai cái trên cùng điểm nối.
+      var transitionTurn = Promise.resolve();
+      function inTransitionTurn(work) {
+        transitionTurn = transitionTurn.then(work, work);
+        return transitionTurn;
+      }
+      const createTransitionAt = (...args) => inTransitionTurn(() => insertTransitionAt(...args));
+      async function insertTransitionAt(atTime, type, dur) {
         if (!state.activeProjectId && !(await ensureActiveProject())) return;
         const track = (state.timelineTracks || []).find((t) => t.track_type === "transition") || (await ensureTransitionTrack());
         if (!track) return toast("Chưa có track Transition.");
@@ -19393,7 +20031,7 @@ A believable, high-retention product advertisement shot that can be edited direc
       });
 
     </script>
-    <script src="assets/timeline-more.js?v=1"></script>
-    <script src="assets/timeline-panels.js?v=4"></script>
+    <script src="assets/timeline-more.js?v=2"></script>
+    <script src="assets/timeline-panels.js?v=5"></script>
   </body>
 </html>

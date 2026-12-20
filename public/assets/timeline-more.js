@@ -581,11 +581,62 @@
   }, true);
 
   /** Adds its groups to the inspector; called while that is being built. */
-  function groups(box) {
-    return box("◆ Điểm chuyển động (keyframe)", POINTS, "clipPointGroup", "video overlay text") + box("〰 Đường cong tốc độ", CURVE, "clipCurveGroup", "video overlay") + box("🥁 Nhịp nhạc", BEAT, "clipBeatGroup", "music voice sfx");
+  // ---------- steadying a shaky video ----------
+  // The app makes a steadied copy of the file; the preview then plays that copy.
+  const STAB = `<select data-fx="stab" data-def="" aria-label="Mức chống rung"><option value="">Không</option><option value="1">Nhẹ</option><option value="2">Vừa</option><option value="3">Mạnh</option></select><p class="tiny" id="clipStabNote" style="margin:0;"></p>`;
+  const steady = new Map();
+  const steadyKey = (clip) => { const level = Number(Fx.extra(clip).stab) || 0; return level && clip.source_asset_id ? `${clip.source_asset_id}-${level}` : ""; };
+  async function makeSteady(key, projectId) {
+    const rec = { status: "doing", progress: 0 }, cut = key.lastIndexOf("-"), ask = { assetId: key.slice(0, cut), level: Number(key.slice(cut + 1)) };
+    steady.set(key, rec);
+    for (let start = true, lost = 0; rec.status === "doing"; start = false) {
+      try {
+        Object.assign(rec, await api(`/api/projects/${projectId}/stabilize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...ask, start }) }));
+        lost = 0;
+      } catch (error) { if (++lost > 4) Object.assign(rec, { status: "error", note: error?.message || "Không hỏi được app." }); }
+      stabNote();
+      if (rec.status === "doing") await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (rec.status === "done") renderProgramPreviewAtPlayhead();
   }
-  function bind() { bindPoints($one("#clipPointGroup")); bindCurve($one("#clipCurveGroup")); bindBeats($one("#clipBeatGroup")); }
-  const refresh = () => { drawPoints(); drawCurve(); drawBeats(); };
+  /** Address of the steadied copy for the preview; "" while there is none. */
+  function steadyUrl(clip) {
+    const key = steadyKey(clip), rec = steady.get(key);
+    if (!key) return "";
+    if (rec) return rec.status === "done" ? fileUrl(rec.path) : "";
+    // A level that is only being tried in the panel starts once it is applied.
+    const saved = fresh(clip.id);
+    if (saved && steadyKey(saved) === key) void makeSteady(key, saved.project_id || state.activeProjectId);
+    return "";
+  }
+  /** Pictures do not shake: the group is for videos only. */
+  function hideForStill() {
+    const clip = selectedClip(), group = $one("#clipStabGroup");
+    if (clip && group && state.assets.find((a) => a.id === clip.source_asset_id)?.type !== "video") group.style.display = "none";
+  }
+  function stabNote() {
+    const note = $one("#clipStabNote"), clip = selectedClip(), pick = $one('[data-fx="stab"]')?.value;
+    if (!note || !clip) return;
+    const rec = pick ? steady.get(`${clip.source_asset_id}-${pick}`) : null;
+    note.textContent = !pick ? "Dùng cho video quay tay bị rung. Hình được phóng nhẹ để che viền."
+      : !rec ? "Bấm Áp dụng để app bắt đầu chống rung."
+      : rec.status === "doing" ? `⏳ Đang chống rung ${rec.progress || 0}%. Bạn cứ làm việc khác.`
+      : rec.status === "done" ? "✅ Đã chống rung, khung xem đang phát bản này." : `⚠️ ${rec.note}`;
+  }
+  function bindStab(group) {
+    $one("select", group).addEventListener("change", (e) => {
+      const clip = selectedClip(), key = clip && `${clip.source_asset_id}-${e.target.value}`;
+      if (key && steady.get(key)?.status === "error") steady.delete(key);
+      stabNote();
+    });
+  }
+  function groups(box) {
+    return box("🎥 Chống rung", STAB, "clipStabGroup", "video overlay") + box("◆ Điểm chuyển động (keyframe)", POINTS, "clipPointGroup", "video overlay text") + box("〰 Đường cong tốc độ", CURVE, "clipCurveGroup", "video overlay") + box("🥁 Nhịp nhạc", BEAT, "clipBeatGroup", "music voice sfx");
+  }
+  function bind() { bindStab($one("#clipStabGroup")); bindPoints($one("#clipPointGroup")); bindCurve($one("#clipCurveGroup")); bindBeats($one("#clipBeatGroup")); }
+  const refresh = () => {
+    drawPoints(); drawCurve(); drawBeats(); stabNote();
+  };
   function buildLibrary() {
     const stickers = $one("#builtinStickerGrid"), sounds = $one("#builtinSfxList"), music = $one("#builtinMusicList"), combos = $one("#libTextCombos");
     if (stickers) { buildStickers(stickers); addSearch(stickers, "sticker"); }
@@ -594,5 +645,5 @@
     if (combos) buildCombos(combos);
     addSearch($one("#libTransitions"), "chuyển cảnh"); addSearch($one("#libEffects"), "hiệu ứng"); addSearch($one("#libFilters"), "bộ lọc");
   }
-  globalThis.EditMore = { groups, bind, refresh, drawPoints, buildLibrary, textPicture, clipMarks, moveToPoint, cutFields, resizeFields, shiftKeys, allBeats, beatTimes, findBeats, STICKERS, SFX, MUSIC, COMBOS };
+  globalThis.EditMore = { steadyUrl, hideForStill, groups, bind, refresh, drawPoints, buildLibrary, textPicture, clipMarks, moveToPoint, cutFields, resizeFields, shiftKeys, allBeats, beatTimes, findBeats, STICKERS, SFX, MUSIC, COMBOS };
 })();

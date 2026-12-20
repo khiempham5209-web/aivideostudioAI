@@ -45,7 +45,8 @@ function clampSpeed(speed: number): number {
 }
 
 export interface ResolveAssetPath {
-  (asset: AssetRecord): Promise<string>;
+  /** With a clip: the file for its picture, which may be a steadied copy. */
+  (asset: AssetRecord, clip?: TimelineClipRecord): Promise<string>;
 }
 
 export interface TimelineRenderResult {
@@ -196,7 +197,7 @@ async function renderVisualComposite(
   for (const clip of visualClips) {
     const asset = clip.source_asset_id ? getAsset(clip.source_asset_id) : undefined;
     if (!asset || (asset.type !== "video" && asset.type !== "image")) continue;
-    const localPath = resolve(await resolveAssetPath(asset));
+    const localPath = resolve(await resolveAssetPath(asset, clip));
     const idx = inputIdx++;
     const isGif = asset.type === "image" && localPath.toLowerCase().endsWith(".gif");
     if (isGif) ffArgs.push("-ignore_loop", "0", "-i", localPath);

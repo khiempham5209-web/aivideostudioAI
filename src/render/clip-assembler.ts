@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FFMPEG_BIN, FFPROBE_BIN } from "../utils/binaries.js";
 import type { MediaInfo } from "../clip-plan.js";
+import { transitionFilter, transitionFrames, transitionInto } from "./scene-transitions.js";
 
 const FPS = 30;
 const SIZES: Record<string, [number, number]> = { "9:16": [1080, 1920], "16:9": [1920, 1080], "1:1": [1080, 1080] };
@@ -44,7 +45,9 @@ export async function probeMedia(file: string): Promise<(MediaInfo & { hasAudio:
  *  slot is played a little faster/slower; a much longer one is trimmed.
  *  Clip sound stays as quiet ambience, music (optional) is looped lower. */
 export async function assembleClips(options: {
-  clips: Array<{ file: string; start: number; end: number }>;
+  /** continues: same shot as the clip before, so it is always cut straight. */
+  clips: Array<{ file: string; start: number; end: number; continues?: boolean }>;
+  transition?: string;
   voiceFile: string;
   musicFile?: string | null;
   aspect: string;
@@ -55,22 +58,29 @@ export async function assembleClips(options: {
   const [w, h] = SIZES[options.aspect] ?? SIZES["9:16"];
   await mkdir(workDir, { recursive: true });
   const names: string[] = [];
+  const sceneFrames = clips.map((c) => Math.round(c.end * FPS) - Math.round(c.start * FPS));
+  const into = clips.map((c, i) => (c.continues ? "" : transitionInto(options.transition ?? "", i)));
   for (const [i, clip] of clips.entries()) {
     const media = await probeMedia(clip.file);
     if (!media) throw new Error(`Không đọc được clip ${i + 1}`);
     // Frame counts come from absolute times so rounding never adds up.
-    const frames = Math.round(clip.end * FPS) - Math.round(clip.start * FPS);
+    const frames = sceneFrames[i];
     const target = frames / FPS;
     const ratio = (media.durationSec || target) / target;
     const speed = ratio > 1.25 ? 1 : Math.max(0.85, ratio);
     const name = `clip-${i + 1}.mkv`;
+    // The frames after this clip's slot, to lie over the start of the next one.
+    const after = into[i + 1] ? transitionFrames(sceneFrames[i + 1]) : 0;
+    const before = into[i] ? transitionFrames(frames) : 0;
+    const tail = (n: number) => join(workDir, `tail-${n}.mkv`);
     await run(FFMPEG_BIN, [
-      "-y", "-i", clip.file, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+      "-y", "-i", clip.file, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", ...(before ? ["-i", tail(i - 1)] : []),
       "-filter_complex",
-      `[0:v:0]setpts=(PTS-STARTPTS)/${speed.toFixed(5)},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=${Math.ceil(target)}[v];`
+      `[0:v:0]setpts=(PTS-STARTPTS)/${speed.toFixed(5)},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=${Math.ceil(target) + 1}${after ? `,split[va][vb];[vb]trim=start_frame=${frames}:end_frame=${frames + after},setpts=PTS-STARTPTS[tail];[va]null` : ""}${before ? `[vm];${transitionFilter(into[i], "[2:v]", "[vm]", before, FPS, "[v]")}` : "[v]"};`
       + (media.hasAudio ? `[0:a:0]asetpts=PTS-STARTPTS,atempo=${speed.toFixed(5)},aresample=48000,aformat=channel_layouts=stereo,apad[a]` : "[1:a]anull[a]"),
       "-map", "[v]", "-map", "[a]", "-frames:v", String(frames), "-t", target.toFixed(5),
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", join(workDir, name),
+      ...(after ? ["-map", "[tail]", "-frames:v", String(after), "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", tail(i)] : []),
     ]);
     names.push(name);
   }

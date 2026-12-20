@@ -9,7 +9,7 @@ export interface MotionPart { kind: "win" | "loop"; a: number; b: number; sec: n
 export interface ColorStage { m: number[]; tables: number[][] }
 export interface ClipLook { stages: ColorStage[]; vig: number; grain: number; split: number; pixel: number; blur: number; sharp: number; glow: number; scan: number; bars: number; mirror: "" | "h" | "v" | "hv" }
 export interface PairedTransition { id: string; type: { id: string; cover?: string; m?: unknown; rim?: unknown }; at: number; a: TimelineClipRecord | null; b: TimelineClipRecord | null; d: number }
-export interface ClipExtra { fitCover?: number; sound?: number | string; crop?: { l?: number; t?: number; r?: number; b?: number }; mask?: { id?: string; s?: number; f?: number; inv?: number }; key?: { c?: string; s?: number; b?: number } }
+export interface ClipExtra { fitCover?: number; stab?: number; sound?: number | string; crop?: { l?: number; t?: number; r?: number; b?: number }; mask?: { id?: string; s?: number; f?: number; inv?: number }; key?: { c?: string; s?: number; b?: number } }
 export type PathStep = ["m" | "l" | "b", ...number[]];
 export interface Flyer { p: string; a: number; b: number; x0: number; x1: number; y0: number; y1: number; s0: number; s1: number; ar: number; r0: number; r1: number; c: string; o: number; fi: number; fo: number; bl: number }
 export interface TextLook {

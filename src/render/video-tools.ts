@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { getDurationSec } from "../assets/audio-tools.js";
 import { FFMPEG_BIN } from "../utils/binaries.js";
+import { transitionFilter, transitionFrames, transitionInto } from "./scene-transitions.js";
 
 function run(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -225,6 +226,47 @@ export async function concatVideos(clipPaths: string[], outPath: string): Promis
       .join("\n");
     await writeFile(listFile, body, "utf8");
     await run(FFMPEG_BIN, ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outPath]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Seconds each scene must be drawn past its own end for the transition into
+ *  the next one; `into` is the index of that next scene. */
+export function transitionTailSec(setting: string, into: number, nextSec: number, fps: number): number {
+  return transitionInto(setting, into) ? transitionFrames(Math.floor(nextSec * fps)) / fps : 0;
+}
+
+/**
+ * Joins scenes with a transition at every cut. `clipPaths[i]` runs on past
+ * `sceneSec[i]` (see transitionTailSec). Every scene is encoded again at its
+ * exact place in frames, with the end of the scene before fading out on top, so
+ * the total is as long as the scenes add up to. Finished pieces are then
+ * joined without another encode.
+ */
+export async function concatWithTransitions(
+  clipPaths: string[], sceneSec: number[], setting: string, outPath: string, fps = 30, onScene?: (done: number, total: number) => void,
+): Promise<void> {
+  const marks = sceneSec.reduce<number[]>((list, sec) => [...list, list[list.length - 1] + sec], [0]).map((sec) => Math.round(sec * fps));
+  const tmp = await mkdtemp(join(tmpdir(), "vtrans-"));
+  try {
+    const pieces = clipPaths.map((_, i) => join(tmp, `s${i}.mp4`));
+    let next = 0, done = 0;
+    const worker = async () => {
+      for (let i = next++; i < clipPaths.length; i = next++) {
+        const frames = marks[i + 1] - marks[i], name = transitionInto(setting, i), lap = name ? transitionFrames(frames) : 0;
+        // A scene drawn too short holds its last picture.
+        const fill = (from: number, count: number) => `fps=${fps},tpad=stop_mode=clone:stop_duration=${Math.ceil((from + count) / fps) + 1},trim=start_frame=${from}:end_frame=${from + count},setpts=PTS-STARTPTS,format=yuv420p,setsar=1`;
+        const graph = lap
+          ? `[0:v]${fill(0, frames)}[this];[1:v]${fill(marks[i] - marks[i - 1], lap)}[last];${transitionFilter(name, "[last]", "[this]", lap, fps, "[v]")}`
+          : `[0:v]${fill(0, frames)}[v]`;
+        await run(FFMPEG_BIN, ["-y", "-i", clipPaths[i], ...(lap ? ["-i", clipPaths[i - 1]] : []), "-filter_complex", graph, "-map", "[v]", "-frames:v", String(frames),
+          "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", "-r", String(fps), pieces[i]]);
+        onScene?.(++done, clipPaths.length);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    await concatVideos(pieces, outPath);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
