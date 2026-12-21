@@ -2021,8 +2021,9 @@ const PG_WRITE_TIMEOUT_MS = 30_000;
 let sharedWriteListener: (() => void) | null = null;
 /** Called after a row other machines care about has reached Postgres. */
 export function onSharedWrite(listener: () => void) { sharedWriteListener = listener; }
+const MUSE_SEEN_SQL = "INSERT INTO site_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at /* last seen */";
 function isSharedWrite(sql: string): boolean {
-  if (sql.startsWith("UPDATE agents SET last_seen_at")) return false; // must not keep itself awake
+  if (sql.startsWith("UPDATE agents SET last_seen_at") || sql === MUSE_SEEN_SQL) return false; // must not keep itself awake
   const table = /^\s*(?:INSERT INTO|DELETE FROM|UPDATE)\s+"?(\w+)/i.exec(sql)?.[1] ?? "";
   return table in MERGE_TABLE_STAMPS || table === "sync_tombstones" || table === "site_settings";
 }
@@ -4331,6 +4332,13 @@ export function touchAgent(agent: AgentRecord) {
   if (agent.last_seen_at && Date.parse(now) - Date.parse(agent.last_seen_at) < 60_000) return;
   db.prepare("UPDATE agents SET last_seen_at = ? WHERE id = ?").run(now, agent.id);
   if (!agent.last_seen_at || neonIsAwake()) void pgExec("UPDATE agents SET last_seen_at = $1, updated_at = $1 WHERE id = $2", [now, agent.id]);
+}
+
+/** Same rule as touchAgent, for Muse. A restart reads the mark back from
+ *  Postgres; hourly polls wake it, so the mark is at most an hour old. */
+export function saveMuseSeen(at: string, first: boolean) {
+  db.prepare("INSERT INTO site_settings (key, value, updated_at) VALUES ('muse_last_seen', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(at, at);
+  if (first || neonIsAwake()) void pgExec(MUSE_SEEN_SQL, ["muse_last_seen", at, at]);
 }
 
 /** True when this agent was ever given work on the project. */

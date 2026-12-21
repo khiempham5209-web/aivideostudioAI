@@ -420,6 +420,8 @@
     }
     const a = target.getBoundingClientRect(), b = root.getBoundingClientRect(), q = root.clientWidth / (b.width || 1);
     css(sel, { left: `${(a.left - b.left) * q}px`, top: `${(a.top - b.top) * q}px`, width: `${a.width * q}px`, height: `${a.height * q}px` });
+    // No room above the picture: the turning dot goes inside it.
+    sel.classList.toggle("top", (a.top - b.top) * q < 22);
   }
   function guides(x, y) {
     ui.querySelectorAll(".pv-guide").forEach((g) => g.remove());

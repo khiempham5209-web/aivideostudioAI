@@ -183,6 +183,7 @@ import {
   invalidateStatsCache,
   agentHasProject,
   onSharedWrite,
+  saveMuseSeen,
   noteRemoteChange,
   setRemoteReportsLive,
   getActiveAgentByTokenHash,
@@ -1623,7 +1624,7 @@ async function handleChatListMessages(req: IncomingMessage, res: ServerResponse)
     const rows = await supabaseFetch(
       `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc`,
     );
-    sendJson(res, 200, { connected: true, messages: Array.isArray(rows) ? rows : [] });
+    sendJson(res, 200, { connected: true, messages: Array.isArray(rows) ? rows : [], seen: await agentsSeen(user.email) });
   } catch {
     chatUpstreamError(res);
   }
@@ -1665,7 +1666,7 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
     // of leaving the user staring at an unanswered message.
     const statusRows = await supabaseFetch("chat_messages", {
       method: "POST",
-      body: { thread_id: threadId, role: "status", status: "received", content: `Đã nhận — đang chờ ${agentName(source)} xử lý` },
+      body: { thread_id: threadId, role: "status", status: "received", content: "Chưa đọc" },
       prefer: "return=representation",
     });
     await supabaseFetch(`chat_threads?id=eq.${encodeURIComponent(threadId)}`, {
@@ -1894,7 +1895,7 @@ async function handleDesktopSignal(req: IncomingMessage, res: ServerResponse) {
   const email = await resolveDeviceTokenEmail((req.headers.authorization ?? "").replace(/^bearer\s+/i, ""));
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   if (req.method === "POST") { sharedDataChanged = true; noteRemoteChange(); tellDesktopsMirrorChanged(); sendJson(res, 200, { ok: true }); return; }
-  sendJson(res, 200, { muse: museLastSeenAt, agents: Object.fromEntries(listAgents(email).map((a) => [a.id, a.last_seen_at])) });
+  sendJson(res, 200, await seenHere(email));
 }
 
 async function getStoredBridgeToken(): Promise<string | null> {
@@ -1926,6 +1927,56 @@ const bridgeCallers = new WeakMap<IncomingMessage, string>();
 const callerOf = (req: IncomingMessage) => bridgeCallers.get(req) ?? "Muse";
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 let museLastSeenAt: string | null = null;
+let museSeenSavedAt = 0;
+/** Muse's last visit survives a restart: read back once, saved at most every minute. */
+let museSeenLoaded: Promise<void> | null = null;
+function loadMuseSeen(): Promise<void> {
+  return museSeenLoaded ??= getSiteSetting("muse_last_seen").then((at) => { if (at && at > (museLastSeenAt ?? "")) museLastSeenAt = at; }, () => { museSeenLoaded = null; });
+}
+function touchMuse() {
+  const first = !museSeenSavedAt;
+  museLastSeenAt = new Date().toISOString();
+  if (Date.now() - museSeenSavedAt < 60_000) return;
+  museSeenSavedAt = Date.now();
+  saveMuseSeen(museLastSeenAt, first);
+}
+type AgentsSeen = { muse?: string | null; agents?: Record<string, string | null> };
+async function seenHere(email: string): Promise<AgentsSeen> {
+  await loadMuseSeen();
+  return { muse: museLastSeenAt, agents: Object.fromEntries(listAgents(email).map((a) => [a.id, a.last_seen_at])) };
+}
+/** When each agent last called, for the page. Agents call the web server, so a
+ *  desktop asks it (at most every 20 s). null = could not ask, so not known. */
+let seenAsk: { at: number; seen: Promise<AgentsSeen | null> } | null = null;
+async function agentsSeen(email: string, fresh = false): Promise<AgentsSeen | null> {
+  const here = await seenHere(email);
+  if (IS_PRODUCTION || !process.env.DEVICE_SYNC_TOKEN) return here;
+  if (fresh || !seenAsk || Date.now() - seenAsk.at > 20_000) seenAsk = { at: Date.now(), seen: webAgentsSeen() };
+  const web = await seenAsk.seen;
+  if (!web) return null;
+  const latest = (a?: string | null, b?: string | null) => ((a ?? "") > (b ?? "") ? a : b) ?? null;
+  return { muse: latest(here.muse, web.muse), agents: Object.fromEntries(Object.entries(here.agents ?? {}).map(([id, at]) => [id, latest(at, web.agents?.[id])])) };
+}
+/** The agent fetched the owner's messages: their "waiting" rows become "read".
+ *  Asked every minute, so nothing is written unless a newer message came. */
+const chatReadUpTo = new Map<string, string>();
+async function markChatRead(caller: string, messages: Array<Record<string, unknown>>) {
+  const mine = messages.filter((m) => m.role === "user");
+  const newest = mine.map((m) => String(m.created_at ?? "")).sort().at(-1);
+  if (!newest || newest <= (chatReadUpTo.get(caller) ?? "")) return;
+  const threads = [...new Set(mine.map((m) => String(m.thread_id ?? "")).filter(Boolean))];
+  try {
+    for (const thread of threads) {
+      // The waiting row is written just after its message, hence the 10 s.
+      const last = Math.max(...mine.filter((m) => m.thread_id === thread).map((m) => Date.parse(String(m.created_at)) || 0));
+      await supabaseFetch(`chat_messages?role=eq.status&status=eq.received&thread_id=eq.${encodeURIComponent(thread)}&created_at=lte.${encodeURIComponent(new Date(last + 10_000).toISOString())}`, {
+        method: "PATCH", body: { status: "read", content: "Đã đọc" },
+      });
+    }
+    // A message this fresh may not have its waiting row yet: look again next time.
+    if (Date.now() - Date.parse(newest) > 10_000) chatReadUpTo.set(caller, newest);
+  } catch { /* only a label: the next visit tries again */ }
+}
 
 /* A chat thread belongs to one agent, named by its source column:
  * "agent:<id>", anything else = Muse. */
@@ -1988,7 +2039,7 @@ async function requireBridgeToken(req: IncomingMessage, res: ServerResponse): Pr
     sendJson(res, 401, { error: "Invalid bridge token" });
     return false;
   }
-  museLastSeenAt = new Date().toISOString();
+  touchMuse();
   return true;
 }
 
@@ -2018,7 +2069,9 @@ async function handleBridgeInbox(req: IncomingMessage, res: ServerResponse) {
         ((Array.isArray(threadRows) ? threadRows : []) as Array<Record<string, unknown>>).map((t) => [String(t.id), t]),
       );
       for (const m of messages) m.thread_title = threads.get(String(m.thread_id))?.title ?? null;
-      sendJson(res, 200, { messages: await withAgentFiles(messages.filter((m) => threadIsFor(threads.get(String(m.thread_id))?.source, callerOf(req))), sanitizeFileName) });
+      const own = messages.filter((m) => threadIsFor(threads.get(String(m.thread_id))?.source, callerOf(req)));
+      sendJson(res, 200, { messages: await withAgentFiles(own, sanitizeFileName) });
+      await markChatRead(callerOf(req), own);
       return;
     }
     sendJson(res, 200, { messages });
@@ -2060,7 +2113,9 @@ async function handleBridgeHistory(req: IncomingMessage, res: ServerResponse) {
     const rows = await supabaseFetch(
       `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc&limit=${limit}`,
     );
-    sendJson(res, 200, { messages: await withAgentFiles(Array.isArray(rows) ? rows as Array<Record<string, unknown>> : [], sanitizeFileName) });
+    const messages = Array.isArray(rows) ? rows as Array<Record<string, unknown>> : [];
+    sendJson(res, 200, { messages: await withAgentFiles(messages, sanitizeFileName) });
+    if (messages.some((m) => m.role === "status" && m.status === "received")) await markChatRead(callerOf(req), messages);
   } catch {
     chatUpstreamError(res);
   }
@@ -7563,11 +7618,11 @@ const PICKUP_WAIT_MS = Number(process.env.ORDER_PICKUP_MS) || 5 * 60_000;
 const MIN_WEB_MARKS_PICKUP = "1.4.15";
 const serverStartedAt = Date.now();
 
-async function webAgentsSeen(): Promise<{ muse?: string | null; agents?: Record<string, string | null> } | null> {
+async function webAgentsSeen(): Promise<AgentsSeen | null> {
   if (IS_PRODUCTION || !process.env.DEVICE_SYNC_TOKEN) return null;
   try {
     const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/agents-seen`, { headers: { Authorization: `Bearer ${process.env.DEVICE_SYNC_TOKEN}` }, signal: AbortSignal.timeout(5_000) });
-    return resp.ok ? await resp.json() as { muse?: string | null; agents?: Record<string, string | null> } : null;
+    return resp.ok ? await resp.json() as AgentsSeen : null;
   } catch { return null; }
 }
 
@@ -7723,16 +7778,9 @@ async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?:
   if (!user) return;
   await mergeBridgeTablesFromPostgres({ force: true, tables: ["agents"] }).catch(() => {});
   // Agents call the web server, so it knows best when each was last seen.
-  let seen: { muse?: string | null; agents?: Record<string, string | null> } = {};
-  if (!IS_PRODUCTION && process.env.DEVICE_SYNC_TOKEN) {
-    try {
-      const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/agents-seen`, { headers: { Authorization: `Bearer ${process.env.DEVICE_SYNC_TOKEN}` }, signal: AbortSignal.timeout(5_000) });
-      if (resp.ok) seen = await resp.json() as typeof seen;
-    } catch { /* web asleep or offline: show what is stored here */ }
-  }
-  const latest = (a?: string | null, b?: string | null) => ((a ?? "") > (b ?? "") ? a : b) ?? null;
-  const view = (a: AgentRecord) => ({ value: `agent:${a.id}`, id: a.id, name: a.name, hint: a.token_hint, status: a.status, lastSeenAt: latest(a.last_seen_at, seen.agents?.[a.id]), createdAt: a.created_at });
-  const list = () => ({ ok: true, serverUrl: PRODUCTION_BACKEND_URL, blocked: newOrdersBlocked(), museLastSeenAt: latest(museLastSeenAt, seen.muse), agents: listAgents(user.email).map(view) });
+  const seen = await agentsSeen(user.email, true);
+  const view = (a: AgentRecord) => ({ value: `agent:${a.id}`, id: a.id, name: a.name, hint: a.token_hint, status: a.status, lastSeenAt: seen?.agents?.[a.id] ?? a.last_seen_at, createdAt: a.created_at });
+  const list = () => ({ ok: true, serverUrl: PRODUCTION_BACKEND_URL, blocked: newOrdersBlocked(), museLastSeenAt: seen?.muse ?? museLastSeenAt, seenKnown: Boolean(seen), agents: listAgents(user.email).map(view) });
   if (req.method === "GET") { sendJson(res, 200, list()); return; }
   const existing = agentId ? getAgent(agentId) : undefined;
   if (agentId && (!existing || existing.owner_email !== user.email || existing.status !== "active")) { sendJson(res, 404, { error: "Không tìm thấy agent này." }); return; }

@@ -3021,7 +3021,7 @@
       .cut-marker.has-transition { background:#059669; font-size:10px; width:21px; height:21px; margin-left:-11px; }
       .side-tabs { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:10px 14px 0; }
       .editor-stage .panel-body { display:flex; flex-direction:column; gap:12px; flex:1; min-height:0; }
-      .editor-preview-wrap { display:grid; place-items:center; height:clamp(240px,36vh,460px); border-radius:10px; background:#030712; overflow:hidden; border:1px solid var(--line); }
+      .editor-preview-wrap { display:grid; place-items:center; height:clamp(240px,36vh,460px); padding:9px; border-radius:10px; background:#030712; overflow:hidden; border:1px solid var(--line); }
       .editor-stage { align-self:start; }
       .editor-controls { flex-shrink:0; }
       .loud { position:relative; display:inline-flex; }
@@ -3031,11 +3031,12 @@
       .loud-pop .btn { width:36px; min-height:32px; padding:0; justify-content:center; font-size:15px; }
       .loud-track { position:relative; width:28px; height:130px; }
       .loud-track input { position:absolute; left:50%; top:50%; width:130px; margin:0; transform:translate(-50%,-50%) rotate(-90deg); }
-      .editor-preview-canvas { height:100%; min-height:0; width:auto; max-width:100%; margin:0 auto; aspect-ratio:16/9; position:relative; display:grid; place-items:center; background:linear-gradient(135deg,#111827,#0f766e 48%,#581c87); border-radius:10px; overflow:hidden; box-shadow:0 12px 44px rgba(0,0,0,.55); }
+      .editor-preview-canvas { height:100%; min-height:0; width:auto; max-width:100%; margin:0 auto; aspect-ratio:16/9; position:relative; display:grid; place-items:center; background:linear-gradient(135deg,#111827,#0f766e 48%,#581c87); border-radius:0; overflow:visible; box-shadow:0 12px 44px rgba(0,0,0,.55); }
       .editor-controls { display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; }
       .editor-controls-group { display:flex; align-items:center; gap:8px; flex-wrap:nowrap; flex-shrink:0; }
       .editor-controls-group select { padding:0 8px; }
       #previewRateSelect { width:74px; }
+      .chat-unread { max-width:82%; padding:6px 10px; border:1px solid #f59e0b; border-radius:10px; color:#f59e0b !important; }
       .text-acts { display:flex; flex-wrap:wrap; gap:6px; }
       .text-acts .btn { flex:1 1 auto; min-width:0; max-width:100%; padding:0 7px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       @media (min-width:861px) {
@@ -3196,7 +3197,7 @@
       .clip-v3.slim .clip-resize-handle { width:4px; }
       .clip-v3.slim .clip-label-text { display:none; }
       .pv-root, .pv-stage, .pv-words, .pv-ui { position:absolute; inset:0; overflow:hidden; }
-      .pv-root { z-index:1; background:#000; border-radius:inherit; user-select:none; touch-action:none; }
+      .pv-root { z-index:1; overflow:visible; background:#000; user-select:none; touch-action:none; }
       .preview-frame:has(> .pv-root) { background:#030712; }
       .preview-frame:has(> .pv-root)::before { display:none; }
       .pv-stage { isolation:isolate; }
@@ -3223,6 +3224,7 @@
       .pv-grip.nw { left:0; top:0; cursor:nwse-resize; } .pv-grip.ne { left:100%; top:0; cursor:nesw-resize; }
       .pv-grip.sw { left:0; top:100%; cursor:nesw-resize; } .pv-grip.se { left:100%; top:100%; cursor:nwse-resize; }
       .pv-grip.turn { left:50%; top:-22px; cursor:grab; background:var(--accent-light); border-color:#fff; }
+      .pv-sel.top .pv-grip.turn { top:20px; }
       .pv-guide { position:absolute; background:#facc15; } .pv-guide.x { left:50%; top:0; bottom:0; width:1px; } .pv-guide.y { top:50%; left:0; right:0; height:1px; }
       .codec-note { position:absolute; left:8px; right:8px; bottom:8px; z-index:6; background:rgba(120,53,15,.94); color:#fde68a; border:1px solid #f59e0b; border-radius:8px; padding:8px 10px; font-size:12px; line-height:1.45; }
       .align-row { display:flex; gap:6px; flex-wrap:wrap; } .align-row .btn { min-width:36px; padding:6px 8px; }
@@ -5982,53 +5984,39 @@
           return `${pad(d.getHours())}:${pad(d.getMinutes())} • ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
         }
 
-        // Presence dot next to "Đang chat với": derived purely from the
-        // current thread's rows, recomputed on every render/poll. Green
-        // while Muse is processing or was just active; grey otherwise.
+        // Chấm và chữ cạnh tên agent: theo lần cuối agent gọi về máy chủ.
+        const chatAiLastSeen = () => {
+          const seen = chatAiState.seen, source = getProcessingSource();
+          return seen ? (isOtherAgent(source) ? seen.agents?.[source.slice(6)] : seen.muse) || null : null;
+        };
         function chatAiUpdatePresence() {
           const dot = $("#chatAiPresenceDot");
           const label = $("#chatAiPresenceLabel");
           if (!dot || !label) return;
-          let state = "idle"; // idle | received | processing | active
-          if (chatAiState.live && chatAiState.threadId && chatAiState.messages.length) {
-            const msgs = chatAiState.messages;
-            const last = msgs[msgs.length - 1];
-            if (last.role === "status" && last.status === "processing") state = "processing";
-            else if (last.role === "status" && last.status === "received") state = "received";
-            else {
-              for (let i = msgs.length - 1; i >= 0; i--) {
-                if (msgs[i].role !== "assistant") continue;
-                const t = new Date(msgs[i].created_at).getTime();
-                if (!Number.isNaN(t) && Date.now() - t <= 5 * 60 * 1000) state = "active";
-                break;
-              }
-            }
-          }
-          // Messenger-style presence: while the bridge is live the dot stays
-          // GREEN (the listener is always on duty); grey means not
-          // connected. The label carries the pipeline detail instead, so
-          // "waiting for Muse" never reads as "Muse is offline".
-          if (state === "processing") {
-            dot.style.background = "#22c55e";
-            dot.style.animation = "chatAiPulse 1.2s ease-in-out infinite";
-            label.textContent = "đang xử lý tin của bạn…";
-          } else if (state === "received") {
-            dot.style.background = "#22c55e";
-            dot.style.animation = "chatAiPulse 1.2s ease-in-out infinite";
-            label.textContent = "đã nhận tin — đang vào việc ngay";
-          } else if (chatAiState.live) {
-            dot.style.background = "#22c55e";
-            dot.style.animation = "";
-            // Agent thêm vào: nói đúng lần cuối agent gọi về, không báo "đang trực" mặc định.
-            const added = activeAgents().find((a) => a.value === getProcessingSource());
-            const [seen, color] = added ? agentSeenText(added.lastSeenAt) : ["đang trực trong chat này", "#22c55e"];
-            dot.style.background = color;
-            label.textContent = seen;
-          } else {
-            dot.style.background = "#9aa0a6";
-            dot.style.animation = "";
-            label.textContent = "chưa kết nối";
-          }
+          const last = chatAiState.messages[chatAiState.messages.length - 1];
+          let [text, color] = !chatAiState.live ? ["chưa mở được chat", "#9aa0a6"]
+            : chatAiState.seen === undefined ? ["đang kiểm tra kết nối…", "#9aa0a6"] : agentSeenText(chatAiLastSeen(), chatAiState.seen !== null);
+          const busy = color === "#16a34a" && last?.role === "status" && last.status === "processing";
+          if (busy) text = "đang xử lý tin của bạn…";
+          dot.style.background = color;
+          dot.style.animation = busy ? "chatAiPulse 1.2s ease-in-out infinite" : "";
+          label.textContent = text;
+        }
+        // Dòng dưới tin cuối: đã gửi → agent đã đọc; quá 3 phút chưa đọc thì cảnh báo.
+        const CHAT_UNREAD_MS = 3 * 60 * 1000;
+        function chatAiStatusLine(m) {
+          const who = chatAiWho();
+          if (m.role !== "status") return { text: m.content, warn: false };
+          if (m.status === "read") return { text: "Đã đọc", warn: false };
+          if (m.status !== "received") return { text: m.content, warn: false };
+          const min = Math.floor((Date.now() - Date.parse(m.created_at)) / 60000);
+          if (!(min * 60000 >= CHAT_UNREAD_MS)) return { text: "Chưa đọc", warn: false };
+          const ago = min < 60 ? `${min} phút` : min < 1440 ? `${Math.floor(min / 60)} giờ` : `${Math.floor(min / 1440)} ngày`;
+          const seen = agentSeenText(chatAiLastSeen(), Boolean(chatAiState.seen))[0];
+          const why = !chatAiState.seen ? "App chưa hỏi được máy chủ."
+            : seen === "Đang kết nối" ? `${who} vẫn kết nối nhưng chưa lấy tin này.`
+            : seen === "Chưa kết nối" ? `${who} chưa kết nối.` : `${who} đã ${seen.toLowerCase()}. Mở ${who} kiểm tra phần tự đọc tin.`;
+          return { text: `⚠️ ${who} chưa đọc tin sau ${ago}. ${why}`, warn: true };
         }
 
         function chatAiStopPolling() {
@@ -6060,7 +6048,7 @@
           if (renameBtn) renameBtn.disabled = !live || !chatAiState.threadId;
           if (!live) chatAiUpdatePresence();
           if (note) note.textContent = live
-            ? `Chat thật qua cầu nối Supabase — tin nhắn lưu theo từng đoạn chat, ${chatAiWho()} trả lời vào đúng đoạn này. Trạng thái xử lý hiện ngay dưới tin nhắn của bạn.`
+            ? `Chat thật qua cầu nối Supabase — tin nhắn lưu theo từng đoạn chat, ${chatAiWho()} trả lời vào đúng đoạn này. Dưới tin nhắn có ghi ${chatAiWho()} đã đọc hay chưa.`
             : "Chưa gửi được tin nhắn. Lý do ghi ở khung phía trên.";
           if (head) head.textContent = live
             ? `Chat trực tiếp với ${chatAiWho()} — ngay trong app, qua cầu nối Supabase.`
@@ -6130,10 +6118,11 @@
           // Anti-stutter (Khieme's report): the 3s poll re-renders only
           // when something actually changed — rebuilding the whole list
           // every cycle made the chat feel laggy and flickery on phones.
-          const sig = (chatAiState.stored ? [...chatAiState.stored.keys()].join() : "?") + "|" + chatAiState.threadId + "|" + chatAiState.menuFor + "|" + (chatAiState.replyTo ? chatAiState.replyTo.excerpt : "") + "|" + chatAiState.messages.map((m) => m.id + ":" + (m.status || "")).join(",");
+          const tail = chatAiState.messages[chatAiState.messages.length - 1];
+          chatAiUpdatePresence();
+          const sig = (tail?.role === "status" ? chatAiStatusLine(tail).text : "") + "|" + (chatAiState.stored ? [...chatAiState.stored.keys()].join() : "?") + "|" + chatAiState.threadId + "|" + chatAiState.menuFor + "|" + (chatAiState.replyTo ? chatAiState.replyTo.excerpt : "") + "|" + chatAiState.messages.map((m) => m.id + ":" + (m.status || "")).join(",");
           if (sig === chatAiState.lastRenderSig) return;
           chatAiState.lastRenderSig = sig;
-          chatAiUpdatePresence();
           if (!chatAiState.messages.length) {
             list.innerHTML = `<div class="tiny" style="text-align:center;color:var(--muted);padding:12px 4px;">Chưa có tin nhắn nào — hãy nhắn câu đầu tiên cho ${escapeHtml(chatAiWho())}.</div>`;
             return;
@@ -6148,7 +6137,10 @@
             (m, i) => m.role !== "status" || (i === lastIdx && m.status !== "done"),
           );
           list.innerHTML = visible.map((m) => {
-            if (m.role === "status" || m.role === "system") return `<div class="tiny" style="align-self:center;color:var(--muted);text-align:center;white-space:pre-wrap;">${chatAiEsc(m.content)}</div>`;
+            if (m.role === "status" || m.role === "system") {
+              const line = chatAiStatusLine(m);
+              return `<div class="tiny${line.warn ? " chat-unread" : ""}" style="align-self:${m.role === "status" ? "flex-end" : "center"};color:var(--muted);text-align:${m.role === "status" ? "right" : "center"};white-space:pre-wrap;">${chatAiEsc(line.text)}</div>`;
+            }
             const time = chatAiFormatTime(m.created_at);
             const timeHtml = time ? `<div class="tiny" style="color:var(--muted);margin-top:2px;">${time}</div>` : "";
             const parts = chatAiSplitQuote(m.content);
@@ -6320,6 +6312,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(tid)}`);
           if (chatAiState.threadId !== tid) return; // switched again meanwhile
           chatAiState.messages = Array.isArray(data.messages) ? data.messages : [];
+          if (data.seen !== undefined) chatAiState.seen = data.seen;
           chatAiRenderMessages();
           chatAiLoadStored().catch(() => {});
           // Đang mở đọc đoạn này = đã đọc: xóa badge chưa đọc (đồng bộ mọi máy).
@@ -6395,9 +6388,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           try {
             const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(chatAiState.threadId)}`);
             const msgs = Array.isArray(data.messages) ? data.messages : [];
+            if (data.seen !== undefined) chatAiState.seen = data.seen;
             const lastKnown = chatAiState.messages[chatAiState.messages.length - 1];
             const lastNew = msgs[msgs.length - 1];
-            if (msgs.length !== chatAiState.messages.length || (lastNew && (!lastKnown || lastNew.id !== lastKnown.id))) {
+            if (msgs.length !== chatAiState.messages.length || (lastNew && (!lastKnown || lastNew.id !== lastKnown.id || lastNew.status !== lastKnown.status))) {
               const known = new Set(chatAiState.messages.map((m) => m.id));
               chatAiState.messages = msgs;
               // File mới đến: lấy danh sách trước, khỏi nháy "Đã xóa file".
@@ -6405,7 +6399,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
               chatAiRenderMessages();
               // Muse vừa trả lời trong lúc đang mở chat: coi như đã đọc ngay.
               if (lastNew && lastNew.role === "assistant") markChatThreadRead(chatAiState.threadId);
-            }
+            } else chatAiRenderMessages(); // chỉ vẽ lại khi trạng thái đổi
           } catch { /* transient poll errors stay silent — the next tick retries */ }
         }
 
@@ -13553,7 +13547,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const from = who.join(":");
         const seenInfo = await loadAgents();
         const others = enabledAgents().filter((a) => a.value !== from)
-          .map((a) => ({ ...a, seen: agentSeenText(a.value === "Muse" ? seenInfo.museLastSeenAt : a.lastSeenAt)[0] }))
+          .map((a) => ({ ...a, seen: agentSeenText(a.value === "Muse" ? seenInfo.museLastSeenAt : a.lastSeenAt, seenInfo.seenKnown)[0] }))
           .sort((a, b) => (b.seen === "Đang kết nối") - (a.seen === "Đang kết nối"));
         const box = document.createElement("div");
         box.className = "modal-backdrop show";
@@ -15747,10 +15741,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadAgents() {
         const d = await api("/api/agents");
         state.agents = d.agents || [];
-        state.agentsBlocked = d.blocked || null;
+        state.agentsBlocked = d.blocked || null; state.agentsSeenKnown = d.seenKnown;
         const musePill = $("#museSeenPill");
         if (musePill) {
-          const [seen, color] = agentSeenText(d.museLastSeenAt);
+          const [seen, color] = agentSeenText(d.museLastSeenAt, d.seenKnown);
           musePill.textContent = seen; musePill.style.background = color; musePill.style.display = "";
         }
         renderAgentPickers();
@@ -15774,7 +15768,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         });
       }
       const pickedAgent = (key) => document.querySelector(`[data-agent-pick="${key}"]`)?.value || "Muse";
-      function agentSeenText(iso) {
+      function agentSeenText(iso, known = true) {
+        if (!known) return ["Chưa rõ, không hỏi được máy chủ", "#64748b"];
         if (!iso) return ["Chưa kết nối", "#f59e0b"];
         const min = Math.floor((Date.now() - Date.parse(iso)) / 60000);
         if (min <= 5) return ["Đang kết nối", "#16a34a"];
@@ -15785,7 +15780,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const box = $("#agentList");
         if (!box) return;
         box.innerHTML = activeAgents().map((a) => {
-          const [seen, color] = agentSeenText(a.lastSeenAt);
+          const [seen, color] = agentSeenText(a.lastSeenAt, state.agentsSeenKnown);
           const reveal = agentReveal && agentReveal.id === a.id ? `<div class="field-stack" style="margin-top:10px;gap:8px;">
               <div><label>Token (chỉ hiện lần này)</label><div style="display:flex;gap:8px;"><input readonly value="${escapeHtml(agentReveal.token)}" style="flex:1;min-width:0;font-family:monospace;" /><button class="btn primary" type="button" data-agent-copy="token">Copy</button></div><p class="tiny" style="margin-top:4px;">Dán vào kho bảo mật của agent, không dán vào chat.</p></div>
               <div><label>Lời dặn kết nối — gửi nguyên văn cho agent</label><textarea readonly rows="8" style="width:100%;font-size:12px;">${escapeHtml(agentReveal.guide)}</textarea><button class="btn" type="button" data-agent-copy="guide" style="margin-top:6px;">Copy lời dặn</button></div></div>` : "";
