@@ -3728,6 +3728,12 @@ export function getTikTokConnection(ownerEmail: string): TikTokConnectionRecord 
   return db.prepare("SELECT * FROM tiktok_connections WHERE owner_email = ?").get(ownerEmail) as TikTokConnectionRecord | undefined;
 }
 
+/** Kết nối của tag chính (đúng email) và của các tài khoản TikTok gắn thêm ("email#mã-tag"). */
+export function listTikTokConnections(ownerEmail: string): TikTokConnectionRecord[] {
+  const prefix = `${ownerEmail}#`;
+  return db.prepare("SELECT * FROM tiktok_connections WHERE owner_email = ? OR substr(owner_email, 1, ?) = ?").all(ownerEmail, prefix.length, prefix) as TikTokConnectionRecord[];
+}
+
 export function upsertTikTokConnection(record: TikTokConnectionRecord): TikTokConnectionRecord {
   const row = { ...record, updated_at: nowIso() };
   db.prepare(`

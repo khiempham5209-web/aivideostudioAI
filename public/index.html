@@ -960,9 +960,9 @@
       .action-menu-list button, .action-menu-list a { display: block; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
       .action-menu-list button:hover, .action-menu-list a:hover, .action-menu-list :focus-visible { background: rgba(127, 127, 127, .16); }
       .action-menu-list .danger { color: var(--danger, #ff6b6b); }
-      #tiktokApiPanel { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+      #tiktokApiPanel, #youtubeApiPanel { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
       .menu-title { padding: 8px 10px 0; color: var(--muted); font-size: 12px; font-weight: 700; }
-      #tiktokApiStatus { padding: 4px 10px 8px; line-height: 1.5; }
+      #tiktokApiStatus, #youtubeApiStatus { padding: 4px 10px 8px; line-height: 1.5; }
       #channelProfile { padding: 0; }
       #channelProfile > .empty { margin: 16px; }
       .channel-cover { position: relative; height: 96px; overflow: hidden; background: linear-gradient(120deg, color-mix(in srgb, var(--site) 62%, transparent), color-mix(in srgb, var(--site) 8%, transparent)); }
@@ -1432,8 +1432,13 @@
         font-weight: 750;
       }
 
-      #channelPlatformPicker { display: flex; flex-wrap: wrap; gap: 6px; }
+      #channelPlatformPicker { display: flex; flex-wrap: wrap; gap: 8px 10px; } /* tag đứng sát nhau, nhiều tag thì tự kéo dài tới mép rồi xuống dòng */
       #channelPlatformPicker button { min-height: 34px; padding: 0 16px; font-size: 13px; }
+      .ops-channel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+      .ops-channel-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+      .ops-channel-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+      .ops-channel-tabs button.active { border-color: transparent; background: linear-gradient(135deg, var(--accent-deep), var(--accent)); color: var(--on-accent); }
+      .ops-channel-tabs button.active path { fill: currentColor; }
       .channel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
       #channelPlatformPicker button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; touch-action: manipulation; }
       #channelPlatformPicker button svg { flex: none; }
@@ -3713,8 +3718,8 @@
           <div><label>Tự động lấy số liệu kênh</label><p class="tiny" style="margin-top:4px;">Bật cột nào hiện cột đó, bật cả hai càng chắc số liệu. Giờ Việt Nam, mỗi khung giờ chạy một lần mỗi ngày, có thông báo ở chuông khi xong.</p>
             <div class="channel-auto-grid">
               <div class="channel-auto-col">
-                <div class="channel-auto-head"><strong>API TikTok</strong><input class="src-switch" type="checkbox" id="channelAutoApiToggle" /></div>
-                <div class="tiny" style="margin-top:4px;">Server tự lấy qua API chính thức. Cần đã kết nối TikTok API trong Quản lý kênh.</div>
+                <div class="channel-auto-head"><strong>API kênh</strong><input class="src-switch" type="checkbox" id="channelAutoApiToggle" /></div>
+                <div class="tiny" style="margin-top:4px;">Server tự lấy qua API chính thức của TikTok, YouTube. Kênh nào đã kết nối trong Quản lý kênh thì lấy kênh đó.</div>
                 <div id="channelAutoApiBody"><div class="channel-auto-times" id="channelAutoApiTimes"></div><button class="btn channel-auto-add" type="button" id="channelAutoApiAdd">+ Thêm khung giờ</button></div>
               </div>
               <div class="channel-auto-col">
@@ -3724,7 +3729,7 @@
               </div>
             </div>
           </div>
-          <div id="settingsChannelLinks"><label>Link kênh</label><p class="tiny" style="margin-top:4px;">Dán link trang của bạn. Ở Quản lý kênh, bấm đúp tên nền tảng là mở kênh ra trên trình duyệt. Kéo ⠿ để đổi vị trí các tag.</p><div class="channel-link-rows" id="channelLinkRows"></div><select id="channelSiteAdd" aria-label="Thêm nền tảng" style="width:auto;margin-top:10px;"></select></div>
+          <div id="settingsChannelLinks"><label>Link kênh</label><p class="tiny" style="margin-top:4px;">Dán link trang của bạn. Ở Quản lý kênh, bấm đúp tên nền tảng là mở kênh ra trên trình duyệt. Kéo ⠿ để đổi vị trí các tag. Có nhiều tài khoản cùng nền tảng thì thêm mỗi tài khoản một dòng.</p><div class="channel-link-rows" id="channelLinkRows"></div><select id="channelSiteAdd" aria-label="Thêm kênh" style="width:auto;margin-top:10px;"></select></div>
           <div><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
           <div><label for="settingsStoryRules">Bộ quy tắc Story</label><p class="tiny" style="margin-top:4px;">Gửi kèm mọi lệnh Story giao cho agent. Mỗi dòng một quy tắc, sửa xong bấm Lưu cài đặt là lệnh sau nhận bản mới. Dòng "SỐ CẢNH CHUYỂN ĐỘNG" quyết định agent phải nộp bao nhiêu clip: đổi số sau dấu = là được.</p><textarea id="settingsStoryRules" rows="10" style="margin-top:6px;width:100%;"></textarea><button class="btn" id="storyRulesResetButton" type="button" style="margin-top:6px;min-height:34px;padding:4px 12px;font-size:13px;">Về quy tắc mặc định</button></div>
           <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Bật được nhiều agent cùng lúc. Agent đang bật sẽ hiện ở ô chọn người làm từng phần việc và ở ô Nguồn của Chat AI. Tắt là không giao việc mới; việc đã giao vẫn làm tiếp. Lưu ngay khi gạt.</p>
@@ -4486,6 +4491,13 @@
                     <a role="menuitem" id="tiktokConnectButton" href="/api/tiktok/connect" style="display:none;">Kết nối TikTok</a>
                     <button type="button" role="menuitem" class="danger" id="tiktokDisconnectButton" style="display:none;">Ngắt kết nối</button>
                   </div>
+                  <div id="youtubeApiPanel" style="display:none;">
+                    <div class="menu-title">Kết nối YouTube API</div>
+                    <div id="youtubeApiStatus" class="tiny">Đang kiểm tra kết nối YouTube…</div>
+                    <button type="button" role="menuitem" id="youtubeRefreshButton" style="display:none;">Cập nhật qua API</button>
+                    <button type="button" role="menuitem" id="youtubeConnectButton">Kết nối YouTube</button>
+                    <button type="button" role="menuitem" class="danger" id="youtubeDisconnectButton" style="display:none;">Ngắt kết nối</button>
+                  </div>
                   <button type="button" role="menuitem" id="channelManualButton">Nhập số liệu</button>
                   <button type="button" role="menuitem" id="channelEditLinkButton">Cài đặt liên kết</button>
                 </div>
@@ -4500,6 +4512,12 @@
           <dialog class="ask-box" id="channelOpenDialog">
             <p id="channelOpenText"></p>
             <div class="top-actions"><button class="btn" type="button" data-ask="no">Hủy</button><button class="btn primary" type="button" data-ask="yes"></button></div>
+          </dialog>
+          <dialog class="ask-box" id="youtubeKeyDialog">
+            <p><strong>Kết nối YouTube API</strong></p>
+            <div><label for="youtubeKeyInput">API key</label><input id="youtubeKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="Dán key YouTube Data API v3" /></div>
+            <p class="tiny" id="youtubeKeyNote" style="margin:10px 0 0;">App đọc thử kênh trong Link kênh, đọc được mới lưu key.</p>
+            <div class="top-actions" style="margin-top:16px;"><button class="btn" type="button" id="youtubeKeyClose">Hủy</button><button class="btn primary" type="button" id="youtubeKeySave">Kết nối</button></div>
           </dialog>
           <dialog class="ask-box" id="channelManualDialog">
             <p><strong id="channelManualTitle"></strong></p>
@@ -14391,7 +14409,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       $("#saveSettingsButton").addEventListener("click", async () => {
         readChannelRows();
         const noName = channelDraft.findIndex((site) => !site.name);
-        if (noName >= 0) { $$("#channelLinkRows > label")[noName].querySelector(".site-name").focus(); toast("Đặt tên cho nền tảng vừa thêm."); return; }
+        if (noName >= 0) { $$("#channelLinkRows > label")[noName].querySelector(".site-name").focus(); toast("Đặt tên cho tag vừa thêm."); return; }
         const links = $$("[data-channel-link]").map((input) => [input, readChannelLink(input.value)]), wrong = links.find(([, url]) => url === null);
         if (wrong) { wrong[0].focus(); toast("Link kênh chưa đúng. Ví dụ: https://www.tiktok.com/@tenkenh"); return; }
         // Lưu cài đặt cũng đóng dấu client_saved_at (F1c) — cổng so sánh
@@ -16234,11 +16252,15 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       // remain). Status text is explicit in every state — missing
       // server keys, not connected, connected, last error — never a
       // fake success.
+      let tiktokConnected = false;
       async function loadTikTokStatus() {
         const box = $("#tiktokApiStatus");
         if (!box) return;
         try {
-          const s = await api("/api/tiktok/status");
+          const account = channelPlatform;
+          const s = await api(`/api/tiktok/status?account=${encodeURIComponent(account)}`);
+          if (account !== channelPlatform) return;
+          tiktokConnected = s.connected;
           const connectBtn = $("#tiktokConnectButton");
           const refreshBtn = $("#tiktokRefreshStatsButton");
           const disconnectBtn = $("#tiktokDisconnectButton");
@@ -16250,7 +16272,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             return;
           }
           if (!s.connected) {
-            box.innerHTML = "Chưa kết nối TikTok API. Bấm \"Kết nối TikTok\", đăng nhập TikTok và cấp quyền đọc số liệu kênh (hồ sơ cơ bản, thống kê kênh, danh sách video công khai).";
+            // Khóa TikTok chỉ có trên server, nên bản trên máy phải sang web để đăng nhập TikTok.
+            connectBtn.href = s.keysHere ? `/api/tiktok/connect?account=${encodeURIComponent(account)}` : "https://www.hukiai258.com/minan/app_studio";
+            if (s.keysHere) connectBtn.removeAttribute("target"); else connectBtn.target = "trinh-duyet";
+            connectBtn.textContent = s.keysHere ? "Kết nối TikTok" : "Mở bản web để kết nối";
+            if (!s.keysHere) box.textContent = "Chưa kết nối. TikTok chỉ cho đăng nhập trên bản web: mở web, vào Quản lý kênh, chọn đúng tag này rồi bấm Kết nối TikTok.";
+            else if (account !== "tiktok") box.textContent = "Chưa kết nối. Mở tiktok.com và đổi sang đúng tài khoản này trước, rồi bấm Kết nối TikTok.";
+            else box.innerHTML = "Chưa kết nối TikTok API. Bấm \"Kết nối TikTok\", đăng nhập TikTok và cấp quyền đọc số liệu kênh (hồ sơ cơ bản, thống kê kênh, danh sách video công khai).";
             connectBtn.style.display = "";
             refreshBtn.style.display = "none";
             disconnectBtn.style.display = "none";
@@ -16266,6 +16294,21 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         } catch (err) {
           box.textContent = `⚠️ Không kiểm tra được trạng thái TikTok API: ${err.message || err}`;
         }
+      }
+      let youtubeConnected = false;
+      async function loadYouTubeStatus() {
+        const account = channelPlatform;
+        const s = await api(`/api/youtube/status?account=${encodeURIComponent(account)}`).catch((err) => ({ failed: err?.error || err?.message || "lỗi mạng" }));
+        if (account !== channelPlatform) return;
+        const box = $("#youtubeApiStatus");
+        if (s.failed) { box.textContent = `⚠️ Không kiểm tra được kết nối YouTube: ${s.failed}`; return; }
+        youtubeConnected = s.connected;
+        box.innerHTML = s.connected
+          ? `✅ Đã kết nối${s.name ? ` <b>${escapeHtml(s.name)}</b>` : ""}${s.lastSyncAt ? ` · cập nhật gần nhất ${fmtWhen(s.lastSyncAt)}` : ""}.${s.lastError ? `<br>⚠️ Lỗi gần nhất: ${escapeHtml(s.lastError)}` : ""}`
+          : s.hasLink ? "Chưa kết nối. Dán API key để app tự lấy số đăng ký, video và view." : "Gắn link kênh YouTube trong Cài đặt liên kết trước, rồi dán API key.";
+        $("#youtubeConnectButton").textContent = s.connected ? "Đổi API key" : "Kết nối YouTube";
+        $("#youtubeConnectButton").style.display = s.connected || s.hasLink ? "" : "none";
+        $("#youtubeRefreshButton").style.display = $("#youtubeDisconnectButton").style.display = s.connected ? "" : "none";
       }
       const channelSnapshotUi = { items: [], page: 1 };
       function paintChannelSnapshots() {
@@ -16304,7 +16347,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         { key: "zalo", name: "Zalo", hint: "https://zalo.me/tentrang", color: "#0068FF", path: "M12.49 10.2722v-.4496h1.3467v6.3218h-.7704a.576.576 0 01-.5763-.5729l-.0006.0005a3.273 3.273 0 01-1.9372.6321c-1.8138 0-3.2844-1.4697-3.2844-3.2823 0-1.8125 1.4706-3.2822 3.2844-3.2822a3.273 3.273 0 011.9372.6321l.0006.0005zM6.9188 7.7896v.205c0 .3823-.051.6944-.2995 1.0605l-.03.0343c-.0542.0615-.1815.206-.2421.2843L2.024 14.8h4.8948v.7682a.5764.5764 0 01-.5767.5761H0v-.3622c0-.4436.1102-.6414.2495-.8476L4.8582 9.23H.1922V7.7896h6.7266zm8.5513 8.3548a.4805.4805 0 01-.4803-.4798v-7.875h1.4416v8.3548H15.47zM20.6934 9.6C22.52 9.6 24 11.0807 24 12.9044c0 1.8252-1.4801 3.306-3.3066 3.306-1.8264 0-3.3066-1.4808-3.3066-3.306 0-1.8237 1.4802-3.3044 3.3066-3.3044zm-10.1412 5.253c1.0675 0 1.9324-.8645 1.9324-1.9312 0-1.065-.865-1.9295-1.9324-1.9295s-1.9324.8644-1.9324 1.9295c0 1.0667.865 1.9312 1.9324 1.9312zm10.1412-.0033c1.0737 0 1.945-.8707 1.945-1.9453 0-1.073-.8713-1.9436-1.945-1.9436-1.0753 0-1.945.8706-1.945 1.9436 0 1.0746.8697 1.9453 1.945 1.9453z" },
       ];
       const CHANNEL_OTHER = { hint: "https://...", color: "currentColor", path: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.95a15.6 15.6 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.9 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.6 15.6 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z" };
-      const channelSite = (site) => ({ ...CHANNEL_OTHER, ...site, ...CHANNEL_SITES.find((x) => x.key === site.key) });
+      // Tài khoản gắn thêm của một nền tảng có mã "tiktok-<đuôi>", tên tự đặt.
+      const channelBase = (key) => CHANNEL_SITES.find((x) => key.startsWith(`${x.key}-`))?.key || key;
+      const channelSite = (site) => ({ ...CHANNEL_OTHER, ...CHANNEL_SITES.find((x) => x.key === channelBase(site.key)), ...site, ...CHANNEL_SITES.find((x) => x.key === site.key) });
       const channelSites = () => { // theo thứ tự người dùng kéo trong Cài đặt; cái chưa xếp nằm cuối
         const order = channelConfig.order, place = (site) => (order.indexOf(site.key) + 1) || order.length + 1;
         return [...CHANNEL_SITES.slice(0, 4), ...channelConfig.extra.map(channelSite)].sort((a, b) => place(a) - place(b));
@@ -16317,8 +16362,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const box = $("#channelPlatformPicker");
         if (box.drawn !== html) { box.drawn = html; box.innerHTML = html; } // không đổi thì giữ nút cũ, kẻo hụt bấm đúp
         box.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.platform === channelPlatform));
-        // API chỉ có ở TikTok; nền tảng khác đọc tên, ảnh, số theo dõi từ link.
-        $("#tiktokApiPanel").style.display = channelPlatform === "tiktok" ? "" : "none";
+        // API có ở TikTok và YouTube; nền tảng khác đọc tên, ảnh, số theo dõi từ link.
+        $("#tiktokApiPanel").style.display = channelBase(channelPlatform) === "tiktok" ? "" : "none";
+        $("#youtubeApiPanel").style.display = channelBase(channelPlatform) === "youtube" ? "" : "none";
       }
       /* Danh sách đang sửa trong Cài đặt; chỉ áp dụng khi bấm Lưu cài đặt. */
       let channelDraft = [];
@@ -16336,8 +16382,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         });
       }
       function drawChannelRows() {
-        $("#channelLinkRows").innerHTML = channelDraft.map((site) => `<label><button class="drag-grip" type="button" data-grip title="Kéo để đổi vị trí tag (hoặc bấm phím mũi tên)" aria-label="Đổi vị trí ${escapeHtml(site.name)}">⠿</button>${site.key.startsWith("khac-") ? `${channelLogo(site)}<input class="site-name" type="text" maxlength="20" aria-label="Tên nền tảng" placeholder="Tên nền tảng" value="${escapeHtml(site.name)}">` : `<span>${channelLogo(site)}${escapeHtml(site.name)}</span>`}<input type="text" inputmode="url" data-channel-link="${escapeHtml(site.key)}" placeholder="${site.hint}" value="${escapeHtml(site.link || "")}">${CHANNEL_SITES.slice(0, 4).some((x) => x.key === site.key) ? "" : `<button class="btn" type="button" data-site-remove="${escapeHtml(site.key)}" title="Bỏ nền tảng này" aria-label="Bỏ nền tảng này">✕</button>`}</label>`).join("");
-        $("#channelSiteAdd").innerHTML = '<option value="">+ Thêm nền tảng</option>' + CHANNEL_SITES.filter((site) => !channelDraft.some((x) => x.key === site.key)).map((site) => `<option value="${site.key}">${site.name}</option>`).join("") + '<option value="khac">Khác (tự đặt tên)</option>';
+        $("#channelLinkRows").innerHTML = channelDraft.map((site) => `<label><button class="drag-grip" type="button" data-grip title="Kéo để đổi vị trí tag (hoặc bấm phím mũi tên)" aria-label="Đổi vị trí ${escapeHtml(site.name)}">⠿</button>${site.key.includes("-") ? `${channelLogo(site)}<input class="site-name" type="text" maxlength="20" aria-label="Tên tag" placeholder="${site.key.startsWith("khac-") ? "Tên nền tảng" : "Tên tài khoản"}" value="${escapeHtml(site.name)}">` : `<span>${channelLogo(site)}${escapeHtml(site.name)}</span>`}<input type="text" inputmode="url" data-channel-link="${escapeHtml(site.key)}" placeholder="${site.hint}" value="${escapeHtml(site.link || "")}">${CHANNEL_SITES.slice(0, 4).some((x) => x.key === site.key) ? "" : `<button class="btn" type="button" data-site-remove="${escapeHtml(site.key)}" title="Bỏ tag này" aria-label="Bỏ ${escapeHtml(site.name)}">✕</button>`}</label>`).join("");
+        $("#channelSiteAdd").innerHTML = '<option value="">+ Thêm kênh</option>' + CHANNEL_SITES.map((site) => `<option value="${site.key}">${site.name}${channelDraft.some((x) => x.key === site.key) ? " (thêm tài khoản)" : ""}</option>`).join("") + '<option value="khac">Khác (tự đặt tên)</option>';
       }
 
       // Link kênh: đặt trong Cài đặt, lưu theo tài khoản, mở trên trình duyệt.
@@ -16379,10 +16425,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
 
       /** Ô "Thông tin kênh" của nền tảng đang xem. fresh = đọc lại từ link, bỏ bản nhớ tạm. */
       async function loadChannelProfile(turn, latest, fresh) {
-        const box = $("#channelProfile"), platform = channelPlatform, link = channelUrl(), key = `${platform} ${link}`;
-        const site = channelSites().find((x) => x.key === platform);
+        const box = $("#channelProfile"), platform = channelBase(channelPlatform), link = channelUrl(), key = `${channelPlatform} ${link}`;
+        const site = channelSites().find((x) => x.key === channelPlatform);
         if (box.dataset.key !== key) { box.dataset.key = key; box.innerHTML = '<div class="empty">Đang đọc thông tin kênh…</div>'; }
-        const data = await api(`/api/channels/profile?platform=${encodeURIComponent(platform)}&link=${encodeURIComponent(link)}${fresh ? "&fresh=1" : ""}`).catch(() => ({ reason: "Không đọc được thông tin kênh" }));
+        const data = await api(`/api/channels/profile?platform=${encodeURIComponent(channelPlatform)}&link=${encodeURIComponent(link)}${fresh ? "&fresh=1" : ""}`).catch(() => ({ reason: "Không đọc được thông tin kênh" }));
         if (turn !== channelLoad) return;
         const p = data.profile || {}, path = link ? decodeURI(new URL(link).pathname).split("/").find((x) => x.startsWith("@")) : "";
         const name = p.name || latest?.channel_name || "", handle = p.handle || path || "";
@@ -16396,7 +16442,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           : platform === "tiktok" ? (p.name ? "" : "Kết nối TikTok trong nút Thao tác để hiện tên và ảnh kênh.")
           : !link ? "Gắn link để app tự lấy tên, ảnh và số theo dõi của kênh."
           : data.unsupported ? `${site.name} không cho app đọc thông tin từ link. Tên kênh lấy từ lần nhập tay gần nhất.` : "";
-        const [tone, stateText] = p.name ? ["on", platform === "tiktok" ? "Đã kết nối API" : "Đọc từ link"]
+        const [tone, stateText] = p.name ? ["on", platform === "tiktok" || data.api ? "Đã kết nối API" : "Đọc từ link"]
           : platform === "tiktok" ? ["", "Chưa kết nối"] : !link ? ["", "Chưa gắn link"] : data.unsupported ? ["on", "Đã gắn link"] : ["bad", "Chưa đọc được"];
         // Có mốc thì hiện mức tăng 7 ngày; chưa có thì hiện số đọc từ link.
         const snaps = channelSnapshotUi.items, week = Date.now() - 7 * 86400_000;
@@ -16408,7 +16454,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         };
         const tiles = latest ? [["Follow 7 ngày", ...grow("followers")], ["View 7 ngày", ...grow("total_views")], ["Like 7 ngày", ...grow("total_likes")]]
           : [["Theo dõi", p.followers, ""], ["Bài đăng", p.posts, ""]].filter(([, value]) => value);
-        const facts = [["Nền tảng", site.name], ["Tài khoản", handle], ["Giới thiệu", p.bio], ["Số mốc đã ghi", snaps.length ? fmtNum(snaps.length) : ""], ["Cập nhật lúc", p.at ? fmtWhen(p.at) : ""]];
+        const facts = [["Nền tảng", CHANNEL_SITES.find((x) => x.key === platform)?.name || site.name], ["Tài khoản", handle], ["Giới thiệu", p.bio], ["Số mốc đã ghi", snaps.length ? fmtNum(snaps.length) : ""], ["Cập nhật lúc", p.at ? fmtWhen(p.at) : ""]];
         box.style.setProperty("--site", site.color === "currentColor" ? "var(--accent, #7c3aed)" : site.color);
         box.innerHTML = `<div class="channel-cover">${channelLogo(site)}</div>
           <div class="channel-id"><span class="avatar">${p.avatar ? `<img alt="Ảnh kênh" src="${escapeHtml(p.avatar)}"><i>${channelLogo(site)}</i>` : `<span>${channelLogo(site)}</span>`}</span>
@@ -16423,8 +16469,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const turn = ++channelLoad;
         fillNichePresets();
         drawChannelTabs();
-        const platform = channelPlatform, isTiktok = platform === "tiktok";
+        const platform = channelPlatform, isTiktok = channelBase(platform) === "tiktok";
         if (isTiktok) loadTikTokStatus().catch(() => {});
+        if (channelBase(platform) === "youtube") loadYouTubeStatus().catch(() => {});
         try {
           const data = await api(`/api/channels/snapshots?platform=${platform}`);
           if (turn !== channelLoad) return; // đã có lượt tải mới hơn (đổi nền tảng, vừa lưu mốc)
@@ -16439,7 +16486,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           channelSnapshotUi.items = snaps;
           paintChannelSnapshots();
           loadChannelProfile(turn, latest, fresh).catch(() => {});
-          if (!isTiktok) { $("#channelReloadStatus").style.display = "none"; return; }
+          if (platform !== "tiktok") { $("#channelReloadStatus").style.display = "none"; return; }
           // Trạng thái yêu cầu Reload đang chờ + thông báo quá hạn (mẫu chốt Mục 1).
           const reqData = await api("/api/claude-requests?kind=channel_reload");
           if (turn !== channelLoad) return;
@@ -17320,6 +17367,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
 
       /* ---------- Mục 5: Vận hành — Tổng quan nhanh (Trang chủ) + Vận hành tổng hợp (Thống kê) ---------- */
       let opsRange = prefGet("statsRange", "week");
+      let opsChannel = prefGet("statsChannel", "tong");
       // Khoảng tùy chọn (từ ngày → đến ngày) ở góc phải trên Thống kê; khi
       // đang dùng thì 4 nút Ngày/Tuần/Tháng/Năm tắt trạng thái chọn và MỌI
       // số trong kỳ + biểu đồ kênh cùng lọc theo khoảng này.
@@ -17355,6 +17403,22 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       // với chấm mốc; mỗi mốc hiện số liệu + % so với mốc trước; hàng ngày
       // tháng chạy dọc đáy, thẳng vị trí từng mốc. Mốc thiếu số (null) lấy
       // số gần nhất trước đó (số tổng lũy kế) thay vì vẽ thành 0.
+      /** Gộp mốc của nhiều kênh thành một dãy tổng (mới → cũ). Kênh bắt đầu ghi muộn thì trước đó
+       *  tính bằng số đầu tiên của nó, để đường tổng không nhảy vọt vì mới gắn thêm kênh. */
+      function sumChannelSnaps(snaps, keys) {
+        const fields = ["followers", "video_count", "total_likes", "total_views"];
+        const chrono = snaps.filter((x) => keys.includes(x.platform)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+        const now = {};
+        for (const x of chrono) for (const field of fields) if (x[field] != null) (now[field] ||= {})[x.platform] ??= x[field];
+        return chrono.map((x) => {
+          const row = { created_at: x.created_at, source: x.source };
+          for (const field of fields) {
+            if (x[field] != null) now[field][x.platform] = x[field];
+            row[field] = now[field] ? Object.values(now[field]).reduce((sum, n) => sum + n, 0) : null;
+          }
+          return row;
+        }).reverse();
+      }
       function opsChannelChart(snaps) {
         const win = opsChartWindow();
         const chrono = [...snaps].reverse(); // cũ → mới
@@ -17568,7 +17632,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             ? `Số liệu tính lúc ${new Date(d.computedAt).toLocaleTimeString("vi-VN")}${d.cached ? " · bản lưu sẵn trong database, tự cập nhật thêm khi có dữ liệu mới" : ""}`
             : "";
         }
-        try { const sd = await api("/api/channels/snapshots?platform=tiktok"); snaps = sd.snapshots || []; } catch { snaps = null; }
+        try { const sd = await api("/api/channels/snapshots"); snaps = sd.snapshots || []; } catch { snaps = null; }
 
         const wh = d.warehouse || {};
         const shop = d.shop || {};
@@ -17588,18 +17652,25 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
 
         /* 📺 KÊNH (tím) */
-        const latest = opsChannelLatest(d);
-        const growthMap = (d.channel && d.channel.followerGrowth) || null;
-        const growth = growthMap ? (growthMap.tiktok != null ? growthMap.tiktok : null) : (d.channel && d.channel.growth != null ? d.channel.growth : null);
-        let channelHtml;
-        if (latest || (snaps && snaps.length)) {
+        const latestMap = (d.channel && d.channel.latest) || {}, growthMap = (d.channel && d.channel.followerGrowth) || {};
+        const opsSites = channelSites().filter((site) => latestMap[site.key] || channelConfig.links[site.key]);
+        // Xem riêng từng kênh; mốc của kênh nào chỉ vẽ cho kênh đó.
+        const channelView = (key) => {
+          const all = key === "tong", keys = opsSites.map((site) => site.key);
+          const own = all ? sumChannelSnaps(snaps || [], keys) : (snaps || []).filter((x) => x.platform === key);
+          const grown = keys.map((k) => growthMap[k]).filter((n) => n != null);
+          const latest = all ? own[0] : latestMap[key], growth = !all ? growthMap[key] : grown.length ? grown.reduce((sum, n) => sum + n, 0) : null;
+          if (!latest && !own.length) return all ? noData : '<span class="tiny">Kênh này chưa có mốc số liệu nào. Vào Quản lý kênh ▸ Thao tác để kết nối API hoặc Nhập số liệu.</span>';
           const head = latest
             ? `<span class="tiny">Follow: <b>${fmtNum(latest.followers)}</b> · Video: <b>${fmtNum(latest.video_count)}</b> · Like: <b>${fmtNum(latest.total_likes)}</b> · View: <b>${fmtNum(latest.total_views)}</b></span><span class="tiny">Tăng follow trong kỳ: <b>${growth == null ? "chưa đủ 2 mốc để tính" : (growth >= 0 ? "+" : "") + fmtNum(growth)}</b> · Mốc gần nhất: ${fmtWhen(latest.created_at)} (${escapeHtml(latest.source || "")})</span>`
             : "";
           // Bảng biểu đồ kênh phương án E: 4 chỉ số, mỗi mốc có ngày + số
           // + % so với mốc trước, lọc theo kỳ đang chọn (kể cả tùy chọn).
-          channelHtml = head + (snaps && snaps.length ? opsChannelChart(snaps) : "");
-        } else channelHtml = noData;
+          return head + (own.length ? opsChannelChart(own) : "");
+        };
+        if (!opsSites.some((site) => site.key === opsChannel)) opsChannel = "tong";
+        const channelTitle = `<div class="ops-channel-head"><span>📺 KÊNH</span><div class="ops-channel-tabs" id="opsChannelTabs"><button type="button" data-ops-channel="tong" class="${opsChannel === "tong" ? "active" : ""}">Tổng</button>${opsSites.map((site) => `<button type="button" data-ops-channel="${escapeHtml(site.key)}" class="${site.key === opsChannel ? "active" : ""}">${channelLogo(site)}${escapeHtml(site.name)}</button>`).join("")}</div></div>`;
+        const channelHtml = `<div class="field-stack" id="opsChannelView">${channelView(opsChannel)}</div>`;
 
         /* 🛒 AFF (xanh dương) — phễu SP theo trạng thái kho + tiến độ dự án */
         const aff = d.aff || {};
@@ -17676,13 +17747,21 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           : '<span class="tiny">✅ Không có lỗi trong kỳ.</span>';
 
         box.innerHTML = [
-          block("📺 KÊNH", "#7c3aed", channelHtml, "span2"),
+          block(channelTitle, "#7c3aed", channelHtml, "span2"),
           block("🛒 AFF", "#2563eb", affHtml),
           block("🎙️ STORY / KỊCH BẢN YTB", "#d97706", storyHtml),
           block("🌐 SHOP", "#0ea5e9", shopHtml),
           block("🧭 NGÁCH", "#16a34a", nicheHtml, true),
           block("📦 KHO & THAO TÁC SP", "#db2777", warehouseHtml, true),
         ].join("");
+        $("#opsChannelTabs").addEventListener("click", (e) => {
+          const key = e.target.closest("[data-ops-channel]")?.dataset.opsChannel;
+          if (!key) return;
+          opsChannel = key;
+          prefSet("statsChannel", key);
+          $$("#opsChannelTabs button").forEach((b) => b.classList.toggle("active", b.dataset.opsChannel === key));
+          $("#opsChannelView").innerHTML = channelView(key);
+        });
         box.querySelectorAll("[data-orphan-link]").forEach((btn) => btn.addEventListener("click", async () => {
           const productId = btn.parentElement.querySelector("[data-orphan-product]").value;
           if (!productId) { toast("Chọn sản phẩm trước rồi bấm Nối lại."); return; }
@@ -17751,7 +17830,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const key = e.target.value;
         if (!key) return;
         readChannelRows();
-        channelDraft.push(channelSite(key === "khac" ? { key: `khac-${Date.now().toString(36)}`, name: "" } : { key }));
+        const same = channelDraft.filter((site) => channelBase(site.key) === key), suffix = Date.now().toString(36);
+        channelDraft.push(channelSite(key === "khac" ? { key: `khac-${suffix}`, name: "" }
+          : same.some((site) => site.key === key) ? { key: `${key}-${suffix}`, name: `${same[0].name} ${same.length + 1}`.slice(0, 20) } : { key }));
         drawChannelRows();
         $$("#channelLinkRows > label").at(-1).querySelector("input").focus();
       });
@@ -17799,7 +17880,55 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         $("#channelManualDialog").showModal();
       });
       $("#channelManualClose").addEventListener("click", () => $("#channelManualDialog").close());
+      const youtubeCall = async (button, action, body = {}) => {
+        const text = button.textContent;
+        button.disabled = true;
+        button.textContent = "Đang lấy số từ YouTube…";
+        try {
+          const { snapshot } = await api(`/api/youtube/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, account: channelPlatform }) });
+          toast(`Đã cập nhật qua YouTube API: Đăng ký ${snapshot.followers == null ? "đang ẩn" : fmtNum(snapshot.followers)} · Video ${fmtNum(snapshot.video_count)} · View ${fmtNum(snapshot.total_views)}.`);
+          await loadChannels();
+        } finally {
+          button.disabled = false;
+          button.textContent = text;
+        }
+      };
+      $("#youtubeConnectButton").addEventListener("click", () => {
+        channelMenu(false);
+        $("#youtubeKeyInput").value = "";
+        $("#youtubeKeyNote").textContent = "App đọc thử kênh trong Link kênh, đọc được mới lưu key.";
+        $("#youtubeKeyDialog").showModal();
+      });
+      $("#youtubeKeyDialog").addEventListener("close", () => { $("#youtubeKeyInput").value = ""; });
+      $("#youtubeKeyClose").addEventListener("click", () => $("#youtubeKeyDialog").close());
+      $("#youtubeKeyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#youtubeKeySave").click(); } });
+      $("#youtubeKeySave").addEventListener("click", async (e) => {
+        const key = $("#youtubeKeyInput").value.trim();
+        if (!key) { $("#youtubeKeyInput").focus(); return; }
+        try {
+          await youtubeCall(e.currentTarget, "connect", { key });
+          $("#youtubeKeyDialog").close();
+        } catch (err) { $("#youtubeKeyNote").textContent = `⚠️ ${err?.error || err?.message || "Không kết nối được"}.`; }
+      });
+      $("#youtubeRefreshButton").addEventListener("click", (e) => youtubeCall(e.currentTarget, "refresh").catch((err) => { showError(err); loadYouTubeStatus(); }));
+      $("#youtubeDisconnectButton").addEventListener("click", async () => {
+        if (!confirm("Ngắt kết nối YouTube API cho mọi kênh YouTube? Key đã lưu sẽ bị xóa khỏi app, các mốc đã ghi vẫn còn.")) return;
+        try {
+          await api("/api/youtube/disconnect", { method: "POST" });
+          toast("Đã ngắt kết nối YouTube API.");
+          await loadChannels();
+        } catch (err) { showError(err); }
+      });
       $("#channelReloadButton")?.addEventListener("click", async () => {
+        if (channelBase(channelPlatform) === "youtube" && youtubeConnected) {
+          await youtubeCall($("#channelReloadButton"), "refresh").catch((err) => { showError(err); loadYouTubeStatus(); });
+          return;
+        }
+        if (channelPlatform !== "tiktok" && channelBase(channelPlatform) === "tiktok") { // Muse chỉ đọc tài khoản chính trên Chrome
+          if (tiktokConnected) $("#tiktokRefreshStatsButton").click();
+          else toast("Tài khoản này chưa có số tự động. Vào Thao tác để kết nối TikTok hoặc Nhập số liệu.");
+          return;
+        }
         if (channelPlatform !== "tiktok") { // đọc lại từ link
           const button = $("#channelReloadButton");
           button.disabled = true;
@@ -17818,7 +17947,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const oldText = btn.textContent;
         btn.textContent = "Đang lấy số qua TikTok API…";
         try {
-          const data = await api("/api/tiktok/refresh-stats", { method: "POST", body: JSON.stringify({}) });
+          const data = await api("/api/tiktok/refresh-stats", { method: "POST", body: JSON.stringify({ account: channelPlatform }) });
           const snap = data.snapshot || {};
           toast(`Đã cập nhật qua TikTok API: Follow ${fmtNum(snap.followers)} · Like ${fmtNum(snap.total_likes)} · View công khai ${fmtNum(snap.total_views)}.`);
           if (data.viewsError) toast(`Lưu ý: chưa lấy được tổng view video công khai (${data.viewsError}).`);
@@ -17830,7 +17959,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       $("#tiktokDisconnectButton")?.addEventListener("click", async () => {
         if (!confirm("Ngắt kết nối TikTok API? Token đã lưu sẽ bị xóa; số liệu đã ghi vẫn còn. Reload data qua Chrome và nhập tay không bị ảnh hưởng.")) return;
         try {
-          await api("/api/tiktok/disconnect", { method: "POST", body: JSON.stringify({}) });
+          await api("/api/tiktok/disconnect", { method: "POST", body: JSON.stringify({ account: channelPlatform }) });
           toast("Đã ngắt kết nối TikTok API và xóa token đã lưu.");
           await loadChannels();
         } catch (err) { showError(err); }

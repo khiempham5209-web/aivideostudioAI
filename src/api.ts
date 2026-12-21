@@ -23,6 +23,8 @@ import { assembleClips, probeMedia } from "./render/clip-assembler.js";
 import { cleanTransition } from "./render/scene-transitions.js";
 import { STAB_MAX_SEC, pruneStabilized, stabFileName, stabLevel, stabProgress, stabilizedFile } from "./render/stabilize.js";
 import { mergeClientPrefs } from "./client-prefs.js";
+import { fetchYouTubeChannel } from "./youtube-channel.js";
+import { channelAccounts, channelBase, readAccountKey, tiktokConnectionId } from "./channel-accounts.js";
 import { canReadChannelProfile, fetchChannelAvatar, readChannelProfile } from "./channel-profile.js";
 import { buildClipPlan, checkSubmission, planPartStatus, retimePlan, scriptKeyOf, type ClipFile, type ClipPlan, type ClipSlotName, type PlanScene } from "./clip-plan.js";
 import { getDurationSec } from "./assets/audio-tools.js";
@@ -162,6 +164,7 @@ import {
   createChannelSnapshot,
   listChannelSnapshots,
   getTikTokConnection,
+  listTikTokConnections,
   upsertTikTokConnection,
   patchTikTokConnection,
   deleteTikTokConnection,
@@ -5402,20 +5405,26 @@ function newestFirst<T extends { at: string }>(items: T[]): T[] {
 async function handleChannelProfile(req: IncomingMessage, res: ServerResponse, url: URL) {
   const user = requireUser(req, res);
   if (!user) return;
-  const platform = url.searchParams.get("platform") ?? "", link = url.searchParams.get("link") ?? "";
+  const account = url.searchParams.get("platform") ?? "", platform = channelBase(account), link = url.searchParams.get("link") ?? "";
   if (platform === "tiktok") {
-    const connection = getTikTokConnection(user.email);
+    const connection = getTikTokConnection(tiktokConnectionId(user.email, account));
     const avatar = await fetchChannelAvatar(connection?.avatar_url ?? null);
     sendJson(res, 200, { ok: true, profile: connection ? { name: connection.display_name, avatar, at: connection.last_sync_at } : null });
     return;
   }
+  const youtube = platform === "youtube" && link ? await getYouTubeConnection(user.email) : null;
   if (!link || !canReadChannelProfile(platform)) {
     sendJson(res, 200, { ok: true, profile: null, unsupported: !canReadChannelProfile(platform) });
     return;
   }
   try {
-    sendJson(res, 200, { ok: true, profile: await readChannelProfile(platform, link, url.searchParams.get("fresh") === "1") });
+    sendJson(res, 200, { ok: true, profile: await readChannelProfile(platform, link, url.searchParams.get("fresh") === "1"), api: Boolean(youtube) });
   } catch (error) {
+    const known = youtubeInfoOf(youtube, account);
+    if (known?.name) { // trang không đọc được thì dùng tên, ảnh lấy qua API
+      sendJson(res, 200, { ok: true, api: true, profile: { name: known.name, avatar: await fetchChannelAvatar(known.avatar), at: known.lastSyncAt } });
+      return;
+    }
     const reason = error instanceof Error && !/fetch failed|aborted|timeout/i.test(error.message) ? error.message : "Không kết nối được tới nền tảng";
     sendJson(res, 200, { ok: true, profile: null, reason });
   }
@@ -5735,8 +5744,9 @@ async function fetchTikTokPublicViews(accessToken: string): Promise<{ totalViews
 /** Fetch stats through the official API and record one snapshot
  *  (source "TikTok API") + notification. Shared by the manual
  *  "Cập nhật qua API" button and the first sync right after OAuth. */
-async function syncTikTokStats(ownerEmail: string) {
-  const connection = await ensureFreshTikTokConnection(ownerEmail);
+async function syncTikTokStats(ownerEmail: string, account = "tiktok") {
+  const connectionId = tiktokConnectionId(ownerEmail, account);
+  const connection = await ensureFreshTikTokConnection(connectionId);
   try {
     const user = await fetchTikTokUserInfo(connection.access_token);
     let views: { totalViews: number; videosCounted: number; truncated: boolean } | null = null;
@@ -5750,7 +5760,7 @@ async function syncTikTokStats(ownerEmail: string) {
     }
     const snapshot = createChannelSnapshot({
       ownerEmail,
-      platform: "tiktok",
+      platform: account,
       channelName: user.display_name ?? connection.display_name,
       followers: typeof user.follower_count === "number" ? user.follower_count : null,
       videoCount: typeof user.video_count === "number" ? user.video_count : null,
@@ -5758,7 +5768,7 @@ async function syncTikTokStats(ownerEmail: string) {
       totalViews: views ? views.totalViews : null,
       source: "TikTok API",
     });
-    patchTikTokConnection(ownerEmail, {
+    patchTikTokConnection(connectionId, {
       display_name: user.display_name ?? connection.display_name,
       avatar_url: user.avatar_url ?? connection.avatar_url,
       open_id: user.open_id ?? connection.open_id,
@@ -5769,7 +5779,7 @@ async function syncTikTokStats(ownerEmail: string) {
       ownerEmail,
       kind: "tiktok_api_sync",
       title: noticeTitle("TikTok API", "Số liệu kênh", "Đã cập nhật"),
-      body: `Follow ${snapshot.followers ?? "—"} · Video ${snapshot.video_count ?? "—"} · Like ${snapshot.total_likes ?? "—"} · View công khai ${snapshot.total_views ?? "—"}`,
+      body: `${account === "tiktok" ? "" : `${snapshot.channel_name ?? "TikTok"}: `}Follow ${snapshot.followers ?? "—"} · Video ${snapshot.video_count ?? "—"} · Like ${snapshot.total_likes ?? "—"} · View công khai ${snapshot.total_views ?? "—"}`,
       linkPage: "channels",
       dedupeKey: `tiktok_api_sync:${snapshot.id}`,
     });
@@ -5778,11 +5788,102 @@ async function syncTikTokStats(ownerEmail: string) {
     return { snapshot, views, viewsError };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    patchTikTokConnection(ownerEmail, { last_error: message });
+    patchTikTokConnection(connectionId, { last_error: message });
     throw error;
   }
 }
 
+
+/* YouTube Data API: key do chủ kênh tự dán, cất ở site_settings nên app và web
+ * dùng chung. Key không bao giờ được gửi lại xuống giao diện. */
+interface YouTubeInfo { name: string | null; avatar: string | null; lastSyncAt: string | null; lastError: string | null }
+/** Một key đọc được mọi kênh YouTube; accounts giữ tên, ảnh, lần lấy số của từng kênh gắn thêm. */
+interface YouTubeConnection extends YouTubeInfo { key: string; accounts?: Record<string, YouTubeInfo> }
+const youtubeInfoOf = (data: YouTubeConnection | null, account: string): YouTubeInfo | null => (account === "youtube" ? data : data?.accounts?.[account] ?? null);
+const withYouTubeInfo = (data: YouTubeConnection, account: string, info: YouTubeInfo): YouTubeConnection =>
+  (account === "youtube" ? { ...data, ...info } : { ...data, accounts: { ...data.accounts, [account]: info } });
+const youtubeSettingKey = (email: string) => `youtube-api:${email}`;
+async function getYouTubeConnection(email: string): Promise<YouTubeConnection | null> {
+  const data = safeParseJson(await getSiteSetting(youtubeSettingKey(email)) ?? "null") as YouTubeConnection | null;
+  return data?.key ? data : null;
+}
+async function saveYouTubeConnection(email: string, data: YouTubeConnection | null) {
+  // Ngắt kết nối thì ghi "{}" chứ không xóa dòng: máy khác còn bản nhớ cũ sẽ tưởng vẫn kết nối.
+  const saved = await setSiteSetting(youtubeSettingKey(email), JSON.stringify(data ?? {}));
+  if (!saved && process.env.DATABASE_URL) throw new Error("Chưa lưu được lên máy chủ dữ liệu, thử lại sau ít phút");
+}
+function youtubeLinkOf(email: string, account: string): string {
+  const config = safeParseJson(getUserSettings(email).channel_links ?? "null") as { links?: Record<string, string> } | null;
+  return config?.links?.[account] ?? "";
+}
+/** Đọc số qua API và ghi một mốc. newKey: đang kết nối lần đầu, key chỉ được lưu khi đọc được thật. */
+async function syncYouTubeStats(ownerEmail: string, account = "youtube", newKey?: string) {
+  const current = await getYouTubeConnection(ownerEmail);
+  const key = newKey ?? current?.key;
+  if (!key) throw new Error("Chưa kết nối YouTube API");
+  const link = youtubeLinkOf(ownerEmail, account);
+  if (!link) throw new Error("Chưa gắn link kênh YouTube. Vào Thao tác ▸ Cài đặt liên kết để gắn");
+  let stats;
+  try {
+    stats = await fetchYouTubeChannel(key, link);
+  } catch (error) {
+    if (!newKey && current) await saveYouTubeConnection(ownerEmail, withYouTubeInfo(current, account, {
+      ...(youtubeInfoOf(current, account) ?? { name: null, avatar: null, lastSyncAt: null }), lastError: error instanceof Error ? error.message : String(error),
+    })).catch(() => {});
+    throw error;
+  }
+  await saveYouTubeConnection(ownerEmail, withYouTubeInfo({ ...(current ?? { name: null, avatar: null, lastSyncAt: null, lastError: null }), key }, account, {
+    name: stats.name, avatar: stats.avatar, lastSyncAt: new Date().toISOString(), lastError: null,
+  }));
+  const snapshot = createChannelSnapshot({
+    ownerEmail, platform: account, channelName: stats.name, followers: stats.followers,
+    videoCount: stats.videoCount, totalLikes: null, totalViews: stats.totalViews, source: "YouTube API",
+  });
+  const created = createNotification({
+    ownerEmail,
+    kind: "youtube_api_sync",
+    title: noticeTitle("YouTube API", "Số liệu kênh", "Đã cập nhật"),
+    body: `${account === "youtube" ? "" : `${snapshot.channel_name ?? "YouTube"}: `}Đăng ký ${snapshot.followers ?? "đang ẩn"} · Video ${snapshot.video_count ?? "—"} · View ${snapshot.total_views ?? "—"}`,
+    linkPage: "channels",
+    dedupeKey: `youtube_api_sync:${snapshot.id}`,
+  });
+  if (created) emitNotificationsChanged();
+  emitDesktopDataChanged();
+  return snapshot;
+}
+
+async function handleYouTubeStatus(req: IncomingMessage, res: ServerResponse) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const account = readAccountKey(new URL(req.url ?? "/", "http://localhost").searchParams.get("account"), "youtube");
+  const connection = await getYouTubeConnection(user.email), info = youtubeInfoOf(connection, account);
+  sendJson(res, 200, { ok: true, connected: Boolean(connection), name: info?.name ?? null, lastSyncAt: info?.lastSyncAt ?? null, lastError: info?.lastError ?? null, hasLink: Boolean(youtubeLinkOf(user.email, account)) });
+}
+
+/** connect (kèm key) | refresh | disconnect */
+async function handleYouTubeAction(req: IncomingMessage, res: ServerResponse, action: string) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    if (action === "disconnect") {
+      await saveYouTubeConnection(user.email, null);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    const body = await readJsonBody(req).catch(() => ({})) as { key?: unknown; account?: unknown };
+    let key: string | undefined;
+    if (action === "connect") {
+      const raw = body.key;
+      key = typeof raw === "string" ? raw.trim() : "";
+      if (!/^[\w-]{20,200}$/.test(key)) { sendJson(res, 400, { error: "Key không đúng dạng, sao chép lại toàn bộ key rồi dán vào" }); return; }
+    }
+    sendJson(res, 200, { ok: true, snapshot: await syncYouTubeStats(user.email, readAccountKey(body.account, "youtube"), key) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`YouTube API ${action} failed:`, message);
+    sendJson(res, 502, { error: message });
+  }
+}
 
 /** Daily channel auto-fetch (Cài đặt → Tự động lấy số liệu kênh):
  *  two independent sources, each with own ON/OFF + up to 6 daily times
@@ -5852,12 +5953,23 @@ async function runChannelAutoFetchTick() {
       updateUserSettings(settings.email, { channel_auto_runs: JSON.stringify(runs), channel_auto_last_run: today });
       for (const d of due) {
         if (d.source === "api") {
-          if (!getTikTokConnection(settings.email)) {
-            console.error(`[channel-auto] ${settings.email} API ${d.time}: bật tự lấy nhưng chưa kết nối TikTok API — bỏ qua khung này hôm nay.`);
+          const links = getUserSettings(settings.email).channel_links;
+          const youtube = Boolean(await getYouTubeConnection(settings.email));
+          for (const account of youtube ? channelAccounts(links, "youtube").filter((x) => youtubeLinkOf(settings.email, x)) : []) {
+            try {
+              await syncYouTubeStats(settings.email, account);
+              console.log(`[channel-auto] ${settings.email} API ${d.time}: đã tự cập nhật số liệu YouTube ${today} ${hhmm}.`);
+            } catch (error) {
+              console.error(`[channel-auto] ${settings.email} API ${d.time}: tự lấy số liệu YouTube THẤT BẠI:`, error instanceof Error ? error.message : String(error));
+            }
+          }
+          const tiktok = channelAccounts(links, "tiktok").filter((x) => getTikTokConnection(tiktokConnectionId(settings.email, x)));
+          if (!tiktok.length) {
+            if (!youtube) console.error(`[channel-auto] ${settings.email} API ${d.time}: bật tự lấy nhưng chưa kết nối API nào — bỏ qua khung này hôm nay.`);
             continue;
           }
-          try {
-            const { snapshot } = await syncTikTokStats(settings.email);
+          for (const account of tiktok) try {
+            const { snapshot } = await syncTikTokStats(settings.email, account);
             console.log(`[channel-auto] ${settings.email} API ${d.time}: đã tự cập nhật số liệu kênh ${today} ${hhmm} (follow ${snapshot.followers ?? "—"}).`);
           } catch (error) {
             console.error(`[channel-auto] ${settings.email} API ${d.time}: tự lấy số liệu kênh THẤT BẠI:`, error instanceof Error ? error.message : String(error));
@@ -5895,14 +6007,15 @@ async function handleTikTokStatus(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
-  const connection = getTikTokConnection(user.email);
+  const account = readAccountKey(new URL(req.url ?? "/", "http://localhost").searchParams.get("account"), "tiktok");
+  const connection = getTikTokConnection(tiktokConnectionId(user.email, account));
   sendJson(res, 200, {
     ok: true,
     // Keys live on the production server only (secret never syncs to
     // exe). A merged connection row proves keys exist server-side, so
     // exe must not claim "missing on Render" just because its local
     // backend has no secret.
-    configured: isTikTokConfigured() || Boolean(connection),
+    configured: isTikTokConfigured() || listTikTokConnections(user.email).length > 0,
     keysHere: isTikTokConfigured(),
     isLocalBackend: !IS_PRODUCTION,
     connected: Boolean(connection),
@@ -5933,8 +6046,10 @@ async function handleTikTokConnect(req: IncomingMessage, res: ServerResponse) {
   }
   const state = randomBytes(24).toString("base64url");
   const redirectUri = tiktokRedirectUri(req);
+  const account = readAccountKey(new URL(req.url ?? "/", "http://localhost").searchParams.get("account"), "tiktok");
   await setSiteSetting(`tiktok_oauth_state:${state}`, JSON.stringify({
     ownerEmail: user.email,
+    account,
     redirectUri,
     createdAt: new Date().toISOString(),
   }));
@@ -5944,6 +6059,8 @@ async function handleTikTokConnect(req: IncomingMessage, res: ServerResponse) {
   authorize.searchParams.set("response_type", "code");
   authorize.searchParams.set("redirect_uri", redirectUri);
   authorize.searchParams.set("state", state);
+  // Tài khoản gắn thêm: luôn hiện trang xin quyền để còn đổi tài khoản, không tự nối lại tài khoản đang đăng nhập.
+  if (account !== "tiktok") authorize.searchParams.set("disable_auto_auth", "1");
   redirect(res, authorize.toString());
 }
 
@@ -5964,7 +6081,7 @@ async function handleTikTokCallback(req: IncomingMessage, res: ServerResponse, u
   const stored = await getSiteSetting(stateKey).catch(() => null);
   // One-time use: consume the state whatever happens next.
   await deleteSiteSetting(stateKey).catch(() => {});
-  let parsed: { ownerEmail?: string; redirectUri?: string; createdAt?: string } | null = null;
+  let parsed: { ownerEmail?: string; account?: string; redirectUri?: string; createdAt?: string } | null = null;
   try {
     parsed = stored ? JSON.parse(stored) : null;
   } catch {
@@ -5999,14 +6116,22 @@ async function handleTikTokCallback(req: IncomingMessage, res: ServerResponse, u
       grant_type: "authorization_code",
       redirect_uri: parsed.redirectUri,
     });
-    upsertTikTokConnection(tiktokConnectionFromTokens(parsed.ownerEmail, tokens, getTikTokConnection(parsed.ownerEmail)));
+    await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+    const account = readAccountKey(parsed.account, "tiktok"), connectionId = tiktokConnectionId(parsed.ownerEmail, account);
+    const others = channelAccounts(getUserSettings(parsed.ownerEmail).channel_links, "tiktok").filter((x) => x !== account);
+    const twin = tokens.open_id ? others.map((x) => getTikTokConnection(tiktokConnectionId(parsed.ownerEmail as string, x))).find((x) => x?.open_id === tokens.open_id) : undefined;
+    if (twin) {
+      fail(`Tài khoản TikTok "${twin.display_name ?? ""}" đã nối ở tag khác rồi. Mở tiktok.com, đổi sang tài khoản cần thêm, rồi bấm "Kết nối TikTok" lại.`);
+      return;
+    }
+    upsertTikTokConnection(tiktokConnectionFromTokens(connectionId, tokens, getTikTokConnection(connectionId)));
     emitDesktopDataChanged();
     // First sync right away so Quản lý kênh shows API numbers and the
     // demo/review flow ends with visible data. A sync failure does
     // not undo the connection — it is recorded as last_error.
     let syncNote = "";
     try {
-      const { snapshot } = await syncTikTokStats(parsed.ownerEmail);
+      const { snapshot } = await syncTikTokStats(parsed.ownerEmail, account);
       syncNote = ` Số liệu mới nhất đã ghi: Follow ${snapshot.followers ?? "—"}, Like ${snapshot.total_likes ?? "—"}, ${snapshot.video_count ?? "—"} video (nguồn: TikTok API).`;
     } catch (error) {
       console.error("TikTok first sync after connect failed:", error instanceof Error ? error.message : String(error));
@@ -6023,7 +6148,8 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
   const user = requireUser(req, res);
   if (!user) return;
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
-  if (!getTikTokConnection(user.email)) {
+  const account = readAccountKey((await readJsonBody(req).catch(() => ({})) as { account?: unknown }).account, "tiktok");
+  if (!getTikTokConnection(tiktokConnectionId(user.email, account))) {
     sendJson(res, 409, { error: "Chưa kết nối TikTok — bấm \"Kết nối TikTok\" trước." });
     return;
   }
@@ -6031,14 +6157,14 @@ async function handleTikTokRefreshStats(req: IncomingMessage, res: ServerRespons
     if (!isTikTokConfigured() && !IS_PRODUCTION) {
       const token = process.env.DEVICE_SYNC_TOKEN ?? "";
       if (token) {
-        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/tiktok-refresh`, { method:"POST", headers:{Authorization:`Bearer ${token}`}, signal: AbortSignal.timeout(60000) });
+        const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/tiktok-refresh`, { method:"POST", headers:{Authorization:`Bearer ${token}`, "Content-Type":"application/json"}, body: JSON.stringify({ account }), signal: AbortSignal.timeout(60000) });
         const data = (await resp.json().catch(()=>({}))) as Record<string,unknown>;
         if (!resp.ok) throw new Error(String(data.error ?? `HTTP ${resp.status}`));
         await mergeBridgeTablesFromPostgres({ tables: ["user_settings", "devices"] }).catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
         sendJson(res,200,data); return;
       }
     }
-    const { snapshot, views, viewsError } = await syncTikTokStats(user.email);
+    const { snapshot, views, viewsError } = await syncTikTokStats(user.email, account);
     sendJson(res, 200, {
       ok: true,
       snapshot,
@@ -6060,9 +6186,10 @@ async function handleDesktopTikTokRefresh(req: IncomingMessage, res: ServerRespo
   const email = await resolveDeviceTokenEmail(token);
   if (!email) { sendJson(res, 401, { error: "Invalid or unknown device token" }); return; }
   await mergeBridgeTablesFromPostgres().catch((e)=>console.error("Bridge merge failed:", e instanceof Error?e.message:String(e)));
-  if (!getTikTokConnection(email)) { sendJson(res,409,{error:"Chưa kết nối TikTok"}); return; }
+  const account = readAccountKey((await readJsonBody(req).catch(() => ({})) as { account?: unknown }).account, "tiktok");
+  if (!getTikTokConnection(tiktokConnectionId(email, account))) { sendJson(res,409,{error:"Chưa kết nối TikTok"}); return; }
   try {
-    const { snapshot, views, viewsError } = await syncTikTokStats(email);
+    const { snapshot, views, viewsError } = await syncTikTokStats(email, account);
     emitDesktopDataChanged();
     sendJson(res,200,{ok:true,snapshot,publicVideosCounted:views?.videosCounted??null,viewsTruncated:views?.truncated??false,viewsError});
   } catch(e){ sendJson(res,502,{error:e instanceof Error?e.message:String(e)}); }
@@ -6071,7 +6198,8 @@ async function handleDesktopTikTokRefresh(req: IncomingMessage, res: ServerRespo
 async function handleTikTokDisconnect(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
-  const connection = getTikTokConnection(user.email);
+  const account = readAccountKey((await readJsonBody(req).catch(() => ({})) as { account?: unknown }).account, "tiktok");
+  const connection = getTikTokConnection(tiktokConnectionId(user.email, account));
   if (!connection) {
     sendJson(res, 200, { ok: true, disconnected: false });
     return;
@@ -6089,7 +6217,7 @@ async function handleTikTokDisconnect(req: IncomingMessage, res: ServerResponse)
       console.error("TikTok token revoke failed (deleting local connection anyway):", error instanceof Error ? error.message : String(error));
     }
   }
-  deleteTikTokConnection(user.email);
+  deleteTikTokConnection(connection.owner_email);
   emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, disconnected: true });
 }
@@ -6705,7 +6833,7 @@ async function handleCreateChannelSnapshot(req: IncomingMessage, res: ServerResp
   if (!user) return;
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const platform = String(body.platform ?? "tiktok");
-  if (!CHANNEL_PLATFORMS.includes(platform as never) && !/^khac-[a-z0-9]{1,20}$/.test(platform)) { // khac-…: nền tảng tự đặt tên
+  if (!CHANNEL_PLATFORMS.includes(channelBase(platform) as never) && !/^khac-[a-z0-9]{1,20}$/.test(platform)) { // khac-…: nền tảng tự đặt tên
     sendJson(res, 400, { error: "platform không hợp lệ" });
     return;
   }
@@ -7178,7 +7306,7 @@ async function computeOpsStatsPayload(ownerEmail: string, range: string, custom?
   // Số theo dõi mới nhất của từng nền tảng, kể cả nền tảng tự thêm (bỏ qua mốc không nhập follow).
   const followersByPlatform: Record<string, number> = {};
   for (const s of snapshots) if (s.followers !== null) followersByPlatform[s.platform] ??= s.followers;
-  for (const platform of CHANNEL_PLATFORMS) {
+  for (const platform of new Set(snapshots.map((s) => s.platform))) {
     const rows = snapshots.filter((s) => s.platform === platform);
     if (!rows.length) continue;
     const latest = rows[0];
@@ -11247,6 +11375,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           return trimmed;
         })(),
       });
+      if ((body as { channelLinks?: unknown }).channelLinks) { // bỏ tag tài khoản TikTok thì xóa luôn quyền truy cập đã lưu của nó
+        const kept = channelAccounts(getUserSettings(user.email).channel_links, "tiktok").map((account) => tiktokConnectionId(user.email, account));
+        for (const row of listTikTokConnections(user.email)) if (!kept.includes(row.owner_email)) deleteTikTokConnection(row.owner_email);
+      }
       sendJson(res, 200, { ok: true, settings });
       return;
     }
@@ -11480,6 +11612,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "POST" && url.pathname === "/api/channels/snapshots") {
       await handleCreateChannelSnapshot(req, res);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/youtube/status") {
+      await handleYouTubeStatus(req, res);
+      return;
+    }
+    const youtubeAction = url.pathname.match(/^\/api\/youtube\/(connect|refresh|disconnect)$/);
+    if (req.method === "POST" && youtubeAction) {
+      await handleYouTubeAction(req, res, youtubeAction[1]);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/tiktok/status") {
