@@ -237,7 +237,7 @@ export async function concatWithSilence(
 
     return { leadingSilenceSec: gapSec, segmentDurationsSec };
   } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); // a locked temp file must not fail a finished job
   }
 }
 

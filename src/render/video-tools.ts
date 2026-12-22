@@ -40,13 +40,16 @@ export async function fitClipToDuration(
   targetSec: number,
   outPath: string,
   fps = 30,
+  /** Play a too short clip up to this many times slower before holding its last frame. */
+  maxSlow = 1,
 ): Promise<void> {
   const inDur = await getDurationSec(inPath);
   const target = Math.max(0.1, targetSec);
   const args = ["-y", "-i", inPath];
   if (target > inDur + 0.02) {
-    const ext = target - inDur;
-    args.push("-vf", `tpad=stop_mode=clone:stop_duration=${ext.toFixed(3)}`);
+    const slow = Math.min(maxSlow, target / inDur);
+    const ext = target - inDur * slow;
+    args.push("-vf", [...(slow > 1 ? [`setpts=PTS*${slow.toFixed(4)}`, `fps=${fps}`] : []), `tpad=stop_mode=clone:stop_duration=${(ext + 0.1).toFixed(3)}`].join(","));
   }
   args.push("-t", target.toFixed(3), ...ENCODE(fps), outPath);
   await run(FFMPEG_BIN, args);
@@ -227,7 +230,7 @@ export async function concatVideos(clipPaths: string[], outPath: string): Promis
     await writeFile(listFile, body, "utf8");
     await run(FFMPEG_BIN, ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outPath]);
   } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); // a locked temp file must not fail a finished job
   }
 }
 
@@ -268,7 +271,7 @@ export async function concatWithTransitions(
     await Promise.all([worker(), worker(), worker()]);
     await concatVideos(pieces, outPath);
   } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); // a locked temp file must not fail a finished job
   }
 }
 

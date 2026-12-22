@@ -219,6 +219,7 @@ export interface UserSettingsRecord {
   channel_auto_config: string | null;
   /** Link kênh, nền tảng thêm và thứ tự tag: { links, extra, order }. */
   channel_links: string | null;
+  voice_default: string | null;
   /** Map "api:HH:MM"|"bot:HH:MM" -> "YYYY-MM-DD" đã chạy, chống trùng
    *  theo từng khung giờ trong ngày. */
   channel_auto_runs: string | null;
@@ -451,6 +452,8 @@ const DB_PATH = resolve("data", "app.db");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
+// Another program reading the file for a moment must not fail a long job.
+db.exec("PRAGMA busy_timeout = 8000");
 // node:sqlite turns foreign-key enforcement ON by default (Node 26 in the
 // desktop base pack). The whole data layer assumes it is OFF: the startup
 // Postgres restore replaces tables parent-first (DELETE FROM users/projects
@@ -573,6 +576,7 @@ db.exec(`
     channel_auto_last_run TEXT,
     channel_auto_config TEXT,
     channel_links TEXT,
+    voice_default TEXT,
     channel_auto_runs TEXT,
     product_rules TEXT,
     story_rules TEXT,
@@ -1039,6 +1043,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN channel_auto_last_run TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_config TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_links TEXT",
+  "ALTER TABLE user_settings ADD COLUMN voice_default TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_runs TEXT",
 ]) {
   try {
@@ -1433,6 +1438,7 @@ async function initPostgresMirror() {
         channel_auto_last_run TEXT,
         channel_auto_config TEXT,
         channel_links TEXT,
+    voice_default TEXT,
         channel_auto_runs TEXT,
         product_rules TEXT,
         story_rules TEXT,
@@ -1856,6 +1862,7 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_auto_last_run", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_last_run TEXT` },
     { label: "user_settings.channel_auto_config", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_config TEXT` },
     { label: "user_settings.channel_links", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_links TEXT` },
+    { label: "user_settings.voice_default", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS voice_default TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
     { label: "sync_watermarks_remote", sql: `CREATE TABLE IF NOT EXISTS sync_watermarks_remote (device_id TEXT NOT NULL, table_name TEXT NOT NULL, watermark TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(device_id, table_name))` },
@@ -2093,17 +2100,22 @@ async function pgExec(sql: string, params: unknown[] = []): Promise<boolean> {
   return succeeded;
 }
 
-function mirrorUpsert(table: string, row: DbRow, conflictKey: string) {
-  const cols = Object.keys(row);
-  const params = cols.map((col) => row[col]);
-  const placeholders = cols.map((_, index) => `$${index + 1}`).join(", ");
+function mirrorUpsert(table: string, row: DbRow, conflictKey: string) { mirrorUpsertMany(table, [row], conflictKey); }
+/** Rows that belong together go in ONE statement, so another machine that
+ *  syncs meanwhile sees all of them or none (2026-12-21: a PC read 27 of 150
+ *  scenes and made a one-minute voice). All rows have the same columns. */
+function mirrorUpsertMany(table: string, rows: DbRow[], conflictKey: string) {
+  if (!rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const params = rows.flatMap((row) => cols.map((col) => row[col]));
+  const values = rows.map((_, r) => `(${cols.map((_, i) => `$${r * cols.length + i + 1}`).join(", ")})`).join(", ");
   // Quote every identifier: column names like timeline_clips.freeze are
   // reserved words in Postgres and fail unquoted.
   const q = (name: string) => `"${name.replace(/"/g, '""')}"`;
   const conflictCols = conflictKey.split(",").map((c) => q(c.trim())).join(", ");
   const updates = cols.filter((col) => col !== conflictKey).map((col) => `${q(col)} = EXCLUDED.${q(col)}`).join(", ");
   void pgExec(
-    `INSERT INTO ${table} (${cols.map(q).join(", ")}) VALUES (${placeholders}) ON CONFLICT (${conflictCols}) DO UPDATE SET ${updates}`,
+    `INSERT INTO ${table} (${cols.map(q).join(", ")}) VALUES ${values} ON CONFLICT (${conflictCols}) DO UPDATE SET ${updates}`,
     params,
   );
 }
@@ -2164,6 +2176,8 @@ export type MergeTable = keyof typeof MERGE_TABLE_STAMPS;
  *  from an offline machine still lands because its stamp is newer
  *  than the watermark it missed. */
 const MERGE_OVERLAP_MS = 5 * 60 * 1000;
+/** Tables written many rows at a time, where a pull can land in the middle. */
+const OVERLAP_TABLES = new Set(["scenes", "timeline_tracks", "timeline_clips", "assets", "products"]);
 
 /** Normalize any stamp shape (ISO text, PG timestamp Date, local-offset
  *  text) to canonical ISO so string comparison is chronological. */
@@ -2862,7 +2876,7 @@ function missingLocalRows(table: string): boolean {
   return !db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get();
 }
 
-const SCENES_REPAIR_KEY = "__scenes_repair_20261216__";
+const SCENES_REPAIR_KEY = "__scenes_repair_20261221__";
 
 async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promise<void> {
   const pool = pgPool;
@@ -2882,8 +2896,8 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   // Neon instead of full-pulling every table. A genuinely new machine
   // has no remote rows and still full-pulls once, then seeds.
   // One-time repair per machine: scenes wrongly deleted by late delete
-  // markers (fixed in replaceProjectScenes) are still on Neon, so pull that
-  // table once in full. The marker is set only after a clean merge.
+  // markers, or skipped while a script was still being written (both fixed in
+  // replaceProjectScenes), are still on Neon, so pull that table once in full. The marker is set only after a clean merge.
   const repairScenes = tables.includes("scenes") && !getWatermark(SCENES_REPAIR_KEY);
   if (repairScenes) db.prepare("DELETE FROM sync_watermarks WHERE table_name = 'scenes'").run();
   if (tables.some((t) => !getWatermark(t))) {
@@ -2901,7 +2915,9 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
   const fetched: Array<{ table: string; rows: DbRow[]; maxStamp: string }> = [];
   // Layer 3: one combined freshness query instead of ~20 per-table
   // queries when nothing changed. Tables whose newest stamp is not
-  // past our watermark are skipped without a fetch query.
+  // past our watermark are skipped without a fetch query. Not while the
+  // watermark is still inside the overlap window: rows with the same or an
+  // older stamp may have landed after the last pull.
   const freshTables = new Set<string>(tables);
   try {
     const parts = tables.map((t) => {
@@ -2912,7 +2928,8 @@ async function doMergeBridgeTablesFromPostgres(onlyTables?: MergeTable[]): Promi
     const res = await pool.query(parts.join(" UNION ALL "));
     for (const r of res.rows as Array<{ t: string; m: string | null }>) {
       const wm = getWatermark(r.t);
-      if (wm && r.m && normalizeStamp(r.m) <= wm) freshTables.delete(r.t);
+      const settled = !wm || !OVERLAP_TABLES.has(r.t) || Date.now() - Date.parse(wm) > MERGE_OVERLAP_MS;
+      if (wm && r.m && settled && normalizeStamp(r.m) <= wm) freshTables.delete(r.t);
     }
   } catch (e) { console.warn("merge freshness pre-check failed, fetching all:", e instanceof Error ? e.message : String(e)); }
   const fetchFailures: string[] = [];
@@ -4653,6 +4670,15 @@ export function listProjectsWithPartsDoing(): ProjectRecord[] {
   return db.prepare(`SELECT * FROM projects WHERE ${NOT_TRASHED} AND parts_json LIKE '%"status":"doing"%'`).all() as ProjectRecord[];
 }
 
+/** Story projects whose video the exe joins. */
+export function listStoriesForExeVideo(): ProjectRecord[] {
+  return db.prepare(`SELECT * FROM projects WHERE ${NOT_TRASHED} AND mode <> 'affiliate' AND parts_json LIKE '%"video":"exe"%' AND parts_json LIKE '%"illustrations":{%'`).all() as ProjectRecord[];
+}
+
+export function hasActiveRenderJob(): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM render_jobs WHERE status IN ('queued','running') LIMIT 1").get());
+}
+
 export function getProject(projectId: string): ProjectRecord | undefined {
   return db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRecord | undefined;
 }
@@ -4877,10 +4903,32 @@ export function replaceProjectScenes(
       row.created_at,
       row.updated_at,
     );
-    mirrorUpsert("scenes", row as unknown as DbRow, "id");
     return row;
   });
+  mirrorUpsertMany("scenes", rows as unknown as DbRow[], "id");
   return rows;
+}
+
+/** Before a voice or video is made: every scene of the project the shared
+ *  store has. Offline keeps what is here. */
+export async function pullProjectScenes(projectId: string): Promise<void> {
+  const pool = pgPool;
+  if (!pool) return;
+  try {
+    await pgWriteQueue; // edits and deletes made here come first
+    const { rows } = await pool.query('SELECT * FROM scenes WHERE "project_id" = $1', [projectId]);
+    const localCols = new Set((db.prepare("PRAGMA table_info(scenes)").all() as Array<{ name: string }>).map((c) => c.name));
+    inOneWrite(() => {
+      for (const row of rows as DbRow[]) {
+        const local = db.prepare("SELECT updated_at FROM scenes WHERE id = ?").get(row.id) as { updated_at: string } | undefined;
+        if (local && normalizeStamp(local.updated_at) >= normalizeStamp(row.updated_at)) continue;
+        const cols = Object.keys(row).filter((c) => localCols.has(c));
+        db.prepare(`INSERT OR REPLACE INTO scenes (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((c) => row[c]));
+      }
+    });
+  } catch (error) {
+    console.warn("Pulling the project's scenes failed, using the local ones:", error instanceof Error ? error.message : String(error));
+  }
 }
 
 export function addProjectScene(projectId: string, data: { voiceText: string; sceneType?: string; templateId?: string }): SceneRecord {
@@ -6041,7 +6089,7 @@ const SETTINGS_FIELD_GROUPS = {
   fixedAccount: [
     "storage_quota_bytes", "credits", "default_language", "default_ratio", "default_quality",
     "theme", "ui_scale", "storage_mode", "save_root", "nav_config", "nav_visible_count",
-    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links",
+    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links", "voice_default",
   ],
   transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
 } as const;
@@ -6135,7 +6183,7 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links" | "voice_default">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   const stamps = parseFieldStamps(current as unknown as Record<string, unknown>);
@@ -6148,7 +6196,7 @@ export function updateUserSettings(
   }
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, field_stamps_json = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, voice_default = ?, field_stamps_json = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -6175,6 +6223,7 @@ export function updateUserSettings(
     data.theme_colors === undefined ? (current.theme_colors ?? null) : data.theme_colors,
     data.client_prefs === undefined ? (current.client_prefs ?? null) : data.client_prefs,
     data.channel_links === undefined ? (current.channel_links ?? null) : data.channel_links,
+    data.voice_default === undefined ? (current.voice_default ?? null) : data.voice_default,
     JSON.stringify(stamps),
     nowIso(),
     email,

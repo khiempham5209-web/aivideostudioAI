@@ -1253,6 +1253,12 @@
       .voice-library-panel { grid-area: voice-library; min-width: 0; }
       .voice-settings-head { align-items: flex-start; }
       .voice-settings-titlewrap { min-width: 0; }
+      .voice-head-side { flex: none; margin-left: auto; display: grid; justify-items: end; gap: 6px; }
+      .voice-default-acts { display: flex; gap: 6px; }
+      .voice-default-btn { width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 999px; background: var(--accent-soft); color: var(--text); font-size: 15px; cursor: pointer; }
+      .voice-default-btn:hover { border-color: var(--accent-light); }
+      .voice-default-btn.on { border-color: #16a34a; background: rgba(22,163,74,.25); }
+      .voice-default-btn[hidden] { display: none; }
       .voice-settings-summary {
         display: flex;
         flex-wrap: wrap;
@@ -4122,7 +4128,7 @@
           </div>
           <div class="grid voice-page-grid">
             <div class="panel voice-settings-panel">
-              <div class="panel-head voice-settings-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice" role="button" aria-expanded="true"><div class="voice-settings-titlewrap"><h3>⚙️ Cài đặt voice</h3><div class="voice-settings-summary" id="voiceSettingsSummary"></div></div><span class="voice-settings-arrow" id="voiceSettingsArrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></div>
+              <div class="panel-head voice-settings-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice" role="button" aria-expanded="true"><div class="voice-settings-titlewrap"><h3>⚙️ Cài đặt voice</h3><div class="voice-settings-summary" id="voiceSettingsSummary"></div></div><div class="voice-head-side"><span class="voice-settings-arrow" id="voiceSettingsArrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span><span class="voice-default-acts"><button type="button" class="voice-default-btn" id="voiceDefaultBack" aria-label="Về cài đặt mặc định" hidden>↺</button><button type="button" class="voice-default-btn" id="voiceDefaultPin" aria-label="Đặt làm mặc định">📌</button></span></div></div>
               <div class="panel-body field-stack" id="voiceSettingsBody">
                 <div><label for="voiceName">Giọng đang chọn</label><select id="voiceName"></select><p class="tiny" id="selectedVoiceMeta" style="margin-top:8px;"></p></div>
                 <div>
@@ -8998,8 +9004,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const defaultRatio = mode === "affiliate" ? "9:16" : "16:9";
         $$("#ratioPicker button").forEach((b) => b.classList.toggle("active", b.textContent.trim() === defaultRatio));
         if (mode !== "affiliate") {
-          const minan = (state.voices || []).find((v) => v.id === "vieneu-minan-admin" && v.status === "ready");
-          if (minan && typeof chooseVoice === "function") chooseVoice(minan.id);
+          const own = (state.voices || []).find((v) => v.id === voiceDefault().voiceId && v.status === "ready");
+          if (own) chooseVoice(own.id);
         }
         syncStyleOptionsForMode(mode);
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
@@ -9628,10 +9634,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // is also what's hashed into the TTS cache signature: an unnoticed
         // mismatch there wipes and re-synthesizes every already-generated
         // scene even though nothing was deliberately changed.
-        if ($("#speed") && project.voice_speed != null) setRangeValue($("#speed"), project.voice_speed);
-        if ($("#pitch") && project.voice_pitch != null) setRangeValue($("#pitch"), project.voice_pitch);
-        if ($("#volume") && project.voice_volume != null) setRangeValue($("#volume"), project.voice_volume);
-        updateVoiceSliderLabels();
+        applyVoicePanel();
         syncProjectControls();
         updateCreatePreview();
         applyPreviewAspect();
@@ -9706,6 +9709,48 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if ($("#voiceName2")) chooseVoice2(state.selectedVoice2Id || state.voices.find((v) => v.status === "ready")?.id || "");
       }
 
+      // Mặc định của khung Cài đặt voice: cấu hình cố định theo tài khoản
+      // (user_settings.voice_default), chỉ đổi khi bấm ghim.
+      const VOICE_BUILTIN = { voiceId: "vieneu-minan-admin", voice2Id: "", speed: 1, pitch: 0, volume: 100 };
+      function voiceDefault() {
+        try { const own = JSON.parse(state.settings?.voice_default || "null"); if (own) return { ...VOICE_BUILTIN, ...own }; } catch { /* hỏng: dùng bản gốc */ }
+        const last = prefGet("voice", {}) || {}; // chưa ghim lần nào: giữ mức đang dùng
+        return { ...VOICE_BUILTIN, ...Object.fromEntries(["speed", "pitch", "volume"].filter((k) => last[k] !== undefined).map((k) => [k, last[k]])) };
+      }
+      const voicePanelNow = () => ({ voiceId: state.selectedVoiceId, voice2Id: activeVoice2Id(), speed: Number($("#speed").value), pitch: Number($("#pitch").value), volume: Number($("#volume").value) });
+      function setVoicePanel(v) {
+        const ready = (id) => { const x = state.voices.find((y) => y.id === id); return !state.voices.length || (x && x.status === "ready"); };
+        state.selectedVoiceId = ready(v.voiceId) ? v.voiceId : state.serverDefaultVoice || v.voiceId;
+        state.voiceMode = v.voice2Id ? "2" : "1";
+        if ($("#voiceMode")) $("#voiceMode").value = state.voiceMode;
+        if ($("#voiceName2Wrap")) $("#voiceName2Wrap").style.display = v.voice2Id ? "block" : "none";
+        if (v.voice2Id) chooseVoice2(v.voice2Id);
+        setRangeValue($("#speed"), v.speed); setRangeValue($("#pitch"), v.pitch); setRangeValue($("#volume"), v.volume);
+        chooseVoice(state.selectedVoiceId);
+        updateVoiceSliderLabels();
+      }
+      /** Dự án đã có voice: đúng giọng và mức đã đọc. Chưa có: theo mặc định.
+       *  Cùng dự án thì không đụng vào phần đang chỉnh dở. */
+      function applyVoicePanel(force) {
+        const p = state.activeProject, made = /^voice/i.test(p?.voiceAsset?.fileName || "") ? p.voiceAsset : null;
+        const key = `${p?.id || ""}|${made?.assetId || ""}|${made ? "" : JSON.stringify(voiceDefault())}|${state.voices.length}`;
+        if (!force && key === state.voicePanelKey) return;
+        state.voicePanelKey = key;
+        setVoicePanel(made && !force ? { voiceId: p.voice_id, voice2Id: p.voice_2_id || "", speed: p.voice_speed ?? 1, pitch: p.voice_pitch ?? 0, volume: p.voice_volume ?? 100 } : voiceDefault());
+      }
+      const voiceDefaultText = (v) => { const x = state.voices.find((y) => y.id === v.voiceId); return `${x?.label || x?.name || v.voiceId}${v.voice2Id ? " + giọng 2" : ""} · ${Number(v.speed).toFixed(2)}x · Pitch ${v.pitch} · ${v.volume}%`; };
+      function paintVoiceDefault() {
+        const pin = $("#voiceDefaultPin"), back = $("#voiceDefaultBack");
+        if (!pin || !state.voices.length) return false;
+        const now = voicePanelNow(), def = voiceDefault(), same = Object.keys(VOICE_BUILTIN).every((k) => String(now[k]) === String(def[k]));
+        const saved = Boolean(state.settings?.voice_default) && same;
+        pin.classList.toggle("on", saved);
+        pin.title = saved ? `Đang là mặc định: ${voiceDefaultText(def)}` : `Đặt làm mặc định: ${voiceDefaultText(now)}`;
+        back.hidden = same;
+        back.title = `Về mặc định: ${voiceDefaultText(def)}`;
+        return saved;
+      }
+
       function chooseVoice(id) {
         state.selectedVoiceId = id;
         const v = state.voices.find((voice) => voice.id === id);
@@ -9718,6 +9763,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (button && !button.disabled) button.textContent = isSelected ? "Đã chọn" : "Chọn";
         });
         updateAdhocVoiceUsingLabel();
+        updateVoiceSettingsSummary();
       }
 
       // The ad-hoc text-to-voice box has no voice/speed pickers of its own —
@@ -11983,6 +12029,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           [`Pitch ${$("#pitch")?.value || 0}`, false],
           [`Âm lượng ${$("#volume")?.value || 100}%`, false],
         ];
+        if (paintVoiceDefault()) chips.push(["Mặc định", false]);
         el.replaceChildren(...chips.map(([text, strong]) => {
           const chip = document.createElement("span");
           chip.className = "voice-summary-chip";
@@ -12640,15 +12687,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           ensurePickedSlots();
           renderAllProjectPickers();
           window.applyCreateDefaults?.();
-          const voicePrefs = prefGet("voice", {}) || {};
-          if (voicePrefs.speed && $("#speed")) setRangeValue($("#speed"), voicePrefs.speed);
-          if (voicePrefs.pitch !== undefined && $("#pitch")) setRangeValue($("#pitch"), voicePrefs.pitch);
-          if (voicePrefs.volume !== undefined && $("#volume")) setRangeValue($("#volume"), voicePrefs.volume);
-          updateVoiceSliderLabels();
           state.previewFit = prefGet("timeline.previewFit", state.previewFit);
           renderRecentProjects();
           renderProjects();
         }
+        applyVoicePanel(); // giọng mặc định đổi (cả từ máy khác) thì áp lại
+        updateVoiceSettingsSummary();
         if ($("#settingsCredits")) $("#settingsCredits").value = String(data.settings.credits ?? 0);
         if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
         if ($("#settingsNotifSound")) $("#settingsNotifSound").checked = data.settings.notif_sound !== 0;
@@ -12718,13 +12762,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadVoices() {
         const data = await api("/api/voices");
         state.voices = data.voices || [];
-        state.selectedVoiceId = data.defaultVoice || "";
-        // Batch 2026-12-08: do not reset the speed slider to the server
-        // default on every load — it clobbered the user's saved 1.10x
-        // back to 1 while the label/pref still said 1.10.
-        const savedSpeed = (prefGet("voice", {}) || {}).speed;
-        if (!savedSpeed) setRangeValue($("#speed"), data.defaultSpeed || 1);
-        updateVoiceSliderLabels();
+        state.serverDefaultVoice = data.defaultVoice || "";
+        applyVoicePanel();
         renderVoices();
         renderDashboard();
       }
@@ -12753,6 +12792,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (volumeEl) volumeEl.textContent = `${volume}%${volume === 100 ? " (bình thường)" : volume < 100 ? " (nhỏ hơn)" : " (to hơn)"}`;
 
         updateAdhocVoiceUsingLabel();
+        updateVoiceSettingsSummary();
       }
       $("#speed")?.addEventListener("input", () => { updateVoiceSliderLabels(); updateScriptDurationEstimate(); prefSet("voice.speed", Number($("#speed").value)); });
       $("#pitch")?.addEventListener("input", () => { updateVoiceSliderLabels(); prefSet("voice.pitch", Number($("#pitch").value)); });
@@ -14014,11 +14054,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       ["language", "style"].forEach((id) => $(`#${id}`)?.addEventListener("change", updateCreatePreview));
       ["genderFilter", "regionFilter", "toneFilter"].forEach((id) => $(`#${id}`).addEventListener("change", renderVoices));
       $("#voiceName").addEventListener("change", () => chooseVoice($("#voiceName").value));
-      $("#voiceName2")?.addEventListener("change", () => chooseVoice2($("#voiceName2").value));
+      $("#voiceName2")?.addEventListener("change", () => { chooseVoice2($("#voiceName2").value); updateVoiceSettingsSummary(); });
       $("#voiceMode")?.addEventListener("change", () => {
         state.voiceMode = $("#voiceMode").value;
         const wrap = $("#voiceName2Wrap");
         if (wrap) wrap.style.display = state.voiceMode === "2" ? "block" : "none";
+        updateVoiceSettingsSummary();
       });
       $$("[data-page-project]").forEach((select) => select.addEventListener("change", () => {
         const project = state.projects.find((p) => p.id === select.value), page = select.closest(".page").id;
@@ -14834,6 +14875,19 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
       });
       // 1.2.8 wiring: đóng/mở cài đặt voice + bảng đo hiệu năng.
+      $("#voiceDefaultBack")?.addEventListener("click", (e) => { e.stopPropagation(); applyVoicePanel(true); });
+      $("#voiceDefaultPin")?.addEventListener("click", async (e) => {
+        e.stopPropagation(); // không đóng/mở khung
+        const pin = e.currentTarget, now = voicePanelNow();
+        pin.disabled = true;
+        try {
+          const data = await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voiceDefault: now }) });
+          state.settings = { ...state.settings, voice_default: data.settings.voice_default };
+          toast(`📌 Đã đặt mặc định: ${voiceDefaultText(now)}. Dự án mới sẽ dùng mức này.`);
+        } catch (error) { showError(error); }
+        pin.disabled = false;
+        updateVoiceSettingsSummary();
+      });
       $("#voiceSettingsHead")?.addEventListener("click", () => {
         const body = $("#voiceSettingsBody");
         setVoiceSettingsOpen(body && body.style.display === "none");

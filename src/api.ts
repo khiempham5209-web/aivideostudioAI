@@ -13,6 +13,8 @@ import { runTemplatePipeline } from "./render/template-pipeline.js";
 import { composeTemplate } from "./render/template-composer.js";
 import { renderProjectTimeline } from "./render/timeline-renderer.js";
 import { captionsForAsset } from "./captions.js";
+import { autoVideoStep, pipelineSceneIds, type AutoVideoState } from "./story-video.js";
+import { cleanVoiceDefault, readVoiceDefault } from "./voice-default.js";
 import { DEFAULT_VOICE_ID, findVoiceOption, getEffectiveVoiceOptions, VOICE_OPTIONS } from "./tts/voice-catalog.js";
 import { createTtsClient } from "./tts/tts-client.js";
 import { loadConfig } from "./config.js";
@@ -129,6 +131,8 @@ import {
   replaceProjectScenes,
   linkProjectToProduct,
   listProjectsWithPartsDoing,
+  listStoriesForExeVideo,
+  hasActiveRenderJob,
   listProjectsOfUnmadeProducts,
   splitClip,
   updateClip,
@@ -183,6 +187,7 @@ import {
   invalidateStatsCache,
   agentHasProject,
   onSharedWrite,
+  pullProjectScenes,
   saveMuseSeen,
   noteRemoteChange,
   setRemoteReportsLive,
@@ -2841,6 +2846,7 @@ async function generateProjectScript(project: NonNullable<ReturnType<typeof getP
 async function writeProjectScriptFromScenes(projectId: string, folderName?: string) {
   const project = getProject(projectId);
   if (!project) throw new Error("Project not found");
+  await pullProjectScenes(projectId);
   const scenes = listScenes(projectId);
   if (scenes.length < 3) {
     throw new Error("Cần ít nhất 3 scene trước khi tạo MP3/MP4");
@@ -2853,11 +2859,12 @@ async function writeProjectScriptFromScenes(projectId: string, folderName?: stri
   const baseFolder = requestedFolder || `${toSlug(project.title || project.topic || "video")}-${projectId}`;
   const outputDir = resolve("output", baseFolder);
   const scriptPath = join(outputDir, "script.json");
+  const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
   const scriptScenes = scenes.map((scene, index) => {
     const normalizedType = index === 0 ? "hook" : index === scenes.length - 1 ? "outro" : "body";
     const fallback = sceneTemplateInputs(scene.voice_text, index, scenes.length);
     return {
-      id: scene.scene_key || `scene-${index + 1}`,
+      id: sceneIds[index],
       type: normalizedType,
       voiceText: scene.voice_text,
       templateId: fallback.templateId,
@@ -2904,8 +2911,9 @@ async function writeProjectScriptFromScenes(projectId: string, folderName?: stri
  *  timeline's subtitle sync can anchor to real audio instead of guessing. */
 function persistSceneDurations(projectId: string, sceneDurations: Record<string, number>) {
   const scenes = listScenes(projectId);
+  const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
   scenes.forEach((scene, index) => {
-    const pipelineId = scene.scene_key || `scene-${index + 1}`;
+    const pipelineId = sceneIds[index];
     const duration = sceneDurations[pipelineId];
     if (duration && duration > 0) {
       updateScene(scene.id, { voice_duration_sec: duration });
@@ -3003,12 +3011,13 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
       const sceneVisualIds = storyVisualAssetIds(renderParts);
       const assets = listAssets(projectId);
       const scenes = listScenes(projectId);
+      const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
       const footageEntries = await Promise.all(
         scenes
           .map(async (scene, index) => {
             const asset = assets.find((item) => item.id === scene.source_asset_id && (item.type === "video" || item.type === "image"));
             if (!asset) return null;
-            const sceneId = scene.scene_key || `scene-${index + 1}`;
+            const sceneId = sceneIds[index];
             const path = await localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name);
             return [sceneId, { path, startSec: scene.source_start, endSec: scene.source_end }];
           })
@@ -3124,6 +3133,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
     const isCancelled = () => getRenderJob(jobId)?.status === "cancelled";
     try {
       if (isCancelled()) return;
+      forgetAutoVideo(projectId);
       setProjectPartAuto(projectId, "video", "doing", "Đang ghép/render video từ timeline");
       updateProject(projectId, { status: "rendering", error_message: null });
       updateRenderJob(jobId, {
@@ -3189,7 +3199,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
   })();
 }
 
-function startAudioJob(projectId: string, jobId: string) {
+function startAudioJob(projectId: string, jobId: string, folderName?: string) {
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3239,7 +3249,7 @@ function startAudioJob(projectId: string, jobId: string) {
         started_at: new Date().toISOString(),
         error_message: null,
       });
-      const generated = await writeProjectScriptFromScenes(projectId);
+      const generated = await writeProjectScriptFromScenes(projectId, folderName);
       if (isCancelled()) return;
       // Not setting/bumping progress here on purpose — it stays at the
       // freshly-created job's default (0) through "Preparing edited script",
@@ -4087,6 +4097,74 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
   }
 }
 
+const autoVideoOf = (parts: Record<string, unknown>) => (parts.video as { auto?: AutoVideoState } | undefined)?.auto;
+function setAutoVideo(projectId: string, auto: AutoVideoState | undefined, note?: string) {
+  const project = getProject(projectId);
+  if (!project) return;
+  const parts = readProjectParts(project);
+  const { auto: _old, ...video } = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+  parts.video = { ...video, ...(auto ? { auto } : {}), ...(note ? { note } : {}) };
+  updateProjectParts(projectId, JSON.stringify(parts));
+}
+/** The owner exports by hand: from now on this video is theirs. */
+function forgetAutoVideo(projectId: string) {
+  const project = getProject(projectId);
+  if (project && autoVideoOf(readProjectParts(project))) setAutoVideo(projectId, undefined);
+}
+
+let autoStoryChecking = false;
+/** Story, "Ghép video: Exe": once the voice is made and every scene has its
+ *  picture or clip, the exe holding the scene voices joins them by itself.
+ *  One project at a time, never next to another voice/video job. */
+async function autoJoinStories() {
+  if (DISABLE_WEB_RENDER || autoStoryChecking || hasActiveRenderJob()) return;
+  autoStoryChecking = true;
+  try {
+    for (const listed of listStoriesForExeVideo()) {
+      const listedParts = readProjectParts(listed);
+      const statusOf = (key: string) => (listedParts[key] as { status?: string } | undefined)?.status;
+      if (statusOf("illustrations") !== "done" || statusOf("voice") !== "done" || statusOf("script") === "review") continue;
+      if (sanitizeWorkConfig(listedParts.workConfig, listed.mode).video !== "exe" || clipModeOf(listedParts).enabled) continue;
+      const voice = newestVoiceover(listed.id);
+      if (!voice || storyVisualsOf(listed.id, listedParts)?.missing.length !== 0) continue;
+      const key = createHash("sha1").update([voice.id, ...[...storyVisualAssetIds(listedParts)].map(String).sort()].join("|")).digest("hex").slice(0, 16);
+      const video = (listedParts.video ?? {}) as { status?: string };
+      const known = { key, voiceId: voice.id, videoStatus: video.status, hasOutput: Boolean(listed.output_path), auto: autoVideoOf(listedParts) };
+      if (autoVideoStep({ ...known, missingVoices: 0 }) === "wait") continue;
+      if (getLatestJobForProject(listed.id)?.status === "cancelled") continue; // the owner stopped it
+      // Only the machine that made this voice still has it scene by scene.
+      const folder = [voice.local_path ? basename(dirname(voice.local_path)) : "", `${toSlug(listed.title || listed.topic || "video")}-${listed.id}`]
+        .find((name) => name && existsSync(resolve("output", name, "voice")));
+      if (!folder || !voice.local_path || !existsSync(voice.local_path)) continue;
+      await pullProjectScenes(listed.id);
+      const missingVoices = pipelineSceneIds(listScenes(listed.id).map((s) => s.scene_key)).filter((id) => !existsSync(resolve("output", folder, "voice", `scene-${id}.mp3`))).length;
+      const step = autoVideoStep({ ...known, missingVoices });
+      if (step === "wait" || hasActiveRenderJob()) continue;
+      const tries = known.auto?.key === key ? (known.auto.tries ?? 0) + 1 : 1;
+      const job = createRenderJob(listed.id);
+      if (step === "voice") {
+        setAutoVideo(listed.id, { ...known.auto, voiceFixedFor: voice.id }, `Đọc bù ${missingVoices} cảnh rồi tự ghép`);
+        startAudioJob(listed.id, job.id, folder);
+      } else {
+        setAutoVideo(listed.id, { key, tries });
+        startRenderJob(listed.id, job.id, folder, true);
+      }
+      console.log(`[auto-story] project=${listed.id} ${step} job=${job.id} try=${tries}`);
+      createNotification({
+        ownerEmail: listed.owner_email, kind: "auto_assemble",
+        title: noticeTitle("Exe", step === "voice" ? "Đọc bù voice" : "Ghép video", "Đang làm"),
+        body: noticeBody(listed.title || listed.topic || "Dự án", step === "voice" ? `Đọc bù ${missingVoices} cảnh, xong sẽ tự ghép video.` : "Đủ voice và hình từng cảnh, exe tự ghép."),
+        linkPage: "project", linkId: listed.id, dedupeKey: `auto-story:${job.id}`,
+      });
+      emitDesktopDataChanged();
+      emitNotificationsChanged();
+      return;
+    }
+  } catch (error) {
+    console.error("Auto story video failed:", error instanceof Error ? error.message : String(error));
+  } finally { autoStoryChecking = false; }
+}
+
 /** Projects that count as "the same one": same mode and either the same name,
  *  the same Sheet row or (AFF) the same product: the agent's script renames a
  *  project, so the name alone misses a second one for one product. */
@@ -4138,8 +4216,10 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     sendJson(res, 400, { error: 'Missing "prompt" in JSON body' });
     return;
   }
-  const selectedVoice = findVoiceOption(body.voiceId ?? body.voiceName);
-  if (selectedVoice.status !== "ready") {
+  const voiceDefault = readVoiceDefault(getUserSettings(user.email).voice_default);
+  const selectedVoice = findVoiceOption(body.voiceId ?? body.voiceName ?? voiceDefault.voiceId);
+  // The web server cannot read the owner's own voice, but the exe that makes the MP3 can.
+  if (selectedVoice.status !== "ready" && selectedVoice.id !== voiceDefault.voiceId) {
     sendJson(res, 400, {
       error: "Voice preset is not ready",
       voice: selectedVoice,
@@ -4147,8 +4227,9 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     });
     return;
   }
-  const secondVoice = typeof body.voice2Id === "string" && body.voice2Id.trim() ? findVoiceOption(body.voice2Id.trim()) : undefined;
-  if (secondVoice && secondVoice.status !== "ready") {
+  const voice2Id = typeof body.voice2Id === "string" ? body.voice2Id.trim() : voiceDefault.voice2Id;
+  const secondVoice = voice2Id ? findVoiceOption(voice2Id) : undefined;
+  if (secondVoice && secondVoice.status !== "ready" && secondVoice.id !== voiceDefault.voice2Id) {
     sendJson(res, 400, {
       error: "Second voice preset is not ready",
       voice: secondVoice,
@@ -4192,7 +4273,7 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     topic: prompt,
     voiceId: selectedVoice.id,
     voiceName: selectedVoice.runtimeVoiceName,
-    voiceSpeed: body.voiceSpeed ?? 1,
+    voiceSpeed: body.voiceSpeed ?? voiceDefault.speed,
     voice2Id: secondVoice?.id ?? null,
     voice2Name: secondVoice?.runtimeVoiceName ?? null,
     aspectRatio: ratio,
@@ -4203,6 +4284,8 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     mode,
     platform,
   });
+  updateProject(project.id, { voice_pitch: voiceDefault.pitch, voice_volume: voiceDefault.volume });
+  Object.assign(project, { voice_pitch: voiceDefault.pitch, voice_volume: voiceDefault.volume });
   if (body.projectName?.trim()) {
     updateProject(project.id, { title: body.projectName.trim() });
     project.title = body.projectName.trim();
@@ -4264,6 +4347,7 @@ async function handleStartProjectRender(req: IncomingMessage, res: ServerRespons
     ? (body as { folderName: string }).folderName
     : undefined;
   const burnSubtitles = (body as { burnSubtitles?: unknown }).burnSubtitles === true;
+  forgetAutoVideo(projectId);
   const job = createRenderJob(projectId);
   startRenderJob(projectId, job.id, folderName, burnSubtitles);
   sendJson(res, 202, { ok: true, project, job });
@@ -4498,7 +4582,9 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     if (already) return { project: already, scenes: listScenes(already.id).length, sheetWarning: undefined, existed: true };
     if (claim.status === "busy") throw Object.assign(new Error("Nội dung này đang được tạo dự án ở máy khác — thử lại sau 2 phút."), { statusCode: 409 });
   }
-  const selectedVoice = findVoiceOption(undefined);
+  const voiceDefault = readVoiceDefault(getUserSettings(ownerEmail).voice_default);
+  const selectedVoice = findVoiceOption(voiceDefault.voiceId);
+  const secondVoice = voiceDefault.voice2Id ? findVoiceOption(voiceDefault.voice2Id) : undefined;
   // Dự án từ Nội dung mang theo kịch bản + độ dài gợi ý (cột C) +
   // phong cách (cột D); tỉ lệ lấy mặc định trong Cài đặt — chủ chốt
   // lại cả hai ngay trên thẻ Quản lý trước khi giao việc.
@@ -4509,15 +4595,15 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     topic: item.deTai,
     voiceId: selectedVoice.id,
     voiceName: selectedVoice.runtimeVoiceName,
-    voiceSpeed: 1,
-    voice2Id: null,
-    voice2Name: null,
+    voiceSpeed: voiceDefault.speed,
+    voice2Id: secondVoice?.id ?? null,
+    voice2Name: secondVoice?.runtimeVoiceName ?? null,
     aspectRatio: ["16:9", "9:16", "1:1"].includes(settingsRatio) ? settingsRatio : undefined,
     targetDurationSec: suggested.sec,
     contentQueueRow: row,
     mode: "content",
   });
-  updateProject(project.id, { title: item.deTai });
+  updateProject(project.id, { title: item.deTai, voice_pitch: voiceDefault.pitch, voice_volume: voiceDefault.volume });
   project.title = item.deTai;
   replaceProjectScenes(project.id, scenes);
   stampProjectWorkConfig(project.id, sanitizeWorkConfig({ script: "off" }));
@@ -7958,6 +8044,7 @@ setInterval(() => {
   try {
     if (listProjectsWithPartsDoing().filter(settleDeliveredParts).length) emitDesktopDataChanged();
     for (const p of listProjectsOfUnmadeProducts()) markProductMade(p.id);
+    void autoJoinStories();
   }
   catch (error) { console.error("Settle parts failed:", error instanceof Error ? error.message : String(error)); }
 }, Math.min(60_000, PICKUP_WAIT_MS)).unref();
@@ -11400,6 +11487,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
             .map((x) => ({ key: key(x?.key), name: String(x?.name ?? "").trim().slice(0, 40) })).filter((x) => x.key && x.name);
           const order = (Array.isArray(raw.order) ? raw.order : []).slice(0, 40).map(key).filter(Boolean);
           return JSON.stringify({ links: Object.fromEntries(links), extra, order });
+        })(),
+        voice_default: (() => { // cấu hình cố định: chỉ đổi khi chủ bấm ghim ở khung Cài đặt voice
+          const raw = (body as { voiceDefault?: unknown }).voiceDefault;
+          if (!raw || typeof raw !== "object") return undefined;
+          const clean = cleanVoiceDefault(raw, (id) => VOICE_OPTIONS.some((v) => v.id === id));
+          return clean ? JSON.stringify(clean) : undefined;
         })(),
         client_prefs: (() => {
           const raw = (body as { clientPrefs?: unknown }).clientPrefs;

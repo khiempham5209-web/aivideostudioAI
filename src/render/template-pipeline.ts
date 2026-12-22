@@ -378,6 +378,12 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
       limit(async () => {
         const out = join(voiceDir, `scene-${scene.id}.mp3`);
         const srtOut = join(voiceDir, `scene-${scene.id}.srt`);
+        // The words this file was read from: an edited scene is read again.
+        // Files made before this note existed are trusted.
+        const saidPath = join(voiceDir, `scene-${scene.id}.txt`);
+        const said = existsSync(saidPath) ? await readFile(saidPath, "utf8") : scene.voiceText;
+        if (said !== scene.voiceText) await rm(out, { force: true });
+        await writeFile(saidPath, scene.voiceText, "utf8");
         if (existsSync(out)) {
           const dur = await getDurationSec(out);
           log.info(`  scene ${scene.id}: REUSE mp3 (${dur.toFixed(2)}s)`);
@@ -631,7 +637,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
         log.info(`  scene ${scene.id}: REUSE assigned footage`);
       } else {
         await cutFootageToDuration(plannedFootage.path, startSec, clipDur, rawClip, script.aspect, RENDER_FPS);
-        await fitClipToDuration(rawClip, visualDur, fitClip, RENDER_FPS);
+        await fitClipToDuration(rawClip, visualDur, fitClip, RENDER_FPS, options.varyCamera ? 1.5 : 1);
       }
       log.info(`  scene ${scene.id}: assigned footage @ ${startSec.toFixed(2)}s -> ${visualDur.toFixed(2)}s`);
       fittedClips.push(fitClip);
