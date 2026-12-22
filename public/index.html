@@ -1253,6 +1253,12 @@
       .voice-library-panel { grid-area: voice-library; min-width: 0; }
       .voice-settings-head { align-items: flex-start; }
       .voice-settings-titlewrap { min-width: 0; }
+      .voice-head-side { flex: none; margin-left: auto; display: grid; justify-items: end; gap: 6px; }
+      .voice-default-acts { display: flex; gap: 6px; }
+      .voice-default-btn { width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 999px; background: var(--accent-soft); color: var(--text); font-size: 15px; cursor: pointer; }
+      .voice-default-btn:hover { border-color: var(--accent-light); }
+      .voice-default-btn.on { border-color: #16a34a; background: rgba(22,163,74,.25); }
+      .voice-default-btn[hidden] { display: none; }
       .voice-settings-summary {
         display: flex;
         flex-wrap: wrap;
@@ -3078,6 +3084,21 @@
       /* Edit header actions: one compact row pinned right, never a centered
          wrapped block. Wraps only when the window is genuinely narrow. */
       #timeline .page-head { align-items:center; }
+      .edit-sub-mode { display:inline-flex; align-items:center; gap:4px; margin:0; }
+      .edit-sub-mode select { width:auto; min-height:38px; padding:6px 8px; }
+      .sub-row { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; justify-content:space-between; }
+      .sub-row label { display:inline-flex; align-items:center; gap:8px; margin:0; white-space:nowrap; }
+      .sub-row select { width:auto; }
+      .sub-tags { display:inline-flex; flex-wrap:wrap; gap:6px; align-items:center; }
+      .sub-tags b { margin-right:4px; }
+      .sub-tags small { color:var(--muted,#94a3b8); }
+      .sub-tag { border:1px solid var(--line); background:transparent; color:inherit; font:inherit; font-size:12px; border-radius:999px; padding:4px 10px; opacity:.65; }
+      .sub-tag.ok { background:#16a34a; border-color:#16a34a; color:#fff; opacity:1; cursor:pointer; }
+      .sub-tag.run { background:#2563eb; border-color:#2563eb; color:#fff; opacity:1; }
+      .sub-langs { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }
+      .sub-langs label { display:flex; gap:8px; align-items:center; margin:0; }
+      .sub-langs input { width:auto; }
+      .sub-files { display:inline-flex; flex-wrap:wrap; gap:8px; }
       #timeline .edit-head-actions { display:flex; flex-wrap:nowrap; justify-content:flex-end; align-items:center; gap:8px; margin-left:auto; flex:none; }
       #timeline .edit-head-actions .btn { white-space:nowrap; padding:8px 12px; min-height:38px; }
       @media (max-width:1280px) {
@@ -4122,7 +4143,7 @@
           </div>
           <div class="grid voice-page-grid">
             <div class="panel voice-settings-panel">
-              <div class="panel-head voice-settings-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice" role="button" aria-expanded="true"><div class="voice-settings-titlewrap"><h3>⚙️ Cài đặt voice</h3><div class="voice-settings-summary" id="voiceSettingsSummary"></div></div><span class="voice-settings-arrow" id="voiceSettingsArrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></div>
+              <div class="panel-head voice-settings-head" id="voiceSettingsHead" style="cursor:pointer;" title="Bấm để đóng/mở cài đặt voice" role="button" aria-expanded="true"><div class="voice-settings-titlewrap"><h3>⚙️ Cài đặt voice</h3><div class="voice-settings-summary" id="voiceSettingsSummary"></div></div><div class="voice-head-side"><span class="voice-settings-arrow" id="voiceSettingsArrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span><span class="voice-default-acts"><button type="button" class="voice-default-btn" id="voiceDefaultBack" aria-label="Về cài đặt mặc định" hidden>↺</button><button type="button" class="voice-default-btn" id="voiceDefaultPin" aria-label="Đặt làm mặc định">📌</button></span></div></div>
               <div class="panel-body field-stack" id="voiceSettingsBody">
                 <div><label for="voiceName">Giọng đang chọn</label><select id="voiceName"></select><p class="tiny" id="selectedVoiceMeta" style="margin-top:8px;"></p></div>
                 <div>
@@ -4582,7 +4603,7 @@
                   <label class="ai-check"><input type="checkbox" data-ai-edit-opt="musicDucking" checked><span class="ai-check-icon">🎚</span> Nhạc tự nhỏ khi có giọng</label>
                 </div>
                 <p class="tiny" style="margin-top:12px;">Lưu tự động theo tài khoản.</p>
-              </div></span><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
+              </div></span><label class="edit-sub-mode" title="Chữ in vào hình khi render: không in, chỉ tiếng Việt, hoặc thêm dòng tiếng Anh ở dưới. Chữ Anh chỉ hiện trong video xuất ra."><span>💬</span><select id="editSubtitleMode" aria-label="Phụ đề trên video" disabled></select></label><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
           </div>
           <div class="editor-shell">
             <section class="panel editor-side"><div class="side-scroll"><div class="panel-head"><div><h3>🎛️ Thư viện &amp; Thuộc tính</h3><p class="tiny">Chèn nhanh vào timeline và chỉnh clip đang chọn — cùng một chỗ.</p></div><span class="pill ok" id="clipInspectorBadge">Chưa chọn clip</span></div><div class="side-tabs"><button type="button" class="lib-tab side-tab active" id="sideTabLibrary">📚 Thư viện</button><button type="button" class="lib-tab side-tab" id="sideTabInspector">🎛️ Thuộc tính clip</button><span class="tiny" id="inspDirtyDot" style="display:none;color:#f59e0b;font-weight:700;">● chưa lưu — bấm Áp dụng để lưu</span></div><div id="sidePageLibrary"><div class="panel-body field-stack">
@@ -4687,6 +4708,7 @@
                 <div><label for="format">Định dạng</label><select id="format"><option>MP4</option><option>MOV</option></select></div>
                 <div><label for="codec">Codec</label><select id="codec"><option>AVC H.264</option><option>HEVC H.265</option></select></div>
                 <div title="Hiệu ứng nối giữa các cảnh khi app trên máy tính ghép video. Không làm đổi độ dài và voice."><label for="exportTransition">🔀 Chuyển cảnh</label><select id="exportTransition" disabled></select></div>
+                <div title="Chữ in thẳng vào hình khi app trên máy tính xuất video."><label for="exportSubtitleMode">💬 Phụ đề trên video</label><select id="exportSubtitleMode" disabled></select></div>
                 <button class="btn primary" id="renderButton">Xuất video</button>
                 <button class="btn" id="cancelButton">Hủy render</button>
                 <div class="progress"><div style="display:flex;justify-content:space-between;"><strong>Thanh tiến trình xử lý</strong><span id="exportPct">0%</span></div><div class="bar"><span id="exportBar" style="width:0%;"></span></div></div>
@@ -6829,7 +6851,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (page !== "chat-ai") window.chatAiStopPolling?.();
         $$(".page").forEach((el) => el.classList.toggle("active", el.id === page));
         $$("[data-page]").forEach((el) => el.classList.toggle("active", el.dataset.page === page));
-        if (page === "timeline") fitTimelineOnce();
+        if (page === "timeline") { fitTimelineOnce(); syncSubtitleModes(); }
         if (page === "jobs" || page === "outputs") loadJobs().catch(showError);
         if (page === "history") loadHistory().catch(showError);
         if (page === "account") renderAccountInfo();
@@ -8998,8 +9020,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const defaultRatio = mode === "affiliate" ? "9:16" : "16:9";
         $$("#ratioPicker button").forEach((b) => b.classList.toggle("active", b.textContent.trim() === defaultRatio));
         if (mode !== "affiliate") {
-          const minan = (state.voices || []).find((v) => v.id === "vieneu-minan-admin" && v.status === "ready");
-          if (minan && typeof chooseVoice === "function") chooseVoice(minan.id);
+          const own = (state.voices || []).find((v) => v.id === voiceDefault().voiceId && v.status === "ready");
+          if (own) chooseVoice(own.id);
         }
         syncStyleOptionsForMode(mode);
         $("#affiliateProductField").style.display = mode === "affiliate" ? "block" : "none";
@@ -9628,10 +9650,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // is also what's hashed into the TTS cache signature: an unnoticed
         // mismatch there wipes and re-synthesizes every already-generated
         // scene even though nothing was deliberately changed.
-        if ($("#speed") && project.voice_speed != null) setRangeValue($("#speed"), project.voice_speed);
-        if ($("#pitch") && project.voice_pitch != null) setRangeValue($("#pitch"), project.voice_pitch);
-        if ($("#volume") && project.voice_volume != null) setRangeValue($("#volume"), project.voice_volume);
-        updateVoiceSliderLabels();
+        applyVoicePanel();
         syncProjectControls();
         updateCreatePreview();
         applyPreviewAspect();
@@ -9706,6 +9725,48 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if ($("#voiceName2")) chooseVoice2(state.selectedVoice2Id || state.voices.find((v) => v.status === "ready")?.id || "");
       }
 
+      // Mặc định của khung Cài đặt voice: cấu hình cố định theo tài khoản
+      // (user_settings.voice_default), chỉ đổi khi bấm ghim.
+      const VOICE_BUILTIN = { voiceId: "vieneu-minan-admin", voice2Id: "", speed: 1, pitch: 0, volume: 100 };
+      function voiceDefault() {
+        try { const own = JSON.parse(state.settings?.voice_default || "null"); if (own) return { ...VOICE_BUILTIN, ...own }; } catch { /* hỏng: dùng bản gốc */ }
+        const last = prefGet("voice", {}) || {}; // chưa ghim lần nào: giữ mức đang dùng
+        return { ...VOICE_BUILTIN, ...Object.fromEntries(["speed", "pitch", "volume"].filter((k) => last[k] !== undefined).map((k) => [k, last[k]])) };
+      }
+      const voicePanelNow = () => ({ voiceId: state.selectedVoiceId, voice2Id: activeVoice2Id(), speed: Number($("#speed").value), pitch: Number($("#pitch").value), volume: Number($("#volume").value) });
+      function setVoicePanel(v) {
+        const ready = (id) => { const x = state.voices.find((y) => y.id === id); return !state.voices.length || (x && x.status === "ready"); };
+        state.selectedVoiceId = ready(v.voiceId) ? v.voiceId : state.serverDefaultVoice || v.voiceId;
+        state.voiceMode = v.voice2Id ? "2" : "1";
+        if ($("#voiceMode")) $("#voiceMode").value = state.voiceMode;
+        if ($("#voiceName2Wrap")) $("#voiceName2Wrap").style.display = v.voice2Id ? "block" : "none";
+        if (v.voice2Id) chooseVoice2(v.voice2Id);
+        setRangeValue($("#speed"), v.speed); setRangeValue($("#pitch"), v.pitch); setRangeValue($("#volume"), v.volume);
+        chooseVoice(state.selectedVoiceId);
+        updateVoiceSliderLabels();
+      }
+      /** Dự án đã có voice: đúng giọng và mức đã đọc. Chưa có: theo mặc định.
+       *  Cùng dự án thì không đụng vào phần đang chỉnh dở. */
+      function applyVoicePanel(force) {
+        const p = state.activeProject, made = /^voice/i.test(p?.voiceAsset?.fileName || "") ? p.voiceAsset : null;
+        const key = `${p?.id || ""}|${made?.assetId || ""}|${made ? "" : JSON.stringify(voiceDefault())}|${state.voices.length}`;
+        if (!force && key === state.voicePanelKey) return;
+        state.voicePanelKey = key;
+        setVoicePanel(made && !force ? { voiceId: p.voice_id, voice2Id: p.voice_2_id || "", speed: p.voice_speed ?? 1, pitch: p.voice_pitch ?? 0, volume: p.voice_volume ?? 100 } : voiceDefault());
+      }
+      const voiceDefaultText = (v) => { const x = state.voices.find((y) => y.id === v.voiceId); return `${x?.label || x?.name || v.voiceId}${v.voice2Id ? " + giọng 2" : ""} · ${Number(v.speed).toFixed(2)}x · Pitch ${v.pitch} · ${v.volume}%`; };
+      function paintVoiceDefault() {
+        const pin = $("#voiceDefaultPin"), back = $("#voiceDefaultBack");
+        if (!pin || !state.voices.length) return false;
+        const now = voicePanelNow(), def = voiceDefault(), same = Object.keys(VOICE_BUILTIN).every((k) => String(now[k]) === String(def[k]));
+        const saved = Boolean(state.settings?.voice_default) && same;
+        pin.classList.toggle("on", saved);
+        pin.title = saved ? `Đang là mặc định: ${voiceDefaultText(def)}` : `Đặt làm mặc định: ${voiceDefaultText(now)}`;
+        back.hidden = same;
+        back.title = `Về mặc định: ${voiceDefaultText(def)}`;
+        return saved;
+      }
+
       function chooseVoice(id) {
         state.selectedVoiceId = id;
         const v = state.voices.find((voice) => voice.id === id);
@@ -9718,6 +9779,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (button && !button.disabled) button.textContent = isSelected ? "Đã chọn" : "Chọn";
         });
         updateAdhocVoiceUsingLabel();
+        updateVoiceSettingsSummary();
       }
 
       // The ad-hoc text-to-voice box has no voice/speed pickers of its own —
@@ -11939,6 +12001,25 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         renderClipInspector();
       }
 
+      /** Videos in lists open only while they are on screen. A project with 150
+       *  scenes otherwise held dozens of them open at once, on hidden pages too,
+       *  which is more than a small graphics card can take: the window froze. */
+      const videoPeek = new IntersectionObserver((entries) => {
+        for (const { target: v, isIntersecting } of entries) {
+          if (!v.isConnected) videoPeek.unobserve(v);
+          else if (isIntersecting) {
+            if (v.dataset.src) { v.src = v.dataset.src; delete v.dataset.src; }
+            v.preload = "metadata";
+          } else if (v.paused && v.currentTime < 1 && v.currentSrc && !v.dataset.src) {
+            // Only taking the address away closes a video that was opened.
+            v.dataset.src = v.currentSrc;
+            v.innerHTML = ""; v.removeAttribute("src"); v.load();
+          }
+        }
+      }, { rootMargin: "150px" });
+      function peekVideos(root) { root.querySelectorAll("video[data-peek]").forEach((v) => videoPeek.observe(v)); }
+      window.peekVideos = peekVideos;
+
       function attachMediaErrorHandlers(root = document) {
         root.querySelectorAll("audio, video").forEach((media) => {
           if (media.dataset.errorBound === "1") return;
@@ -11983,6 +12064,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           [`Pitch ${$("#pitch")?.value || 0}`, false],
           [`Âm lượng ${$("#volume")?.value || 100}%`, false],
         ];
+        if (paintVoiceDefault()) chips.push(["Mặc định", false]);
         el.replaceChildren(...chips.map(([text, strong]) => {
           const chip = document.createElement("span");
           chip.className = "voice-summary-chip";
@@ -12213,11 +12295,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           item.style.setProperty("--art", art[index % art.length]);
           const url = fileUrl(asset.file_path);
           const preview = asset.type === "video"
-            ? `<video controls muted playsinline style="width:100%;height:150px;object-fit:cover;border-radius:8px 8px 0 0;background:#000;"><source src="${url}" /></video>`
+            ? `<video data-peek preload="none" controls muted playsinline style="width:100%;height:150px;object-fit:cover;border-radius:8px 8px 0 0;background:#000;"><source src="${url}" /></video>`
             : asset.type === "audio"
               ? `<div style="padding:14px;"><audio controls src="${url}" style="width:100%;"></audio></div>`
             : asset.type === "image"
-                ? `<img src="${url}" alt="" style="width:100%;height:150px;object-fit:cover;border-radius:8px 8px 0 0;" />`
+                ? `<img loading="lazy" decoding="async" src="${url}" alt="" style="width:100%;height:150px;object-fit:cover;border-radius:8px 8px 0 0;" />`
                 : "";
           const actionText = asset.type === "video" ? "Dùng video cho scene đang chọn" : asset.type === "audio" ? "Dùng MP3/audio cho project" : "Dùng media cho scene";
           item.innerHTML = `${preview}<footer><strong>${asset.file_name}</strong><p class="tiny">${asset.type} · ${asset.file_size ? `${Math.round(asset.file_size / 1024)} KB` : ""}</p><a class="btn" href="${fileDownloadUrl(asset.file_path, asset.file_name)}">Tải file</a></footer>`;
@@ -12225,6 +12307,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           $("#mediaGrid").appendChild(item);
         });
         attachMediaErrorHandlers($("#mediaGrid"));
+        peekVideos($("#mediaGrid"));
         renderVoiceOutputs();
         renderEditorWorkspace();
       }
@@ -12640,15 +12723,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           ensurePickedSlots();
           renderAllProjectPickers();
           window.applyCreateDefaults?.();
-          const voicePrefs = prefGet("voice", {}) || {};
-          if (voicePrefs.speed && $("#speed")) setRangeValue($("#speed"), voicePrefs.speed);
-          if (voicePrefs.pitch !== undefined && $("#pitch")) setRangeValue($("#pitch"), voicePrefs.pitch);
-          if (voicePrefs.volume !== undefined && $("#volume")) setRangeValue($("#volume"), voicePrefs.volume);
-          updateVoiceSliderLabels();
           state.previewFit = prefGet("timeline.previewFit", state.previewFit);
           renderRecentProjects();
           renderProjects();
         }
+        applyVoicePanel(); // giọng mặc định đổi (cả từ máy khác) thì áp lại
+        updateVoiceSettingsSummary();
         if ($("#settingsCredits")) $("#settingsCredits").value = String(data.settings.credits ?? 0);
         if ($("#settingsSpeechNormalize")) $("#settingsSpeechNormalize").checked = data.settings.speech_normalize !== 0;
         if ($("#settingsNotifSound")) $("#settingsNotifSound").checked = data.settings.notif_sound !== 0;
@@ -12718,13 +12798,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadVoices() {
         const data = await api("/api/voices");
         state.voices = data.voices || [];
-        state.selectedVoiceId = data.defaultVoice || "";
-        // Batch 2026-12-08: do not reset the speed slider to the server
-        // default on every load — it clobbered the user's saved 1.10x
-        // back to 1 while the label/pref still said 1.10.
-        const savedSpeed = (prefGet("voice", {}) || {}).speed;
-        if (!savedSpeed) setRangeValue($("#speed"), data.defaultSpeed || 1);
-        updateVoiceSliderLabels();
+        state.serverDefaultVoice = data.defaultVoice || "";
+        applyVoicePanel();
         renderVoices();
         renderDashboard();
       }
@@ -12753,6 +12828,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (volumeEl) volumeEl.textContent = `${volume}%${volume === 100 ? " (bình thường)" : volume < 100 ? " (nhỏ hơn)" : " (to hơn)"}`;
 
         updateAdhocVoiceUsingLabel();
+        updateVoiceSettingsSummary();
       }
       $("#speed")?.addEventListener("input", () => { updateVoiceSliderLabels(); updateScriptDurationEstimate(); prefSet("voice.speed", Number($("#speed").value)); });
       $("#pitch")?.addEventListener("input", () => { updateVoiceSliderLabels(); prefSet("voice.pitch", Number($("#pitch").value)); });
@@ -12873,7 +12949,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       }
       /** A project opens with its whole timeline in view; after that the zoom is the user's. */
       function fitTimelineOnce() {
-        if (state.timelineFitFor === state.activeProjectId || !state.timelineClips?.length || !$("#timelineV3Root")?.offsetParent) return;
+        // The clips still in memory may be the previous project's.
+        if (state.timelineFitFor === state.activeProjectId || state.timelineClips?.[0]?.project_id !== state.activeProjectId || !$("#timelineV3Root")?.offsetParent) return;
         state.timelineFitFor = state.activeProjectId;
         zoomTimelineToFit();
       }
@@ -14014,11 +14091,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       ["language", "style"].forEach((id) => $(`#${id}`)?.addEventListener("change", updateCreatePreview));
       ["genderFilter", "regionFilter", "toneFilter"].forEach((id) => $(`#${id}`).addEventListener("change", renderVoices));
       $("#voiceName").addEventListener("change", () => chooseVoice($("#voiceName").value));
-      $("#voiceName2")?.addEventListener("change", () => chooseVoice2($("#voiceName2").value));
+      $("#voiceName2")?.addEventListener("change", () => { chooseVoice2($("#voiceName2").value); updateVoiceSettingsSummary(); });
       $("#voiceMode")?.addEventListener("change", () => {
         state.voiceMode = $("#voiceMode").value;
         const wrap = $("#voiceName2Wrap");
         if (wrap) wrap.style.display = state.voiceMode === "2" ? "block" : "none";
+        updateVoiceSettingsSummary();
       });
       $$("[data-page-project]").forEach((select) => select.addEventListener("change", () => {
         const project = state.projects.find((p) => p.id === select.value), page = select.closest(".page").id;
@@ -14834,6 +14912,19 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
       });
       // 1.2.8 wiring: đóng/mở cài đặt voice + bảng đo hiệu năng.
+      $("#voiceDefaultBack")?.addEventListener("click", (e) => { e.stopPropagation(); applyVoicePanel(true); });
+      $("#voiceDefaultPin")?.addEventListener("click", async (e) => {
+        e.stopPropagation(); // không đóng/mở khung
+        const pin = e.currentTarget, now = voicePanelNow();
+        pin.disabled = true;
+        try {
+          const data = await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voiceDefault: now }) });
+          state.settings = { ...state.settings, voice_default: data.settings.voice_default };
+          toast(`📌 Đã đặt mặc định: ${voiceDefaultText(now)}. Dự án mới sẽ dùng mức này.`);
+        } catch (error) { showError(error); }
+        pin.disabled = false;
+        updateVoiceSettingsSummary();
+      });
       $("#voiceSettingsHead")?.addEventListener("click", () => {
         const body = $("#voiceSettingsBody");
         setVoiceSettingsOpen(body && body.style.display === "none");
@@ -15610,6 +15701,22 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       const SCENE_TRANSITIONS = [["", "Không (cắt thẳng)"], ["mix", "Tự phối nhiều kiểu"], ["fade", "Mờ dần"], ["black", "Qua màn đen"], ["smooth", "Lướt mềm"], ["slide", "Trượt ngang"], ["zoom", "Phóng vào"], ["blur", "Nhòe ngang"], ["circle", "Mở vòng tròn"]];
       const SCENE_TRANSITION_TIP = "Hiệu ứng nối giữa các cảnh khi app trên máy tính ghép video. Không làm đổi độ dài và voice. Video do agent ghép thì không áp dụng.";
       const sceneTransitionOptions = (value) => SCENE_TRANSITIONS.map(([v, l]) => `<option value="${v}" ${v === (value || "") ? "selected" : ""}>${l}</option>`).join("");
+      // Cùng giá trị với cleanImageMotion trong src/render/video-tools.ts.
+      const IMAGE_MOTIONS = [["", "Đứng yên"], ["in", "Phóng nhẹ"], ["mix", "Trôi ngang, dọc"]];
+      const motionOptions = (value) => IMAGE_MOTIONS.map(([v, l]) => `<option value="${v}" ${v === (value || "") ? "selected" : ""}>${l}</option>`).join("");
+      const REJOIN = "Đã lưu. Bấm ↻ ở dòng Video để ghép lại.";
+      async function saveImageMotion(select, pid) {
+        select.disabled = true;
+        try {
+          const { project } = await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ imageMotion: select.value }) });
+          [...state.projects, ...Object.values(productionUi).flatMap((ui) => ui.projects || [])].forEach((p) => { if (p.id === pid) p.parts_json = project.parts_json; });
+          if (state.activeProject?.id === pid) state.activeProject.parts_json = project.parts_json;
+          toast(REJOIN);
+        } catch (err) { showError(err); }
+        select.disabled = false;
+      }
+      /** Story chưa chọn thì mờ dần, video sản phẩm thì cắt thẳng. */
+      const transitionOf = (project) => parseProjectParts(project).sceneTransition ?? (project.mode === "affiliate" ? "" : "fade");
       /** Ô Chuyển cảnh nằm cạnh nút ghép/xuất: chọn là lưu ngay. */
       async function saveSceneTransition(select, pid, done) {
         select.disabled = true;
@@ -15622,12 +15729,160 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         select.disabled = false;
         syncExportTransition();
       }
+      // Cùng danh sách với src/subtitle-langs.ts.
+      const SUBTITLE_LANGS = { en: "Anh", "zh-Hans": "Trung giản thể", "zh-Hant": "Trung phồn thể", ja: "Nhật", ko: "Hàn", th: "Thái", id: "Indonesia", hi: "Hindi (Ấn Độ)", es: "Tây Ban Nha", pt: "Bồ Đào Nha", fr: "Pháp", de: "Đức", ru: "Nga" };
+      function subtitlePlan() {
+        let own = {};
+        try { own = JSON.parse(state.settings?.subtitle_plan || "{}") || {}; } catch { own = {}; }
+        return { langs: (own.langs || []).filter((l) => SUBTITLE_LANGS[l]), worker: own.worker || "Muse", auto: own.auto !== false };
+      }
+      const subtitleWorkerName = (worker) => (worker === "gemini" ? "Gemini" : agentName(worker));
+      /** Không in / chỉ Việt / Việt + một tiếng đã chọn. "both" = tiếng Anh. */
+      function subtitleModeOptions(value) {
+        const now = value || "vi", second = now === "both" ? "en" : now.startsWith("both:") ? now.slice(5) : "";
+        const list = [...new Set([...(subtitlePlan().langs.length ? subtitlePlan().langs : ["en"]), ...(second ? [second] : [])])];
+        return [["none", "Không in chữ"], ["vi", "Chỉ tiếng Việt"], ...list.map((l) => [l === "en" ? "both" : `both:${l}`, `Việt + ${SUBTITLE_LANGS[l]}`])]
+          .map(([v, l]) => `<option value="${v}" ${v === now ? "selected" : ""}>${l}</option>`).join("");
+      }
+      async function saveSubtitleMode(select, pid) {
+        if (!pid) return;
+        select.disabled = true;
+        try {
+          const { project } = await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ subtitleMode: select.value }) });
+          [...state.projects, ...Object.values(productionUi).flatMap((ui) => ui.projects || [])].forEach((p) => { if (p.id === pid) p.parts_json = project.parts_json; });
+          if (state.activeProject?.id === pid) state.activeProject.parts_json = project.parts_json;
+          toast("Đã lưu. Xuất lại video để áp dụng.");
+        } catch (err) { showError(err); }
+        select.disabled = false;
+        syncSubtitleModes();
+      }
+      /** The same choice also sits on the Edit and Export pages. */
+      function syncSubtitleModes() {
+        for (const [id, pid] of [["#editSubtitleMode", state.activeProjectId], ["#exportSubtitleMode", $("#exportProjectSelect")?.value || state.activeProjectId]]) {
+          const select = $(id), project = state.projects.find((p) => p.id === pid);
+          if (!select) continue;
+          select.innerHTML = subtitleModeOptions(project ? parseProjectParts(project).subtitleMode : "");
+          select.disabled = !project;
+        }
+      }
+      /** lang = a language, or "all" for one .zip with every finished one. */
+      async function downloadSubtitles(btn) {
+        const pid = btn.dataset.project, lang = btn.dataset.subtitleFile;
+        const project = Object.values(productionUi).flatMap((ui) => ui.projects || []).find((p) => p.id === pid);
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/projects/${pid}/subtitles?lang=${lang}`);
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Chưa tải được phụ đề.");
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(await res.blob());
+          link.download = `${(project?.title || "phu-de").replace(/[\\/:*?"<>|]+/g, "-").trim()}.${lang === "all" ? "phu-de.zip" : `${lang}.srt`}`;
+          document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+          toast(lang === "all" ? "Đã tải các bản phụ đề đã xong. Giải nén rồi tải từng file lên YouTube Studio → Phụ đề." : `Đã tải phụ đề tiếng ${SUBTITLE_LANGS[lang] || "Việt"}. Tải lên YouTube Studio → Phụ đề.`);
+        } catch (err) { showError(err); }
+        btn.disabled = false;
+      }
+      const translationSeen = {}; // project -> { at, data }, kept while the list redraws itself
+      function translationRowHtml(pid) {
+        const plan = subtitlePlan(), data = translationSeen[pid]?.data;
+        const tag = (code, label, state, title) => `<button class="sub-tag ${state}" type="button" data-subtitle-file="${code}" data-project="${pid}" ${state === "ok" ? "" : "disabled"} title="${escapeHtml(title)}">${state === "ok" ? "⬇ " : ""}${escapeHtml(label)}</button>`;
+        const known = data?.langs || plan.langs.map((code) => ({ code, done: 0 })), total = data?.total || 0;
+        const waiting = data?.order?.status === "pending", failed = data?.order?.status === "failed";
+        const left = known.some((l) => !total || l.done < total);
+        const tags = known.map((l) => {
+          const ok = total > 0 && l.done >= total, name = SUBTITLE_LANGS[l.code] || l.code;
+          return tag(l.code, ok ? name : waiting ? `${name} ${Math.round((l.done / (total || 1)) * 100)}%` : `${name}: chưa dịch`, ok ? "ok" : waiting ? "run" : "", ok ? `Tải phụ đề tiếng ${name} để đưa lên YouTube Studio` : waiting ? `${agentName(data.order.worker)} đang dịch` : "Bấm Giao dịch để có bản này");
+        }).join("");
+        const who = subtitleWorkerName(plan.worker);
+        const note = waiting ? `${escapeHtml(agentName(data.order.worker))} ${data.order.picked ? "đang dịch" : "chưa nhận việc"}` : failed && left && data.order.note ? `⚠️ ${escapeHtml(data.order.note)}` : "";
+        return `<span class="sub-tags"><b>🌐 Dịch phụ đề</b>${tag("vi", "Việt", total ? "ok" : "", total ? "Tải phụ đề tiếng Việt" : "Có voice rồi mới có phụ đề")}${tags}${note ? `<small>${note}</small>` : ""}</span>
+          <span class="sub-files">${known.length && left && total && !waiting ? `<button class="btn primary" type="button" data-translate="${pid}" title="Giao ${escapeHtml(who)} dịch những câu chưa có">🤖 Giao ${escapeHtml(who)} dịch</button>` : ""}${known.some((l) => total && l.done >= total) ? `<button class="btn" type="button" data-subtitle-file="all" data-project="${pid}" title="Một file nén gồm mọi thứ tiếng đã xong">⬇ Tải hết</button>` : ""}<button class="btn" type="button" data-translate-setup title="Chọn thứ tiếng và người dịch, dùng chung cho mọi dự án">✏️ Chọn tiếng</button></span>`;
+      }
+      async function drawTranslationRow(box, force) {
+        const pid = box.dataset.translationRow, seen = translationSeen[pid];
+        const paint = () => {
+          box.innerHTML = translationRowHtml(pid);
+          box.querySelectorAll("[data-subtitle-file]").forEach((btn) => btn.addEventListener("click", () => downloadSubtitles(btn)));
+          box.querySelector("[data-translate-setup]").addEventListener("click", () => openSubtitlePlan(pid));
+          box.querySelector("[data-translate]")?.addEventListener("click", async (e) => {
+            const btn = e.currentTarget, worker = subtitlePlan().worker;
+            btn.disabled = true; if (worker === "gemini") btn.textContent = "⏳ Đang dịch…";
+            try {
+              const data = await api(`/api/projects/${pid}/translations`, { method: "POST", body: "{}" });
+              translationSeen[pid] = { at: Date.now(), data };
+              toast(worker === "gemini" ? "Đã dịch xong." : `Đã giao ${subtitleWorkerName(worker)} dịch. Xong app sẽ báo.`);
+            } catch (err) { showError(err); }
+            if (box.isConnected) paint();
+          });
+        };
+        paint();
+        if (!force && seen && Date.now() - seen.at < 15000) return;
+        try {
+          translationSeen[pid] = { at: Date.now(), data: await api(`/api/projects/${pid}/translations`) };
+          if (box.isConnected) paint();
+        } catch { /* keep what is shown */ }
+      }
+      function openSubtitlePlan(pid) {
+        const plan = subtitlePlan();
+        const { form, close } = openBox(`<strong style="font-size:17px;">Dịch phụ đề</strong>
+          <p class="tiny" style="margin:0;">Dùng chung cho mọi dự án, lưu theo tài khoản.</p>
+          <div class="sub-langs">${Object.entries(SUBTITLE_LANGS).map(([code, name]) => `<label><input type="checkbox" name="lang" value="${code}" ${plan.langs.includes(code) ? "checked" : ""} />${name}</label>`).join("")}</div>
+          <div><label>Người dịch</label><select name="worker">${agentOptionsHtml(plan.worker)}<option value="gemini" ${plan.worker === "gemini" ? "selected" : ""}>Gemini (khóa API của bạn)</option></select></div>
+          <label style="display:flex;gap:8px;align-items:center;margin:0;"><input type="checkbox" name="auto" ${plan.auto ? "checked" : ""} style="width:auto;" />Dự án Story mới có voice là tự giao dịch</label>
+          <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" type="button" data-close>Hủy</button><button class="btn primary" type="submit">Lưu</button></div>`);
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const next = { langs: [...form.querySelectorAll("[name=lang]:checked")].map((x) => x.value), worker: form.elements.worker.value, auto: form.elements.auto.checked };
+          try {
+            const data = await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subtitlePlan: next }) });
+            state.settings = { ...state.settings, subtitle_plan: data.settings.subtitle_plan };
+            close();
+            toast("Đã lưu.");
+            syncSubtitleModes();
+            document.querySelectorAll("[data-subtitle-mode]").forEach((el) => { el.innerHTML = subtitleModeOptions(el.value); });
+            document.querySelectorAll("[data-translation-row]").forEach((box) => { delete translationSeen[box.dataset.translationRow]; drawTranslationRow(box, true); });
+          } catch (err) { showError(err); }
+        });
+      }
+      /** ✏️ on a Story card: its video laid out on the Edit page, piece by piece. */
+      async function openStoryInEdit(btn) {
+        const pid = btn.dataset.storyEdit;
+        const found = (state.projects || []).find((p) => p.id === pid);
+        if (!found) return toast("Không tìm thấy dự án gốc trong danh sách dự án — hãy tải lại trang.");
+        const open = async () => {
+          selectProject(found, { skipPageSwitch: true });
+          switchPage("timeline");
+          await loadTimeline(pid);
+        };
+        const lay = async (replace) => {
+          toast("Đang xếp từng cảnh lên màn Edit…");
+          const data = await api(`/api/projects/${pid}/timeline/from-scenes`, { method: "POST", body: JSON.stringify({ replace }) });
+          state.timelineFitFor = "";
+          if (state.undoProjectId === pid) state.undoProjectId = "";
+          await open();
+          toast(`Đã xếp ${data.scenes} cảnh${data.missing ? `, ${data.missing} cảnh chưa có hình` : ""}. Sửa xong bấm Render video từ Timeline.`);
+        };
+        btn.disabled = true;
+        try {
+          const { clips } = await api(`/api/projects/${pid}/timeline`);
+          if (!clips?.length) { await lay(false); return; }
+          const { form, close } = openBox(`<strong style="font-size:17px;">Màn Edit đang có ${clips.length} clip</strong>
+            <p style="margin:0;">Mở tiếp bản đang sửa, hay xếp lại từ video đã ghép?</p>
+            <p class="tiny" style="margin:0;">Xếp lại sẽ bỏ mọi thứ đang có trên màn Edit của dự án này, không hoàn tác được.</p>
+            <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;"><button class="btn" type="button" data-close>Hủy</button><button class="btn" type="button" data-again>Xếp lại từ đầu</button><button class="btn primary" type="submit">Mở bản đang sửa</button></div>`);
+          form.addEventListener("submit", (e) => { e.preventDefault(); close(); open().catch(showError); });
+          form.querySelector("[data-again]").addEventListener("click", () => { close(); lay(true).catch(showError); });
+        } catch (err) { showError(err); } finally { btn.disabled = false; }
+      }
       function syncExportTransition() {
+        syncSubtitleModes();
         const select = $("#exportTransition");
         const project = state.projects.find((p) => p.id === ($("#exportProjectSelect")?.value || state.activeProjectId));
-        select.innerHTML = sceneTransitionOptions(project ? parseProjectParts(project).sceneTransition : "");
+        select.innerHTML = sceneTransitionOptions(project ? transitionOf(project) : "");
         select.disabled = !project;
       }
+      $("#exportSubtitleMode")?.addEventListener("change", (e) => saveSubtitleMode(e.target, $("#exportProjectSelect")?.value || state.activeProjectId));
+      $("#editSubtitleMode")?.addEventListener("change", (e) => saveSubtitleMode(e.target, state.activeProjectId));
       $("#exportTransition").addEventListener("change", (event) => saveSceneTransition(event.target, $("#exportProjectSelect")?.value || state.activeProjectId, "Đã lưu chuyển cảnh. Bấm Xuất video để áp dụng."));
       function jobSettingsHtml(kind, project, parts) {
         const pid = project.id;
@@ -15931,7 +16186,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         return `<span class="pill" style="background:${got ? "#2563eb" : "#475569"};color:#fff;">${label}</span><div data-part-stage style="display:flex;gap:3px;max-width:170px;margin:6px auto 0;" title="Đã giao → Đã nhận → Đang tạo → Xong">${dot(true)}${dot(got, true)}${work}</div><div class="tiny" style="margin-top:4px;">Giao ${formatDateTime(order.at)}${order.pickedAt ? ` · nhận ${formatDateTime(order.pickedAt)}` : ""}</div>`;
       }
       function parseProjectParts(project) {
-        try { return JSON.parse(project.parts_json || "{}") || {}; } catch { return {}; }
+        try {
+          const parts = JSON.parse(project.parts_json || "{}") || {};
+          // Until 1.4.22 a finished video was saved as "waiting", which reads as still being made.
+          if (parts.video?.status === "waiting" && project.output_path && /xong/.test(parts.video.note || "")) parts.video = { ...parts.video, status: "done", note: "Video đã ghép xong" };
+          return parts;
+        } catch { return {}; }
       }
       // Tiêu đề, hashtag agent nộp nằm ở gói Final chứ không ở hàng phần việc.
       function partForView(parts, key) {
@@ -16010,8 +16270,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         channel_reload: "Nạp số liệu kênh",
         aff_script: "Kịch bản AFF",
         story_production: "🎬 Sản xuất Story / AFF",
+        subtitle_translate: "🌐 Dịch phụ đề",
       };
-      const REQUEST_HISTORY_KINDS = ["product_search", "story_key", "channel_reload", "aff_script", "story_production"];
+      const REQUEST_HISTORY_KINDS = ["product_search", "story_key", "channel_reload", "aff_script", "story_production", "subtitle_translate"];
       const REQUEST_HISTORY_PAGE_SIZE = 20;
       // Cache trong phiên: dữ liệu thật vẫn nằm ở DB (claude_requests),
       // cache này chỉ giữ bản đã tải gần nhất để quay lại segment là
@@ -16917,7 +17178,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             const isVideo = String(f.mimeType || "").startsWith("video/");
             const isAudio = String(f.mimeType || "").startsWith("audio/");
             const href = fileUrl(f.filePath || "");
-            return `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 10px 6px 0;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;" /></a>` : ""}${isVideo ? `<video src="${href}" controls preload="metadata" style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a href="${href}" target="_blank" rel="noopener" style="text-decoration:none;background:none;border:none;box-shadow:none;color:inherit;cursor:pointer;">👁 Xem</a><a href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" title="Tải xuống" aria-label="Tải xuống" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:32px;padding:4px;background:none;border:none;box-shadow:none;color:inherit;cursor:pointer;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></a>${f.assetId ? `<button class="btn" type="button" data-part-file-delete="${def.key}" data-project="${project.id}" data-asset="${f.assetId}" data-name="${escapeHtml(f.fileName || "file")}" title="Xóa bản này" style="color:#dc2626;">🗑 Xóa</button>` : ""}</span>`;
+            return `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 10px 6px 0;">${isImg ? `<a href="${href}" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="${href}" alt="${escapeHtml(f.fileName || "")}" style="width:56px;height:34px;object-fit:cover;border-radius:6px;" /></a>` : ""}${isVideo ? `<video data-peek preload="none" src="${href}" controls style="width:180px;max-height:120px;border-radius:6px;"></video>` : ""}${isAudio ? `<audio src="${href}" controls preload="metadata" style="height:32px;"></audio>` : ""}<span class="tiny" style="font-weight:600;">${escapeHtml(f.fileName || "file")}</span><a href="${href}" target="_blank" rel="noopener" style="text-decoration:none;background:none;border:none;box-shadow:none;color:inherit;cursor:pointer;">👁 Xem</a><a href="${fileDownloadUrl(f.filePath || "", f.fileName || "file")}" title="Tải xuống" aria-label="Tải xuống" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:32px;padding:4px;background:none;border:none;box-shadow:none;color:inherit;cursor:pointer;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></a>${f.assetId ? `<button class="btn" type="button" data-part-file-delete="${def.key}" data-project="${project.id}" data-asset="${f.assetId}" data-name="${escapeHtml(f.fileName || "file")}" title="Xóa bản này" style="color:#dc2626;">🗑 Xóa</button>` : ""}</span>`;
           }).join("");
           // Từ chối (chốt 2026-12-11): lý do gõ ngay dưới nội dung đang
           // duyệt; agent nhận lệnh SỬA chỉ sửa đúng lý do này.
@@ -16953,7 +17214,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
               <td class="${dashOnly(downloadHtml)}" style="padding:7px 6px;text-align:center;">${downloadHtml}</td>
               <td class="${dashOnly(previewHtml)}" style="padding:7px 6px;text-align:center;">${previewHtml}</td>
               <td style="padding:7px 6px;text-align:center;vertical-align:middle;">${reviewsClips ? partStatusPill(part.status) : partStageHtml(part, project.partOrders?.[def.key], pct != null && Number.isFinite(pct) ? pct : null)}${reviewsClips ? `<div class="tiny" style="margin-top:4px;">${escapeHtml(part.note || "")}${part.status === "review" ? " ↓" : ""}</div>` : ""}${part.status === "review" && !reviewsClips ? `<div style="margin-top:6px;"><button class="btn primary" type="button" data-part-approve="${def.key}" data-project="${project.id}" title="Đã đọc, duyệt phần này" style="padding:4px 12px;">✅ Duyệt</button> <button class="btn" type="button" data-part-reject="${def.key}" data-project="${project.id}" title="Không đạt — ghi lý do để agent sửa đúng chỗ" style="padding:4px 12px;color:#dc2626;">❌ Từ chối</button></div>` : ""}${progressHtml}</td>
-              <td style="padding:7px 6px;text-align:center;white-space:nowrap;"><button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
+              <td style="padding:7px 6px;text-align:center;white-space:nowrap;">${kind !== "affiliate" && def.key === "video" && (project.voiceAsset || ["done", "waiting", "review"].includes(parts.voice?.status)) ? `<button class="btn" type="button" data-story-edit="${project.id}" title="Sửa: mở video này ở màn Edit, xếp sẵn từng cảnh, voice, phụ đề và chuyển cảnh" aria-label="Sửa video ở màn Edit" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">✏️</button> ` : ""}<button class="btn" type="button" data-part-redo="${def.key}" data-project="${project.id}" title="Làm lại" aria-label="Làm lại" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;">↻</button> <button class="btn" type="button" data-part-cancel="${def.key}" data-project="${project.id}" title="Hủy" aria-label="Hủy" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;color:#dc2626;">✕</button></td>
               <td style="padding:7px 6px;">${logHtml}</td>
             </tr><tr data-part-detail="${def.key}" style="display:none;"><td colspan="7" style="padding:8px 6px;">${detailHtml}</td></tr>`;
         }).join("");
@@ -16975,6 +17236,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
               </table></div>
               ${jobSettingsHtml(kind, project, parts)}
               ${kind === "affiliate" ? clipPanelHtml(project, parts, product) : ""}
+              ${kind === "affiliate" ? "" : `<div class="sub-row"><label title="Chữ in thẳng vào hình khi app trên máy tính xuất video. Đổi xong cần xuất lại video.">💬 Phụ đề trên video <select data-subtitle-mode="${project.id}">${subtitleModeOptions(parts.subtitleMode)}</select></label>
+</div>
+                <div class="sub-row" style="justify-content:flex-start;"><label title="${SCENE_TRANSITION_TIP}">🔀 Chuyển cảnh <select data-story-transition="${project.id}">${sceneTransitionOptions(transitionOf(project))}</select></label><label title="Tranh có tự di chuyển trong lúc đọc hay không. Clip chuyển động của agent không bị ảnh hưởng.">🖼️ Khung hình tranh <select data-image-motion="${project.id}">${motionOptions(parts.imageMotion)}</select></label></div>
+                <div class="sub-row" data-translation-row="${project.id}"></div>`}
               <div style="border-top:1px solid rgba(127,127,127,.3);padding-top:10px;" class="field-stack">
                 <strong>📦 Gói Final</strong>
                 <div><label>Tiêu đề đăng</label><input data-final-title="${project.id}" value="${escapeHtml(parts.finalTitle || project.title || "")}" /></div>
@@ -17122,6 +17387,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           selectProject(found, { skipPageSwitch: true });
           switchPage("timeline");
         }));
+        peekVideos(box);
+        box.querySelectorAll("[data-story-edit]").forEach((btn) => btn.addEventListener("click", () => openStoryInEdit(btn)));
+        box.querySelectorAll("[data-subtitle-mode]").forEach((el) => el.addEventListener("change", () => saveSubtitleMode(el, el.dataset.subtitleMode)));
+        box.querySelectorAll("[data-story-transition]").forEach((el) => el.addEventListener("change", () => saveSceneTransition(el, el.dataset.storyTransition, REJOIN)));
+        box.querySelectorAll("[data-image-motion]").forEach((el) => el.addEventListener("change", () => saveImageMotion(el, el.dataset.imageMotion)));
+        box.querySelectorAll("[data-translation-row]").forEach((row) => drawTranslationRow(row));
         // Nút "🎙️ Tạo voice" trên thẻ dự án: áp dụng đúng dự án này rồi
         // nhảy thẳng sang màn Giọng đọc AI — khỏi tự chuyển màn + chọn lại.
         box.querySelectorAll("[data-delete-project]").forEach((btn) => btn.addEventListener("click", () => openDeleteBox({ projectId: btn.dataset.deleteProject }).catch(showError)));
@@ -17279,6 +17550,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const name = { script: "Kịch bản", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", video: "Video" }[key];
           if (key === "video" && kind === "affiliate" && clipModeFromParts(parts).enabled) {
             toast('Video này làm theo từng clip: bấm "Từ chối" ở clip cần sửa, hoặc "Ghép lại" ở bảng Chia clip bên dưới.');
+            return;
+          }
+          if (key === "video" && kind !== "affiliate" && worker === "exe" && !state.webRenderDisabled) {
+            if (!confirm("Ghép lại video này trên máy? Cảnh không đổi thì app dùng lại, không dựng lại từ đầu.")) return;
+            btn.disabled = true;
+            try { await startFullVideoRender(pid); } catch (err) { showError(err); btn.disabled = false; }
             return;
           }
           if (name && isAgentValue(worker)) {
@@ -20244,6 +20521,6 @@ A believable, high-retention product advertisement shot that can be edited direc
 
     </script>
     <script src="assets/timeline-more.js?v=2"></script>
-    <script src="assets/timeline-panels.js?v=5"></script>
+    <script src="assets/timeline-panels.js?v=6"></script>
   </body>
 </html>

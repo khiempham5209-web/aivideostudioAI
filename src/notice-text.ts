@@ -38,6 +38,7 @@ export function orderNotice(kind: string, failed: boolean, payload: Record<strin
     part_approved: [part, null],
     part_revise: [part, null],
     part_cancelled: [part, "Đã dừng theo ý bạn"],
+    subtitle_translate: ["Dịch phụ đề", "Đã xong"],
     clip_frames: ["Khung hình", NEEDS_REVIEW],
     clip_videos: ["Clip", NEEDS_REVIEW],
     clip_revise: [payload.slot === "frame" ? "Khung hình sửa lại" : "Clip sửa lại", NEEDS_REVIEW],

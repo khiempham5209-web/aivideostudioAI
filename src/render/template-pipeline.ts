@@ -1,4 +1,4 @@
-import { open, readFile, writeFile, mkdir, readdir, rm, rename } from "node:fs/promises";
+import { open, readFile, writeFile, mkdir, readdir, rm, rename, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,14 +17,14 @@ import {
 } from "../assets/audio-tools.js";
 import { indexSfxLibrary, pickSfxForScene, defaultPlayback } from "../assets/sfx-selector.js";
 import { composeTemplate } from "./template-composer.js";
-import { cameraMovesFor, cutFootageToDuration, fitClipToDuration, imageToKenBurnsClip, concatVideos, concatWithTransitions, transitionTailSec, muxAudioOntoVideo, buildKaraokeAss, type KaraokeLine } from "./video-tools.js";
+import { movesFor, type ImageMotion, cutFootageToDuration, fitClipToDuration, imageToKenBurnsClip, concatVideos, concatWithTransitions, transitionTailSec, muxAudioOntoVideo, buildKaraokeAss, type KaraokeLine } from "./video-tools.js";
 import { fetchPexelsMedia, isPexelsConfigured, deriveVisualQueriesBatch } from "../assets/pexels-client.js";
 import { fetchPixabayMedia, isPixabayConfigured } from "../assets/pixabay-client.js";
 import { log } from "../utils/logger.js";
 
 const TOTAL_STEPS = 8;
-const SCENE_GAP_SEC = 0.3;
-const OUTRO_HOLD_SEC = 3;
+export const SCENE_GAP_SEC = 0.3;
+export const OUTRO_HOLD_SEC = 3;
 const RENDER_FPS = 30;
 
 /** Maps a scene role to a key the SFX selector understands (tier-3 defaults). */
@@ -80,7 +80,7 @@ interface SceneSubtitleChunk {
  *  estimate, but it tracks natural speech pacing far better than parking
  *  the entire sentence on screen for the whole scene, and gives the karaoke
  *  burn-in a per-word timing to sweep through. */
-function chunkSceneSubtitle(text: string, sceneStart: number, sceneDurationSec: number): SceneSubtitleChunk[] {
+export function chunkSceneSubtitle(text: string, sceneStart: number, sceneDurationSec: number): SceneSubtitleChunk[] {
   const words = srtText(text).split(" ").filter(Boolean);
   if (words.length === 0 || sceneDurationSec <= 0) return [];
   const chunkWordLists: string[][] = [];
@@ -268,11 +268,15 @@ export interface TemplatePipelineOptions {
   footagePlan?: Record<string, { path: string; startSec?: number | null; endSec?: number | null }>;
   /** Story: mỗi tranh tĩnh một kiểu lia máy khác cảnh liền trước. */
   varyCamera?: boolean;
+  /** With varyCamera: how still pictures move. Default: they do not. */
+  imageMotion?: ImageMotion;
   /** Transition between scenes, see scene-transitions.ts; empty = straight cuts. */
   transition?: string;
   backgroundAudioPath?: string;
   audioOnly?: boolean;
   burnSubtitles?: boolean;
+  /** Second subtitle line under each Vietnamese one; gets every line in order. */
+  translate?: (lines: string[]) => Promise<string[]>;
   /** Reports (step label, 0-100 progress within this pipeline) so a crash mid-run
    *  points at exactly which scene/step it died on, instead of a frozen "25%". */
   onProgress?: (step: string, progress: number) => void;
@@ -378,6 +382,12 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
       limit(async () => {
         const out = join(voiceDir, `scene-${scene.id}.mp3`);
         const srtOut = join(voiceDir, `scene-${scene.id}.srt`);
+        // The words this file was read from: an edited scene is read again.
+        // Files made before this note existed are trusted.
+        const saidPath = join(voiceDir, `scene-${scene.id}.txt`);
+        const said = existsSync(saidPath) ? await readFile(saidPath, "utf8") : scene.voiceText;
+        if (said !== scene.voiceText) await rm(out, { force: true });
+        await writeFile(saidPath, scene.voiceText, "utf8");
         if (existsSync(out)) {
           const dur = await getDurationSec(out);
           log.info(`  scene ${scene.id}: REUSE mp3 (${dur.toFixed(2)}s)`);
@@ -504,6 +514,12 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     });
   }).join("\n\n");
   await writeFile(subtitlePath, `${subtitleBody}\n`, "utf8");
+  if (options.translate && options.burnSubtitles && !options.audioOnly) {
+    // Before the pictures: without the translation nothing else is worth doing.
+    report("Đang dịch phụ đề sang tiếng Anh", 20);
+    const second = await options.translate(karaokeLines.map((line) => line.words.map((w) => w.text).join(" ")));
+    karaokeLines.forEach((line, i) => { line.second = second[i]; });
+  }
   await writeFile(karaokeAssPath, buildKaraokeAss(karaokeLines, script.aspect), "utf8");
 
   // STEP 5 — SFX selection + mix
@@ -568,7 +584,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     log.info("  template mode: no assets/footage video files found");
   }
   const lastIdx = script.scenes.length - 1;
-  const cameraMoves = options.varyCamera ? cameraMovesFor(script.scenes.map((s) => s.voiceText ?? "")) : null;
+  const cameraMoves = options.varyCamera ? movesFor(options.imageMotion ?? "", script.scenes.map((s) => s.voiceText ?? "")) : null;
   const fittedClips: string[] = [];
   const transition = options.transition ?? "";
   const sceneSec = script.scenes.map((scene, i) => sceneAudio.find((a) => a.id === scene.id)!.durationSec + (i < lastIdx ? SCENE_GAP_SEC : OUTRO_HOLD_SEC));
@@ -631,7 +647,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
         log.info(`  scene ${scene.id}: REUSE assigned footage`);
       } else {
         await cutFootageToDuration(plannedFootage.path, startSec, clipDur, rawClip, script.aspect, RENDER_FPS);
-        await fitClipToDuration(rawClip, visualDur, fitClip, RENDER_FPS);
+        await fitClipToDuration(rawClip, visualDur, fitClip, RENDER_FPS, options.varyCamera ? 1.5 : 1);
       }
       log.info(`  scene ${scene.id}: assigned footage @ ${startSec.toFixed(2)}s -> ${visualDur.toFixed(2)}s`);
       fittedClips.push(fitClip);
@@ -712,11 +728,26 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   report("Ghép video + trộn âm thanh", transition ? 85 : 88);
   const silentVideo = join(outputDir, "video-silent.mp4");
   const videoPath = join(outputDir, "video.mp4");
+  // Joined pictures are kept too: a run cut off in the last step goes straight back to it.
+  const joinedNote = `${silentVideo}.src`;
+  const joinedKey = createHash("sha1").update(JSON.stringify([transition, sceneSec.map((s) => s.toFixed(3)), await Promise.all(fittedClips.map(async (f) => { const s = await stat(f); return [s.size, Math.round(s.mtimeMs)]; }))])).digest("hex");
+  if (existsSync(silentVideo) && existsSync(joinedNote) && (await readFile(joinedNote, "utf8")) === joinedKey) {
+    log.info("  REUSE joined pictures");
+  } else {
+  await rm(joinedNote, { force: true });
   if (transition) {
     await concatWithTransitions(fittedClips, sceneSec, transition, silentVideo, RENDER_FPS,
       (done, total) => report(`Chuyển cảnh ${done}/${total}`, 85 + Math.round((done / total) * 4)));
   } else await concatVideos(fittedClips, silentVideo);
-  await muxAudioOntoVideo(silentVideo, voiceMp3, videoPath, options.burnSubtitles ? karaokeAssPath : undefined, script.aspect);
+  await writeFile(joinedNote, joinedKey);
+  }
+  const muxStep = options.burnSubtitles ? "Gắn voice + in phụ đề" : "Gắn voice vào video";
+  report(muxStep, 90);
+  let shown = 0;
+  await muxAudioOntoVideo(silentVideo, voiceMp3, videoPath, options.burnSubtitles ? karaokeAssPath : undefined, script.aspect, undefined, (sec) => {
+    const pct = Math.min(99, Math.round((sec / Math.max(1, totalAudioSec)) * 100));
+    if (pct >= shown + 3) { shown = pct; report(`${muxStep} ${pct}%`, 90 + Math.round(pct / 10)); }
+  });
 
   // STEP 8 — done
   log.step(8, TOTAL_STEPS, "Done");

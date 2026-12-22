@@ -70,8 +70,8 @@ export async function assembleClips(options: {
     const speed = ratio > 1.25 ? 1 : Math.max(0.85, ratio);
     const name = `clip-${i + 1}.mkv`;
     // The frames after this clip's slot, to lie over the start of the next one.
-    const after = into[i + 1] ? transitionFrames(sceneFrames[i + 1]) : 0;
-    const before = into[i] ? transitionFrames(frames) : 0;
+    const after = into[i + 1] ? transitionFrames(sceneFrames[i + 1], into[i + 1]) : 0;
+    const before = into[i] ? transitionFrames(frames, into[i]) : 0;
     const tail = (n: number) => join(workDir, `tail-${n}.mkv`);
     await run(FFMPEG_BIN, [
       "-y", "-i", clip.file, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", ...(before ? ["-i", tail(i - 1)] : []),

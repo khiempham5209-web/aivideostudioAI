@@ -13,6 +13,11 @@ import { runTemplatePipeline } from "./render/template-pipeline.js";
 import { composeTemplate } from "./render/template-composer.js";
 import { renderProjectTimeline } from "./render/timeline-renderer.js";
 import { captionsForAsset } from "./captions.js";
+import { cleanSubtitleMode, matchSubmitted, missingLines, saveTranslations, secondLang, toSrt, translateLines, zipFiles, type Cue, type SubtitleMode } from "./subtitles.js";
+import { isSubtitleLang, langName, readSubtitlePlan, SUBTITLE_LANGS } from "./subtitle-langs.js";
+import { storyCues, storyPieces } from "./story-timeline.js";
+import { autoVideoGaveUp, autoVideoStep, pipelineSceneIds, type AutoVideoState } from "./story-video.js";
+import { cleanVoiceDefault, readVoiceDefault } from "./voice-default.js";
 import { DEFAULT_VOICE_ID, findVoiceOption, getEffectiveVoiceOptions, VOICE_OPTIONS } from "./tts/voice-catalog.js";
 import { createTtsClient } from "./tts/tts-client.js";
 import { loadConfig } from "./config.js";
@@ -20,13 +25,15 @@ import { toSlug } from "./utils/slug.js";
 import { hashPassword, verifyPassword, generateTotpSecret, verifyTotpCode, buildTotpQrCode } from "./auth/local-auth.js";
 import { FFMPEG_BIN, FFPROBE_BIN } from "./utils/binaries.js";
 import { assembleClips, probeMedia } from "./render/clip-assembler.js";
-import { cleanTransition } from "./render/scene-transitions.js";
+import { cleanImageMotion } from "./render/video-tools.js";
+import { storyTransition, cleanTransition } from "./render/scene-transitions.js";
 import { STAB_MAX_SEC, pruneStabilized, stabFileName, stabLevel, stabProgress, stabilizedFile } from "./render/stabilize.js";
 import { mergeClientPrefs } from "./client-prefs.js";
 import { fetchYouTubeChannel } from "./youtube-channel.js";
 import { channelAccounts, channelBase, readAccountKey, tiktokConnectionId } from "./channel-accounts.js";
 import { canReadChannelProfile, fetchChannelAvatar, readChannelProfile } from "./channel-profile.js";
 import { buildClipPlan, checkSubmission, planPartStatus, retimePlan, scriptKeyOf, type ClipFile, type ClipPlan, type ClipSlotName, type PlanScene } from "./clip-plan.js";
+import pLimit from "p-limit";
 import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
@@ -89,6 +96,7 @@ import {
   setAssetProxyPath,
   setAssetLocalPath,
   createClip,
+  replaceTimelineClips,
   createRenderJob,
   createVideoGenJob,
   deleteClip,
@@ -129,6 +137,8 @@ import {
   replaceProjectScenes,
   linkProjectToProduct,
   listProjectsWithPartsDoing,
+  listStoriesForExeVideo,
+  hasActiveRenderJob,
   listProjectsOfUnmadeProducts,
   splitClip,
   updateClip,
@@ -183,6 +193,7 @@ import {
   invalidateStatsCache,
   agentHasProject,
   onSharedWrite,
+  pullProjectScenes,
   saveMuseSeen,
   noteRemoteChange,
   setRemoteReportsLive,
@@ -278,6 +289,14 @@ async function refreshWebVersion() {
   } catch { /* offline: keep what was last seen */ }
 }
 /** null = orders of the new kinds can be sent; otherwise why not. */
+/** Agents hand translations in to the web server, which must know that address. */
+const MIN_WEB_FOR_SUBTITLES = "1.4.23";
+function subtitleOrdersBlocked(): string | null {
+  if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
+  if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_SUBTITLES) >= 0) return null;
+  void refreshWebVersion();
+  return `Agent nộp bản dịch qua web, mà web đang ở bản ${webVersionSeen ?? "chưa rõ"}. Cần phát hành bản ${MIN_WEB_FOR_SUBTITLES} trước.`;
+}
 function newOrdersBlocked(): string | null {
   if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
   if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_AGENTS) >= 0) return null;
@@ -2841,6 +2860,7 @@ async function generateProjectScript(project: NonNullable<ReturnType<typeof getP
 async function writeProjectScriptFromScenes(projectId: string, folderName?: string) {
   const project = getProject(projectId);
   if (!project) throw new Error("Project not found");
+  await pullProjectScenes(projectId);
   const scenes = listScenes(projectId);
   if (scenes.length < 3) {
     throw new Error("Cần ít nhất 3 scene trước khi tạo MP3/MP4");
@@ -2853,11 +2873,12 @@ async function writeProjectScriptFromScenes(projectId: string, folderName?: stri
   const baseFolder = requestedFolder || `${toSlug(project.title || project.topic || "video")}-${projectId}`;
   const outputDir = resolve("output", baseFolder);
   const scriptPath = join(outputDir, "script.json");
+  const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
   const scriptScenes = scenes.map((scene, index) => {
     const normalizedType = index === 0 ? "hook" : index === scenes.length - 1 ? "outro" : "body";
     const fallback = sceneTemplateInputs(scene.voice_text, index, scenes.length);
     return {
-      id: scene.scene_key || `scene-${index + 1}`,
+      id: sceneIds[index],
       type: normalizedType,
       voiceText: scene.voice_text,
       templateId: fallback.templateId,
@@ -2904,8 +2925,9 @@ async function writeProjectScriptFromScenes(projectId: string, folderName?: stri
  *  timeline's subtitle sync can anchor to real audio instead of guessing. */
 function persistSceneDurations(projectId: string, sceneDurations: Record<string, number>) {
   const scenes = listScenes(projectId);
+  const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
   scenes.forEach((scene, index) => {
-    const pipelineId = scene.scene_key || `scene-${index + 1}`;
+    const pipelineId = sceneIds[index];
     const duration = sceneDurations[pipelineId];
     if (duration && duration > 0) {
       updateScene(scene.id, { voice_duration_sec: duration });
@@ -3000,15 +3022,17 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
       const isStory = project.mode !== "affiliate";
       const renderParts = readProjectParts(getProject(projectId) ?? project);
       if (isStory) linkStoryVisuals(projectId, renderParts);
+      const subtitleMode = cleanSubtitleMode(renderParts.subtitleMode);
       const sceneVisualIds = storyVisualAssetIds(renderParts);
       const assets = listAssets(projectId);
       const scenes = listScenes(projectId);
+      const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
       const footageEntries = await Promise.all(
         scenes
           .map(async (scene, index) => {
             const asset = assets.find((item) => item.id === scene.source_asset_id && (item.type === "video" || item.type === "image"));
             if (!asset) return null;
-            const sceneId = scene.scene_key || `scene-${index + 1}`;
+            const sceneId = sceneIds[index];
             const path = await localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name);
             return [sceneId, { path, startSec: scene.source_start, endSec: scene.source_end }];
           })
@@ -3025,9 +3049,11 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         footageDir: hasVideoAssets ? resolve(STORAGE_DIR, projectId, "source") : undefined,
         footagePlan,
         varyCamera: isStory,
-        transition: cleanTransition(renderParts.sceneTransition),
+        imageMotion: cleanImageMotion(renderParts.imageMotion),
+        transition: isStory ? storyTransition(renderParts.sceneTransition) : cleanTransition(renderParts.sceneTransition),
         backgroundAudioPath,
-        burnSubtitles,
+        burnSubtitles: burnSubtitles && subtitleMode !== "none",
+        translate: translatorFor(project, subtitleMode),
         onProgress: (step, progress) => {
           lastProgressAt = Date.now();
           if (isCancelled()) return;
@@ -3056,7 +3082,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         audio_path: paths.audio,
         finished_at: new Date().toISOString(),
       });
-      setProjectPartAuto(projectId, "video", "waiting", "Video đã render xong — chờ duyệt");
+      setProjectPartAuto(projectId, "video", "done", "Video đã ghép xong");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setProjectPartAuto(projectId, "video", "error", `Render video lỗi: ${message}`.slice(0, 300));
@@ -3117,6 +3143,186 @@ async function handleStabilize(req: IncomingMessage, res: ServerResponse, projec
   fail(stabErrors.get(key) || "Chưa chống rung xong. Chọn lại mức rồi bấm Áp dụng.");
 }
 
+/** Subtitle lines as the owner last left them: the ones on the Edit timeline,
+ *  otherwise those the exe makes from the script and the voice. */
+function projectCues(projectId: string): Cue[] {
+  const tracks = new Set(listTracks(projectId).filter((t) => t.track_type === "subtitle").map((t) => t.id));
+  const placed = listClips(projectId).filter((c) => tracks.has(c.track_id) && (c.text_content || c.label));
+  if (placed.length) return placed.map((c) => ({ start: c.start_time, end: c.start_time + c.duration, text: (c.text_content || c.label || "").replace(/\s+/g, " ").trim() }));
+  const scenes = listScenes(projectId);
+  if (!scenes.length || scenes.some((s) => !(Number(s.voice_duration_sec) > 0))) return [];
+  return storyCues(scenes.map((s) => ({ text: s.voice_text, voiceSec: Number(s.voice_duration_sec) })));
+}
+
+/** Fills the second subtitle line, or undefined when there is none. */
+function translatorFor(project: ProjectRecord, mode: SubtitleMode): ((lines: string[]) => Promise<string[]>) | undefined {
+  const lang = secondLang(mode);
+  if (!lang) return undefined;
+  const { worker } = readSubtitlePlan(getUserSettings(project.owner_email).subtitle_plan);
+  return (lines) => translateLines(project.id, lang, lines, { gemini: worker === "gemini", name: agentName(worker) });
+}
+
+const subtitleOrders = (project: ProjectRecord) => listClaudeRequests(project.owner_email, "subtitle_translate")
+  .map((request) => ({ request, payload: safeParseJson(request.payload_json) as { projectId?: string; langs?: string[]; lines?: string[]; pickedAt?: string; agentId?: string; textKey?: string } }))
+  .filter((o) => o.payload.projectId === project.id);
+
+/** Hands the lines nobody translated yet to the chosen agent. null = nothing left to do. */
+async function orderTranslations(project: ProjectRecord, worker: string, langs: string[], cues: Cue[]) {
+  const all = [...new Set(cues.map((c) => c.text.replace(/\s+/g, " ").trim()).filter(Boolean))];
+  const missing = new Set<string>(), owed: string[] = [];
+  for (const lang of langs) {
+    const left = await missingLines(project.id, lang, all);
+    if (left.length) owed.push(lang);
+    for (const line of left) missing.add(line);
+  }
+  if (!owed.length) return null;
+  for (const { request } of subtitleOrders(project)) if (request.status === "pending") updateClaudeRequest(request.id, { status: "failed", result_note: "Đã thay bằng lệnh dịch mới." });
+  const request = createClaudeRequest({
+    ownerEmail: project.owner_email, kind: "subtitle_translate",
+    payload: { ...agentIdOf(worker), projectId: project.id, projectTitle: project.title || project.topic || "", langs: owed, lines: all.filter((l) => missing.has(l)), textKey: createHash("sha1").update(all.join("|")).digest("hex").slice(0, 16) },
+  });
+  emitDesktopDataChanged();
+  return request;
+}
+
+/** GET = how far each language is; POST = have what is missing translated. */
+async function handleProjectTranslations(req: IncomingMessage, res: ServerResponse, project: ProjectRecord) {
+  const plan = readSubtitlePlan(getUserSettings(project.owner_email).subtitle_plan);
+  const cues = projectCues(project.id);
+  const lines = cues.map((c) => c.text);
+  const second = secondLang(cleanSubtitleMode(readProjectParts(project).subtitleMode));
+  const langs = [...new Set([...plan.langs, ...(second ? [second] : [])])];
+  const state = async () => {
+    const total = new Set(lines.map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean)).size;
+    const last = subtitleOrders(project)[0];
+    return {
+      ok: true, total, worker: plan.worker,
+      langs: await Promise.all(langs.map(async (code) => ({ code, done: total - (await missingLines(project.id, code, lines)).length }))),
+      order: last ? { status: last.request.status, note: last.request.result_note, at: last.request.created_at, picked: Boolean(last.payload.pickedAt), worker: last.payload.agentId ?? "Muse" } : null,
+    };
+  };
+  if (req.method === "GET") { sendJson(res, 200, await state()); return; }
+  if (!cues.length) { sendJson(res, 400, { error: "Dự án chưa có voice nên chưa có phụ đề để dịch. Tạo voice trước." }); return; }
+  if (!langs.length) { sendJson(res, 400, { error: "Chưa chọn thứ tiếng nào để dịch." }); return; }
+  try {
+    if (plan.worker === "gemini") {
+      for (const lang of langs) await translateLines(project.id, lang, lines, { gemini: true, name: "Gemini" });
+    } else {
+      const blocked = assertAgentUsable(project.owner_email, plan.worker) ?? subtitleOrdersBlocked();
+      if (blocked) { sendJson(res, 409, { error: blocked }); return; }
+      await orderTranslations(project, plan.worker, langs, cues);
+    }
+  } catch (error) { sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) }); return; }
+  sendJson(res, 200, await state());
+}
+
+/** POST /api/bridge/projects/:id/subtitles { requestId, lang, lines:[{i,text}] } */
+async function handleBridgeSubtitles(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const request = typeof body.requestId === "string" ? getClaudeRequest(body.requestId) : undefined;
+  const payload = safeParseJson(request?.payload_json ?? "{}") as { projectId?: string; langs?: string[]; lines?: string[] };
+  if (!request || request.kind !== "subtitle_translate" || payload.projectId !== projectId) { sendJson(res, 400, { error: "Cần requestId của lệnh subtitle_translate thuộc dự án này." }); return; }
+  const notMine = requestBlocked(req, request);
+  if (notMine) { sendJson(res, 403, { error: notMine }); return; }
+  if (request.status === "failed") { sendJson(res, 409, { error: `Lệnh này đã đóng: ${request.result_note || "chủ đã thay lệnh khác"}. Không cần nộp nữa.` }); return; }
+  const project = getProject(projectId), lang = body.lang, lines = payload.lines ?? [], langs = payload.langs ?? [];
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+  if (!isSubtitleLang(lang) || !langs.includes(lang)) { sendJson(res, 400, { error: `lang phải là một trong: ${langs.join(", ")}` }); return; }
+  const { pairs, untranslated } = matchSubmitted(lines, body.lines);
+  if (!pairs.length) { sendJson(res, 422, { error: untranslated ? "Các dòng gửi lên vẫn là tiếng Việt, chưa dịch." : "Không có dòng nào khớp. lines phải là [{ \"i\": số dòng, \"text\": \"bản dịch\" }] theo số trong order.inputs.lines." }); return; }
+  await saveTranslations(projectId, lang, pairs);
+  const left = await subtitleGap(payload);
+  if (!left && request.status === "pending") {
+    updateClaudeRequest(request.id, { status: "done", result_note: `Đã dịch ${lines.length} câu sang ${langs.map(langName).join(", ")}` });
+    emitNotificationsChanged();
+  }
+  emitDesktopDataChanged();
+  const missing = await missingLines(projectId, lang, lines);
+  sendJson(res, 200, { ok: true, saved: pairs.length, missing: missing.slice(0, 50).map((l) => lines.indexOf(l) + 1), missingCount: missing.length, closed: !left, ...(left ? { remaining: left } : {}) });
+}
+
+/** What an order still lacks, in words; null = everything is in. */
+async function subtitleGap(payload: { projectId?: string; langs?: string[]; lines?: string[] }): Promise<string | null> {
+  const gaps: string[] = [];
+  for (const lang of payload.langs ?? []) {
+    const left = (await missingLines(payload.projectId ?? "", lang, payload.lines ?? [])).length;
+    if (left) gaps.push(`${lang}: còn ${left} dòng`);
+  }
+  return gaps.length ? gaps.join("; ") : null;
+}
+
+/** Once a new Story has its voice the script no longer changes: have it translated. */
+const autoTranslated = new Set<string>();
+async function autoTranslateStories() {
+  if (DISABLE_WEB_RENDER) return;
+  for (const project of listStoriesForExeVideo()) {
+    const plan = readSubtitlePlan(getUserSettings(project.owner_email).subtitle_plan);
+    if (!plan.auto || !plan.langs.length || !plan.savedAt) continue;
+    const voice = readProjectParts(project).voice as { status?: string; updatedAt?: string } | undefined;
+    // Older projects are translated only when the owner asks for it.
+    if (voice?.status !== "done" || !(Date.parse(voice.updatedAt ?? "") > Date.parse(plan.savedAt))) continue;
+    const made = newestVoiceover(project.id);
+    if (!made?.local_path || !existsSync(made.local_path)) continue; // the machine that made the voice asks, once
+    const scenes = listScenes(project.id);
+    if (!scenes.length || scenes.some((s) => !(Number(s.voice_duration_sec) > 0))) continue;
+    const cues = storyCues(scenes.map((s) => ({ text: s.voice_text, voiceSec: Number(s.voice_duration_sec) })));
+    const key = `${project.id}|${plan.worker}|${plan.langs.join()}|${createHash("sha1").update(cues.map((c) => c.text).join("|")).digest("hex")}`;
+    if (autoTranslated.has(key)) continue;
+    autoTranslated.add(key);
+    if (plan.worker === "gemini") {
+      for (const lang of plan.langs) await translateLines(project.id, lang, cues.map((c) => c.text), { gemini: true, name: "Gemini" }).catch((error) => console.error("[subtitles]", project.id, error instanceof Error ? error.message : String(error)));
+      continue;
+    }
+    if (assertAgentUsable(project.owner_email, plan.worker) ?? subtitleOrdersBlocked()) { autoTranslated.delete(key); continue; }
+    const words = createHash("sha1").update([...new Set(cues.map((c) => c.text.replace(/\s+/g, " ").trim()).filter(Boolean))].join("|")).digest("hex").slice(0, 16);
+    if (subtitleOrders(project).some((o) => o.payload.textKey === words)) continue; // asked before this start
+    await orderTranslations(project, plan.worker, plan.langs, cues);
+  }
+}
+
+/** Puts the joined Story video on the Edit timeline scene by scene. */
+async function layStoryOnTimeline(res: ServerResponse, project: ProjectRecord, replace: boolean) {
+  const existing = listClips(project.id).length;
+  if (existing && !replace) { sendJson(res, 409, { error: `Màn Edit đang có ${existing} clip.`, clips: existing }); return; }
+  await pullProjectScenes(project.id);
+  const parts = readProjectParts(project);
+  linkStoryVisuals(project.id, parts);
+  const rows = listScenes(project.id);
+  const voice = newestVoiceover(project.id);
+  if (!voice || !rows.length || rows.some((s) => !(Number(s.voice_duration_sec) > 0))) { sendJson(res, 400, { error: "Dự án chưa có voice đủ các cảnh. Tạo voice trước rồi bấm Sửa." }); return; }
+  const assets = new Map(listAssets(project.id).map((a) => [a.id, a]));
+  const limit = pLimit(4);
+  const scenes = await Promise.all(rows.map((s) => limit(async () => {
+    const found = s.source_asset_id ? assets.get(s.source_asset_id) : undefined;
+    const asset = found && (found.type === "video" || found.type === "image") ? found : undefined;
+    let fileSec = Number(asset?.duration) || 0;
+    if (asset?.type === "video" && !fileSec) fileSec = await localFileForRender(project.owner_email, project.id, asset.file_path, asset.file_name).then(getDurationSec).catch(() => 0);
+    return {
+      id: s.id, text: s.voice_text, voiceSec: Number(s.voice_duration_sec), assetId: asset?.id ?? null, kind: (asset?.type ?? null) as "image" | "video" | null,
+      fileSec, trimIn: Math.max(0, Number(s.source_start) || 0), trimEnd: s.source_end == null ? null : Number(s.source_end),
+    };
+  })));
+  const missing = scenes.filter((s) => !s.assetId).length;
+  if (missing === scenes.length) { sendJson(res, 400, { error: "Các cảnh chưa có hình hay clip nào để xếp." }); return; }
+  const [width, height] = project.aspect_ratio === "16:9" ? [1920, 1080] : project.aspect_ratio === "1:1" ? [1080, 1080] : [1080, 1920];
+  const total = scenes.reduce((sum, s) => sum + s.voiceSec + 0.3, 0.3);
+  const pieces = storyPieces(scenes, { transition: storyTransition(parts.sceneTransition), motion: cleanImageMotion(parts.imageMotion), voice: { id: voice.id, sec: Number(voice.duration) || total }, width, height });
+  const tracks = listTracks(project.id);
+  const names = { video: "Video 1", voice: "Voice", subtitle: "Phụ đề", transition: "Chuyển cảnh" };
+  const trackId = Object.fromEntries((Object.keys(names) as Array<keyof typeof names>).map((type) => [type, pieces.some((p) => p.track === type) ? (tracks.find((t) => t.track_type === type) ?? addTrack(project.id, type, names[type])).id : ""]));
+  // The joined video's caption look, unless the owner already chose their own.
+  const captions = getTrack(trackId.subtitle);
+  if (captions && captions.sub_bg_color === "rgba(0,0,0,0.55)" && captions.sub_font_size === 16 && !captions.sub_pos_y) {
+    updateTrack(captions.id, { sub_bg_color: "rgba(0,0,0,0)", sub_font_family: "Arial", sub_pos_y: 36 });
+  }
+  // Something may have been put there while the files were read.
+  if (!replace && listClips(project.id).length) { sendJson(res, 409, { error: "Màn Edit vừa có clip mới.", clips: listClips(project.id).length }); return; }
+  const count = replaceTimelineClips(project.id, pieces.map(({ track, ...piece }) => ({ projectId: project.id, trackId: trackId[track], ...piece })));
+  sendJson(res, 200, { ok: true, clips: count, scenes: scenes.length, missing });
+}
+
 function startTimelineRenderJob(projectId: string, jobId: string) {
   void (async () => {
     const project = getProject(projectId);
@@ -3124,6 +3330,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
     const isCancelled = () => getRenderJob(jobId)?.status === "cancelled";
     try {
       if (isCancelled()) return;
+      forgetAutoVideo(projectId);
       setProjectPartAuto(projectId, "video", "doing", "Đang ghép/render video từ timeline");
       updateProject(projectId, { status: "rendering", error_message: null });
       updateRenderJob(jobId, {
@@ -3151,6 +3358,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
           if (isCancelled()) return;
           updateRenderJob(jobId, { current_step: step, progress: Math.min(89, progress) });
         },
+        (() => { const mode = cleanSubtitleMode(readProjectParts(project).subtitleMode); return { mode: secondLang(mode) ? "both" as const : mode as "none" | "vi", translate: translatorFor(project, mode) }; })(),
       );
       if (isCancelled()) return;
 
@@ -3173,7 +3381,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
         audio_path: paths.audio,
         finished_at: new Date().toISOString(),
       });
-      setProjectPartAuto(projectId, "video", "waiting", "Video đã ghép xong — chờ duyệt");
+      setProjectPartAuto(projectId, "video", "done", "Video đã ghép xong");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setProjectPartAuto(projectId, "video", "error", `Ghép video lỗi: ${message}`.slice(0, 300));
@@ -3189,7 +3397,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
   })();
 }
 
-function startAudioJob(projectId: string, jobId: string) {
+function startAudioJob(projectId: string, jobId: string, folderName?: string) {
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3239,7 +3447,7 @@ function startAudioJob(projectId: string, jobId: string) {
         started_at: new Date().toISOString(),
         error_message: null,
       });
-      const generated = await writeProjectScriptFromScenes(projectId);
+      const generated = await writeProjectScriptFromScenes(projectId, folderName);
       if (isCancelled()) return;
       // Not setting/bumping progress here on purpose — it stays at the
       // freshly-created job's default (0) through "Preparing edited script",
@@ -4087,6 +4295,80 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
   }
 }
 
+const autoVideoOf = (parts: Record<string, unknown>) => (parts.video as { auto?: AutoVideoState } | undefined)?.auto;
+function setAutoVideo(projectId: string, auto: AutoVideoState | undefined, note?: string) {
+  const project = getProject(projectId);
+  if (!project) return;
+  const parts = readProjectParts(project);
+  const { auto: _old, ...video } = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+  parts.video = { ...video, ...(auto ? { auto } : {}), ...(note ? { note } : {}) };
+  updateProjectParts(projectId, JSON.stringify(parts));
+}
+/** The owner exports by hand: from now on this video is theirs. */
+function forgetAutoVideo(projectId: string) {
+  const project = getProject(projectId);
+  if (project && autoVideoOf(readProjectParts(project))) setAutoVideo(projectId, undefined);
+}
+
+let autoStoryChecking = false;
+/** Story, "Ghép video: Exe": once the voice is made and every scene has its
+ *  picture or clip, the exe holding the scene voices joins them by itself.
+ *  One project at a time, never next to another voice/video job. */
+async function autoJoinStories() {
+  if (DISABLE_WEB_RENDER || autoStoryChecking || hasActiveRenderJob()) return;
+  autoStoryChecking = true;
+  try {
+    for (const listed of listStoriesForExeVideo()) {
+      const listedParts = readProjectParts(listed);
+      const statusOf = (key: string) => (listedParts[key] as { status?: string } | undefined)?.status;
+      if (statusOf("illustrations") !== "done" || statusOf("voice") !== "done" || statusOf("script") === "review") continue;
+      if (sanitizeWorkConfig(listedParts.workConfig, listed.mode).video !== "exe" || clipModeOf(listedParts).enabled) continue;
+      const voice = newestVoiceover(listed.id);
+      if (!voice || storyVisualsOf(listed.id, listedParts)?.missing.length !== 0) continue;
+      const key = createHash("sha1").update([voice.id, ...[...storyVisualAssetIds(listedParts)].map(String).sort()].join("|")).digest("hex").slice(0, 16);
+      const video = (listedParts.video ?? {}) as { status?: string; approvedAt?: string };
+      // "done" by the exe itself still follows a new voice; the owner's approval ends it.
+      const videoStatus = video.status === "done" && !video.approvedAt && autoVideoOf(listedParts) ? "waiting" : video.status;
+      const known = { key, voiceId: voice.id, videoStatus, hasOutput: Boolean(listed.output_path), auto: autoVideoOf(listedParts) };
+      if (autoVideoGaveUp(key, video.status, known.auto)) setProjectPartAuto(listed.id, "video", "error", "Ghép bị ngắt nhiều lần vì app hoặc máy tắt giữa chừng. Bấm ↻ Làm lại để ghép tiếp, phần đã xong vẫn được giữ.");
+      if (autoVideoStep({ ...known, missingVoices: 0 }) === "wait") continue;
+      if (getLatestJobForProject(listed.id)?.status === "cancelled") continue; // the owner stopped it
+      // Only the machine that made this voice still has it scene by scene.
+      const folder = [voice.local_path ? basename(dirname(voice.local_path)) : "", `${toSlug(listed.title || listed.topic || "video")}-${listed.id}`]
+        .find((name) => name && existsSync(resolve("output", name, "voice")));
+      if (!folder || !voice.local_path || !existsSync(voice.local_path)) continue;
+      // A video that prints a second language waits while an agent is translating.
+      const second = secondLang(cleanSubtitleMode(listedParts.subtitleMode));
+      if (second && subtitleOrders(listed)[0]?.request.status === "pending" && (await missingLines(listed.id, second, projectCues(listed.id).map((c) => c.text))).length) continue;
+      await pullProjectScenes(listed.id);
+      const missingVoices = pipelineSceneIds(listScenes(listed.id).map((s) => s.scene_key)).filter((id) => !existsSync(resolve("output", folder, "voice", `scene-${id}.mp3`))).length;
+      const step = autoVideoStep({ ...known, missingVoices });
+      if (step === "wait" || hasActiveRenderJob()) continue;
+      const tries = known.auto?.key === key && video.status !== "todo" ? (known.auto.tries ?? 0) + 1 : 1;
+      const job = createRenderJob(listed.id);
+      if (step === "voice") {
+        setAutoVideo(listed.id, { ...known.auto, voiceFixedFor: voice.id }, `Đọc bù ${missingVoices} cảnh rồi tự ghép`);
+        startAudioJob(listed.id, job.id, folder);
+      } else {
+        setAutoVideo(listed.id, { key, tries });
+        startRenderJob(listed.id, job.id, folder, true);
+      }
+      console.log(`[auto-story] project=${listed.id} ${step} job=${job.id} try=${tries}`);
+      createNotification({
+        ownerEmail: listed.owner_email, kind: "auto_assemble",
+        title: noticeTitle("Exe", step === "voice" ? "Đọc bù voice" : "Ghép video", "Đang làm"),
+        body: noticeBody(listed.title || listed.topic || "Dự án", step === "voice" ? `Đọc bù ${missingVoices} cảnh, xong sẽ tự ghép video.` : "Đủ voice và hình từng cảnh, exe tự ghép."),
+        linkPage: "project", linkId: listed.id, dedupeKey: `auto-story:${job.id}`,
+      });
+      emitDesktopDataChanged();
+      emitNotificationsChanged();
+      return;
+    }
+  } catch (error) {
+    console.error("Auto story video failed:", error instanceof Error ? error.message : String(error));
+  } finally { autoStoryChecking = false; }
+}
+
 /** Projects that count as "the same one": same mode and either the same name,
  *  the same Sheet row or (AFF) the same product: the agent's script renames a
  *  project, so the name alone misses a second one for one product. */
@@ -4138,8 +4420,10 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     sendJson(res, 400, { error: 'Missing "prompt" in JSON body' });
     return;
   }
-  const selectedVoice = findVoiceOption(body.voiceId ?? body.voiceName);
-  if (selectedVoice.status !== "ready") {
+  const voiceDefault = readVoiceDefault(getUserSettings(user.email).voice_default);
+  const selectedVoice = findVoiceOption(body.voiceId ?? body.voiceName ?? voiceDefault.voiceId);
+  // The web server cannot read the owner's own voice, but the exe that makes the MP3 can.
+  if (selectedVoice.status !== "ready" && selectedVoice.id !== voiceDefault.voiceId) {
     sendJson(res, 400, {
       error: "Voice preset is not ready",
       voice: selectedVoice,
@@ -4147,8 +4431,9 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     });
     return;
   }
-  const secondVoice = typeof body.voice2Id === "string" && body.voice2Id.trim() ? findVoiceOption(body.voice2Id.trim()) : undefined;
-  if (secondVoice && secondVoice.status !== "ready") {
+  const voice2Id = typeof body.voice2Id === "string" ? body.voice2Id.trim() : voiceDefault.voice2Id;
+  const secondVoice = voice2Id ? findVoiceOption(voice2Id) : undefined;
+  if (secondVoice && secondVoice.status !== "ready" && secondVoice.id !== voiceDefault.voice2Id) {
     sendJson(res, 400, {
       error: "Second voice preset is not ready",
       voice: secondVoice,
@@ -4192,7 +4477,7 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     topic: prompt,
     voiceId: selectedVoice.id,
     voiceName: selectedVoice.runtimeVoiceName,
-    voiceSpeed: body.voiceSpeed ?? 1,
+    voiceSpeed: body.voiceSpeed ?? voiceDefault.speed,
     voice2Id: secondVoice?.id ?? null,
     voice2Name: secondVoice?.runtimeVoiceName ?? null,
     aspectRatio: ratio,
@@ -4203,6 +4488,8 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     mode,
     platform,
   });
+  updateProject(project.id, { voice_pitch: voiceDefault.pitch, voice_volume: voiceDefault.volume });
+  Object.assign(project, { voice_pitch: voiceDefault.pitch, voice_volume: voiceDefault.volume });
   if (body.projectName?.trim()) {
     updateProject(project.id, { title: body.projectName.trim() });
     project.title = body.projectName.trim();
@@ -4264,6 +4551,7 @@ async function handleStartProjectRender(req: IncomingMessage, res: ServerRespons
     ? (body as { folderName: string }).folderName
     : undefined;
   const burnSubtitles = (body as { burnSubtitles?: unknown }).burnSubtitles === true;
+  forgetAutoVideo(projectId);
   const job = createRenderJob(projectId);
   startRenderJob(projectId, job.id, folderName, burnSubtitles);
   sendJson(res, 202, { ok: true, project, job });
@@ -4498,7 +4786,9 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     if (already) return { project: already, scenes: listScenes(already.id).length, sheetWarning: undefined, existed: true };
     if (claim.status === "busy") throw Object.assign(new Error("Nội dung này đang được tạo dự án ở máy khác — thử lại sau 2 phút."), { statusCode: 409 });
   }
-  const selectedVoice = findVoiceOption(undefined);
+  const voiceDefault = readVoiceDefault(getUserSettings(ownerEmail).voice_default);
+  const selectedVoice = findVoiceOption(voiceDefault.voiceId);
+  const secondVoice = voiceDefault.voice2Id ? findVoiceOption(voiceDefault.voice2Id) : undefined;
   // Dự án từ Nội dung mang theo kịch bản + độ dài gợi ý (cột C) +
   // phong cách (cột D); tỉ lệ lấy mặc định trong Cài đặt — chủ chốt
   // lại cả hai ngay trên thẻ Quản lý trước khi giao việc.
@@ -4509,15 +4799,15 @@ async function createProjectFromQueueItem(ownerEmail: string, item: { row: numbe
     topic: item.deTai,
     voiceId: selectedVoice.id,
     voiceName: selectedVoice.runtimeVoiceName,
-    voiceSpeed: 1,
-    voice2Id: null,
-    voice2Name: null,
+    voiceSpeed: voiceDefault.speed,
+    voice2Id: secondVoice?.id ?? null,
+    voice2Name: secondVoice?.runtimeVoiceName ?? null,
     aspectRatio: ["16:9", "9:16", "1:1"].includes(settingsRatio) ? settingsRatio : undefined,
     targetDurationSec: suggested.sec,
     contentQueueRow: row,
     mode: "content",
   });
-  updateProject(project.id, { title: item.deTai });
+  updateProject(project.id, { title: item.deTai, voice_pitch: voiceDefault.pitch, voice_volume: voiceDefault.volume });
   project.title = item.deTai;
   replaceProjectScenes(project.id, scenes);
   stampProjectWorkConfig(project.id, sanitizeWorkConfig({ script: "off" }));
@@ -7248,6 +7538,8 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     const cm = body.clipMode as Record<string, unknown>;
     current.clipMode = { enabled: cm.enabled === true && project.mode === "affiliate", maker: cm.maker === "me" || isOtherAgent(cm.maker) ? cm.maker : "Muse", setting: typeof cm.setting === "string" ? cm.setting.trim().slice(0, 500) : "" };
   }
+  if (typeof body.imageMotion === "string") current.imageMotion = cleanImageMotion(body.imageMotion);
+  if (typeof body.subtitleMode === "string") current.subtitleMode = cleanSubtitleMode(body.subtitleMode);
   if (typeof body.sceneTransition === "string") current.sceneTransition = cleanTransition(body.sceneTransition);
   if (body.characterConfig && typeof body.characterConfig === "object") {
     const cc = body.characterConfig as Record<string, unknown>;
@@ -7648,7 +7940,7 @@ function unpickedOrders() {
   return out;
 }
 
-const ORDER_KIND_LABELS: Record<string, string> = { channel_reload: "lấy số liệu kênh", product_search: "tìm sản phẩm", story_key: "tìm đề tài Story", aff_script: "kịch bản AFF", story_production: "sản xuất dự án", part_approved: "làm tiếp phần đã duyệt", part_revise: "sửa lại một phần", clip_frames: "làm khung hình", clip_videos: "làm clip", clip_revise: "sửa clip" };
+const ORDER_KIND_LABELS: Record<string, string> = { channel_reload: "lấy số liệu kênh", product_search: "tìm sản phẩm", story_key: "tìm đề tài Story", aff_script: "kịch bản AFF", story_production: "sản xuất dự án", part_approved: "làm tiếp phần đã duyệt", part_revise: "sửa lại một phần", clip_frames: "làm khung hình", clip_videos: "làm clip", clip_revise: "sửa clip", subtitle_translate: "dịch phụ đề" };
 const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 let pickupCheckRunning = false;
 async function checkUnpickedOrders() {
@@ -7958,6 +8250,8 @@ setInterval(() => {
   try {
     if (listProjectsWithPartsDoing().filter(settleDeliveredParts).length) emitDesktopDataChanged();
     for (const p of listProjectsOfUnmadeProducts()) markProductMade(p.id);
+    void autoJoinStories();
+    void autoTranslateStories().catch((error) => console.error("Auto translate failed:", error instanceof Error ? error.message : String(error)));
   }
   catch (error) { console.error("Settle parts failed:", error instanceof Error ? error.message : String(error)); }
 }, Math.min(60_000, PICKUP_WAIT_MS)).unref();
@@ -7975,7 +8269,7 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
   const notMine = requestBlocked(req, existing);
   if (notMine) { sendJson(res, 403, { error: notMine }); return; }
   if (status === "done" && existing.status !== "done") {
-    const gap = requestDeliveryEvidence(existing);
+    const gap = existing.kind === "subtitle_translate" ? await subtitleGap(safeParseJson(existing.payload_json) as Record<string, never>) : requestDeliveryEvidence(existing);
     if (gap) { sendJson(res, 409, { error: gap }); return; }
   }
   const updated = updateClaudeRequest(requestId, {
@@ -11275,6 +11569,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    const bridgeSubtitlesMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/subtitles$/);
+    if (req.method === "POST" && bridgeSubtitlesMatch) {
+      await handleBridgeSubtitles(req, res, bridgeSubtitlesMatch[1]);
+      return;
+    }
+
     const bridgePartFilesMatch = url.pathname.match(/^\/api\/bridge\/projects\/([^/]+)\/part-files$/);
     if (req.method === "POST" && bridgePartFilesMatch) {
       await handleBridgePartFiles(req, res, bridgePartFilesMatch[1], url);
@@ -11400,6 +11700,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
             .map((x) => ({ key: key(x?.key), name: String(x?.name ?? "").trim().slice(0, 40) })).filter((x) => x.key && x.name);
           const order = (Array.isArray(raw.order) ? raw.order : []).slice(0, 40).map(key).filter(Boolean);
           return JSON.stringify({ links: Object.fromEntries(links), extra, order });
+        })(),
+        voice_default: (() => { // cấu hình cố định: chỉ đổi khi chủ bấm ghim ở khung Cài đặt voice
+          const raw = (body as { voiceDefault?: unknown }).voiceDefault;
+          if (!raw || typeof raw !== "object") return undefined;
+          const clean = cleanVoiceDefault(raw, (id) => VOICE_OPTIONS.some((v) => v.id === id));
+          return clean ? JSON.stringify(clean) : undefined;
+        })(),
+        subtitle_plan: (() => { // cấu hình cố định: chỉ đổi khi chủ lưu ở mục Dịch phụ đề
+          const raw = (body as { subtitlePlan?: unknown }).subtitlePlan;
+          if (!raw || typeof raw !== "object") return undefined;
+          const plan = readSubtitlePlan(JSON.stringify(raw));
+          const before = readSubtitlePlan(getUserSettings(user.email).subtitle_plan);
+          return JSON.stringify({ ...plan, savedAt: before.savedAt && before.auto === plan.auto ? before.savedAt : new Date().toISOString() });
         })(),
         client_prefs: (() => {
           const raw = (body as { clientPrefs?: unknown }).clientPrefs;
@@ -12305,6 +12618,65 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       const deleted = deleteTrack(track.id);
       sendJson(res, 200, { ok: true, track: deleted });
+      return;
+    }
+
+    const fromScenesMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/timeline\/from-scenes$/);
+    if (req.method === "POST" && fromScenesMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const project = getUserProject(user.email, fromScenesMatch[1]);
+      if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+      const body = await readJsonBody(req).catch(() => ({})) as { replace?: unknown };
+      await layStoryOnTimeline(res, project, body.replace === true);
+      return;
+    }
+
+    const translationsMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/translations$/);
+    if ((req.method === "GET" || req.method === "POST") && translationsMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const project = getUserProject(user.email, translationsMatch[1]);
+      if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+      await handleProjectTranslations(req, res, project);
+      return;
+    }
+
+    const subtitleFileMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/subtitles$/);
+    if (req.method === "GET" && subtitleFileMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const project = getUserProject(user.email, subtitleFileMatch[1]);
+      if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+      const cues = projectCues(project.id);
+      if (!cues.length) { sendJson(res, 400, { error: "Dự án chưa có voice nên chưa có phụ đề. Tạo voice trước." }); return; }
+      const asked = url.searchParams.get("lang");
+      const lang = isSubtitleLang(asked) ? asked : "vi";
+      if (asked === "all") { // every language that is complete, Vietnamese included
+        const files = [{ name: "vi.srt", text: toSrt(cues) }];
+        for (const code of Object.keys(SUBTITLE_LANGS)) {
+          const texts = cues.map((c) => c.text);
+          if ((await missingLines(project.id, code, texts)).length) continue;
+          const done = await translateLines(project.id, code, texts, { gemini: false, name: "" });
+          files.push({ name: `${code}.srt`, text: toSrt(cues.map((c, i) => ({ ...c, text: done[i] }))) });
+        }
+        res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="phu-de.zip"' });
+        res.end(zipFiles(files));
+        return;
+      }
+      let lines = cues;
+      if (lang !== "vi") {
+        try {
+          const { worker } = readSubtitlePlan(getUserSettings(user.email).subtitle_plan);
+          const translated = await translateLines(project.id, lang, cues.map((c) => c.text), { gemini: worker === "gemini", name: agentName(worker) });
+          lines = cues.map((c, i) => ({ ...c, text: translated[i] }));
+        } catch (error) {
+          sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+      }
+      res.writeHead(200, { "Content-Type": "application/x-subrip; charset=utf-8", "Content-Disposition": `attachment; filename="${lang}.srt"` });
+      res.end(toSrt(lines));
       return;
     }
 

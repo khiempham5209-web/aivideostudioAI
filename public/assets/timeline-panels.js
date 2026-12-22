@@ -531,7 +531,7 @@
   function mediaThumb(node, asset) {
     const pic = document.createElement("span"); pic.className = "media-pic";
     if (asset.type === "image") { const i = new Image(); i.loading = "lazy"; i.src = fileUrl(asset.file_path); i.alt = ""; pic.appendChild(i); }
-    else if (asset.type === "video") { const v = document.createElement("video"); v.muted = true; v.preload = "metadata"; v.src = `${fileUrl(asset.proxy_path || asset.file_path)}#t=0.5`; pic.appendChild(v); }
+    else if (asset.type === "video") { const v = document.createElement("video"); v.muted = true; v.preload = "none"; v.dataset.peek = ""; v.src = `${fileUrl(asset.proxy_path || asset.file_path)}#t=0.5`; pic.appendChild(v); peekVideos(pic); }
     else pic.textContent = asset.type === "audio" ? "🎵" : "📄";
     if (asset.duration) { const d = document.createElement("em"); d.textContent = formatTimecode(asset.duration).slice(0, 5); pic.appendChild(d); }
     node.prepend(pic);

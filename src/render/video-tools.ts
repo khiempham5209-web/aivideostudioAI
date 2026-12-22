@@ -1,17 +1,21 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { getDurationSec } from "../assets/audio-tools.js";
 import { FFMPEG_BIN } from "../utils/binaries.js";
 import { transitionFilter, transitionFrames, transitionInto } from "./scene-transitions.js";
 
-function run(cmd: string, args: string[]): Promise<string> {
+function run(cmd: string, args: string[], onSec?: (sec: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const proc = spawn(cmd, args, { windowsHide: true });
     let out = "", err = "";
     proc.stdout.on("data", (d) => (out += d.toString()));
-    proc.stderr.on("data", (d) => (err += d.toString()));
+    proc.stderr.on("data", (d) => {
+      err = (err + d.toString()).slice(-20_000);
+      const at = onSec && /time=(\d+):(\d+):([\d.]+)(?!.*time=)/s.exec(d.toString());
+      if (at) onSec(Number(at[1]) * 3600 + Number(at[2]) * 60 + Number(at[3]));
+    });
     proc.on("close", (code) =>
       code === 0 ? resolve(out) : reject(new Error(`${cmd} failed (exit ${code}): ${err.slice(-800)}`)),
     );
@@ -40,13 +44,16 @@ export async function fitClipToDuration(
   targetSec: number,
   outPath: string,
   fps = 30,
+  /** Play a too short clip up to this many times slower before holding its last frame. */
+  maxSlow = 1,
 ): Promise<void> {
   const inDur = await getDurationSec(inPath);
   const target = Math.max(0.1, targetSec);
   const args = ["-y", "-i", inPath];
   if (target > inDur + 0.02) {
-    const ext = target - inDur;
-    args.push("-vf", `tpad=stop_mode=clone:stop_duration=${ext.toFixed(3)}`);
+    const slow = Math.min(maxSlow, target / inDur);
+    const ext = target - inDur * slow;
+    args.push("-vf", [...(slow > 1 ? [`setpts=PTS*${slow.toFixed(4)}`, `fps=${fps}`] : []), `tpad=stop_mode=clone:stop_duration=${(ext + 0.1).toFixed(3)}`].join(","));
   }
   args.push("-t", target.toFixed(3), ...ENCODE(fps), outPath);
   await run(FFMPEG_BIN, args);
@@ -102,6 +109,8 @@ export interface KaraokeLine {
   start: number;
   end: number;
   words: KaraokeWord[];
+  /** The same line in another language, shown under it. */
+  second?: string;
 }
 
 function formatAssTime(seconds: number): string {
@@ -151,14 +160,20 @@ export function buildKaraokeAss(lines: KaraokeLine[], aspect: "16:9" | "9:16" | 
   const events = lines.map((line) => {
     const text = line.words
       .map((word) => `{\\k${Math.max(1, Math.round(word.durationSec * 100))}}${escapeAssText(word.text)}`)
-      .join(" ");
+      .join(" ") + (line.second ? `\\N{\\k0\\1c&HFFFFFF&\\fs${Math.round(fontSize * 0.86)}}${escapeAssText(line.second)}` : "");
     return `Dialogue: 0,${formatAssTime(line.start)},${formatAssTime(line.end)},Caption,,0,0,0,,${text}`;
   }).join("\n");
 
   return `${header}\n${events}\n`;
 }
 
-export type CameraMove = "in" | "right" | "left" | "up" | "down";
+export type CameraMove = "still" | "in" | "right" | "left" | "up" | "down";
+/** How the pictures of a Story move (parts_json.imageMotion). "" = they stay still. */
+export type ImageMotion = "" | "in" | "mix";
+export const cleanImageMotion = (value: unknown): ImageMotion => (value === "in" || value === "mix" ? value : "");
+export function movesFor(motion: ImageMotion, texts: string[]): CameraMove[] {
+  return motion === "mix" ? cameraMovesFor(texts) : texts.map(() => (motion === "in" ? "in" : "still"));
+}
 /** One gentle camera move per scene, taken from its text: stable when the
  *  same video is rendered again, different from video to video, and never
  *  the same as the scene before. No zooming out (tiring next to zoom in). */
@@ -190,11 +205,15 @@ export async function imageToKenBurnsClip(
   const target = Math.max(0.1, targetSec);
   const [w, h] = ASPECT_RESOLUTION[aspect];
   const frames = Math.max(1, Math.round(target * fps));
+  if (move === "still") {
+    await run(FFMPEG_BIN, ["-y", "-framerate", String(fps), "-loop", "1", "-i", inPath, "-frames:v", String(frames), "-vf", aspectFilter(aspect), ...ENCODE(fps), outPath]);
+    return;
+  }
   // Gentle zoom-in (up to ~1.12x by the end) — subtle enough not to feel
   // like a slideshow gimmick over several seconds of narration.
   const p = `(on/${frames})`;
   const [midX, midY] = ["(iw-iw/zoom)/2", "(ih-ih/zoom)/2"];
-  const pan: Record<CameraMove, string> = {
+  const pan: Record<Exclude<CameraMove, "still">, string> = {
     in: `z='min(zoom+0.0008,1.12)':x='${midX}':y='${midY}'`,
     right: `z='1.1':x='(iw-iw/zoom)*${p}':y='${midY}'`,
     left: `z='1.1':x='(iw-iw/zoom)*(1-${p})':y='${midY}'`,
@@ -227,14 +246,15 @@ export async function concatVideos(clipPaths: string[], outPath: string): Promis
     await writeFile(listFile, body, "utf8");
     await run(FFMPEG_BIN, ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outPath]);
   } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); // a locked temp file must not fail a finished job
   }
 }
 
 /** Seconds each scene must be drawn past its own end for the transition into
  *  the next one; `into` is the index of that next scene. */
 export function transitionTailSec(setting: string, into: number, nextSec: number, fps: number): number {
-  return transitionInto(setting, into) ? transitionFrames(Math.floor(nextSec * fps)) / fps : 0;
+  const name = transitionInto(setting, into);
+  return name ? transitionFrames(Math.floor(nextSec * fps), name) / fps : 0;
 }
 
 /**
@@ -254,7 +274,7 @@ export async function concatWithTransitions(
     let next = 0, done = 0;
     const worker = async () => {
       for (let i = next++; i < clipPaths.length; i = next++) {
-        const frames = marks[i + 1] - marks[i], name = transitionInto(setting, i), lap = name ? transitionFrames(frames) : 0;
+        const frames = marks[i + 1] - marks[i], name = transitionInto(setting, i), lap = name ? transitionFrames(frames, name) : 0;
         // A scene drawn too short holds its last picture.
         const fill = (from: number, count: number) => `fps=${fps},tpad=stop_mode=clone:stop_duration=${Math.ceil((from + count) / fps) + 1},trim=start_frame=${from}:end_frame=${from + count},setpts=PTS-STARTPTS,format=yuv420p,setsar=1`;
         const graph = lap
@@ -268,7 +288,7 @@ export async function concatWithTransitions(
     await Promise.all([worker(), worker(), worker()]);
     await concatVideos(pieces, outPath);
   } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); // a locked temp file must not fail a finished job
   }
 }
 
@@ -316,6 +336,7 @@ export async function muxAudioOntoVideo(
   subtitlePath?: string,
   aspect: "16:9" | "9:16" | "1:1" = "9:16",
   subtitleStyle?: SubtitleStyleInput,
+  onSec?: (sec: number) => void,
 ): Promise<void> {
   const args = [
     "-y",
@@ -378,6 +399,10 @@ export async function muxAudioOntoVideo(
     args.push("-c:v", "copy");
   }
 
-  args.push(outPath);
-  await run(FFMPEG_BIN, args);
+  // Written under another name first: a run the PC cuts off must not leave a
+  // broken file that looks like the finished video.
+  const part = outPath.replace(/\.mp4$/i, "") + ".part.mp4";
+  args.push(part);
+  await run(FFMPEG_BIN, args, onSec);
+  await rename(part, outPath);
 }

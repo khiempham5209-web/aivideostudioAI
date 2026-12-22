@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { FFMPEG_BIN } from "../utils/binaries.js";
-import { muxAudioOntoVideo } from "./video-tools.js";
+import { concatVideos, muxAudioOntoVideo } from "./video-tools.js";
 import { loadTimelineFx, type ClipState, type MotionPart } from "./timeline-fx.js";
 import { buildTimelineAss } from "./timeline-text.js";
 import { warpAudioFile } from "./warp-audio.js";
@@ -71,8 +71,16 @@ export async function renderProjectTimeline(
   aspect: "16:9" | "9:16" | "1:1" = "9:16",
   resolveAssetPath: ResolveAssetPath = async (asset) => asset.file_path,
   onProgress?: (step: string, progress: number) => void,
+  subtitles: { mode?: "none" | "vi" | "both"; translate?: (lines: string[]) => Promise<string[]> } = {},
 ): Promise<TimelineRenderResult> {
   await mkdir(outputDir, { recursive: true });
+  // Neighbouring pieces of a long timeline ask for the same files at once.
+  const opened = new Map<string, Promise<string>>(), openFile = resolveAssetPath;
+  resolveAssetPath = (asset, clip) => {
+    const key = `${asset.id}|${clip?.fx_json ?? ""}`;
+    if (!opened.has(key)) opened.set(key, openFile(asset, clip));
+    return opened.get(key)!;
+  };
   const report = (step: string, progress: number) => onProgress?.(step, progress);
 
   const tracks = listTracks(projectId);
@@ -100,13 +108,47 @@ export async function renderProjectTimeline(
   const fx = await loadTimelineFx();
   const audioClips = [...byType("voice"), ...byType("music"), ...byType("sfx"), ...visualClips.filter((c) => fx.soundOn(c, byType("voice").length > 0))].filter((c) => c.source_asset_id);
 
+  const lineOf = (c: TimelineClipRecord) => (c.text_content || c.label || "").replace(/\s+/g, " ").trim();
+  let printed = subtitles.mode === "none" ? [] : subtitleClips;
+  if (subtitles.mode === "both" && subtitles.translate && subtitleClips.length) {
+    report("Đang dịch phụ đề sang tiếng Anh", 6);
+    const second = await subtitles.translate(subtitleClips.map(lineOf));
+    printed = subtitleClips.map((c, i) => ({ ...c, text_content: `${lineOf(c)}\n${second[i]}` }));
+  }
   report("Ghép video/overlay/text", 10);
   const silentVideoPath = join(outputDir, "timeline-silent.mp4");
   const flyers = [...visualClips.flatMap((c) => fx.sprites(c, 0, width, height)), ...fx.lightSprites(fx.pairTransitions(visualClips, transitionClips), width, height)];
-  const ass = textClips.length || subtitleClips.length || flyers.length
-    ? buildTimelineAss(fx, textClips, subtitleClips, tracks.find((t) => t.track_type === "subtitle" && !t.muted), width, height, RENDER_FPS, flyers)
+  const ass = textClips.length || printed.length || flyers.length
+    ? buildTimelineAss(fx, textClips, printed, tracks.find((t) => t.track_type === "subtitle" && !t.muted), width, height, RENDER_FPS, flyers)
     : "";
-  await renderVisualComposite(visualClips, transitionClips, width, height, durationSec, silentVideoPath, resolve(outputDir), ass, resolveAssetPath, new Set(byType("overlay").map((c) => c.id)));
+  const overlayIds = new Set(byType("overlay").map((c) => c.id));
+  const cuts = timelineCuts(visualClips, durationSec);
+  if (cuts.length === 2) {
+    await renderVisualComposite(visualClips, transitionClips, width, height, durationSec, silentVideoPath, resolve(outputDir), ass, resolveAssetPath, overlayIds);
+  } else {
+    // A long timeline is drawn in pieces: one ffmpeg with 150 pictures needs
+    // more memory and a longer command line than Windows gives it.
+    const files: string[] = [];
+    let next = 0, done = 0;
+    const worker = async () => {
+      for (let i = next++; i < cuts.length - 1; i = next++) {
+        const from = cuts[i] / RENDER_FPS, frames = cuts[i + 1] - cuts[i], to = cuts[i + 1] / RENDER_FPS;
+        const dir = resolve(outputDir, `part-${i}`);
+        await mkdir(dir, { recursive: true });
+        files[i] = join(dir, "part.mp4");
+        // Clips and transitions just outside are kept so they pair up as in the whole.
+        const near = visualClips.filter((c) => c.start_time < to + 3 && c.start_time + c.duration > from - 3);
+        const moves = transitionClips.filter((c) => { const mid = c.start_time + c.duration / 2; return mid > from - 2.2 && mid < to + 2.2; });
+        const shift = (c: TimelineClipRecord) => ({ ...c, start_time: c.start_time - from });
+        await renderVisualComposite(near.map(shift), moves.map(shift), width, height, frames / RENDER_FPS, files[i], dir, ass, resolveAssetPath, overlayIds, { from, frames });
+        done++;
+        report(`Dựng hình đoạn ${done}/${cuts.length - 1}`, 10 + Math.round((done / (cuts.length - 1)) * 44));
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    await concatVideos(files, silentVideoPath);
+    for (let i = 0; i < files.length; i++) await rm(resolve(outputDir, `part-${i}`), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
 
   report("Trộn voice/nhạc/SFX", 55);
   const audioPath = join(outputDir, "voice.mp3");
@@ -135,6 +177,20 @@ export async function renderProjectTimeline(
 
   report("Hoàn tất", 100);
   return { outputDir, videoPath, audioPath, subtitlePath, durationSec };
+}
+
+/** Frames at which a long timeline is split for drawing, first and last
+ *  included. A split falls inside a clip, away from its transitions. */
+export function timelineCuts(clips: Array<Pick<TimelineClipRecord, "start_time" | "duration">>, durationSec: number, perPiece = 10): number[] {
+  const end = Math.max(1, Math.round(durationSec * RENDER_FPS)), cuts = [0];
+  if (clips.length > perPiece * 1.5) {
+    const sorted = [...clips].sort((a, b) => a.start_time - b.start_time);
+    for (let i = perPiece; i < sorted.length - perPiece / 2; i += perPiece) {
+      const at = Math.round((sorted[i].start_time + sorted[i].duration * 0.6) * RENDER_FPS);
+      if (at > cuts[cuts.length - 1] + RENDER_FPS && at < end - RENDER_FPS) cuts.push(at);
+    }
+  }
+  return [...cuts, end];
 }
 
 /** Piecewise-linear ffmpeg expression (variable t = timeline seconds) for one
@@ -169,6 +225,9 @@ async function renderVisualComposite(
   ass: string,
   resolveAssetPath: ResolveAssetPath,
   overlayClipIds: Set<string> = new Set(),
+  /** One piece of a longer timeline: clip times are counted from `from`, so
+   *  clips already running have a start below zero. */
+  piece?: { from: number; frames: number },
 ): Promise<void> {
   const tl = await loadTimelineFx();
   // Sizes in timeline-fx.js are for a short side of 1080.
@@ -324,6 +383,7 @@ async function renderVisualComposite(
     const commands: string[] = [];
     for (let f = Math.ceil(start * RENDER_FPS - 1e-6); (fadeParts.length || blurParts.length) && f <= Math.ceil(stop * RENDER_FPS); f++) {
       const t = f / RENDER_FPS;
+      if (t < 0) continue;
       const s = tl.stateAt(parts, t);
       const at = Math.max(0, t - 0.01).toFixed(3);
       if (touched(fadeParts, t)) commands.push(`${at} colorchannelmixer@o${idx} aa ${(opacity * s.o).toFixed(4)};`);
@@ -337,7 +397,7 @@ async function renderVisualComposite(
       const when = blurParts.map((p) => (p.kind === "loop" ? "1" : `between(t,${p.a.toFixed(3)},${p.b.toFixed(3)})`)).join("+");
       chain.push(`gblur@b${idx}=sigma=0.1:enable='${when}'`);
     }
-    const firstOpacity = (opacity * tl.stateAt(parts, start).o).toFixed(4);
+    const firstOpacity = (opacity * tl.stateAt(parts, Math.max(0, start)).o).toFixed(4);
     const opacityStep = opacity < 1 || fadeParts.length ? `colorchannelmixer@o${idx}=aa=${firstOpacity}` : "";
     if (opacityStep) chain.push(opacityStep);
 
@@ -448,7 +508,8 @@ async function renderVisualComposite(
   let last = "format=yuv420p";
   if (ass) {
     await writeFile(join(workDir, "timeline-text.ass"), ass, "utf8");
-    last = "ass=timeline-text.ass,format=yuv420p";
+    // The text is timed for the whole timeline.
+    last = piece ? `setpts=PTS+${piece.from.toFixed(5)}/TB,ass=timeline-text.ass,setpts=PTS-STARTPTS,format=yuv420p` : "ass=timeline-text.ass,format=yuv420p";
   }
   filterParts.push(`${base}${last}[vout]`);
   const graph = filterParts.join(";\n");
@@ -464,7 +525,7 @@ async function renderVisualComposite(
     "-preset", "medium",
     "-crf", "18",
     "-r", String(RENDER_FPS),
-    "-t", durationSec.toFixed(3),
+    ...(piece ? ["-frames:v", String(piece.frames)] : ["-t", durationSec.toFixed(3)]),
     resolve(outPath),
   );
   await run(FFMPEG_BIN, ffArgs, workDir);

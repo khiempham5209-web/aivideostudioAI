@@ -119,7 +119,7 @@ async function ensureServerRunning(port) {
     cwd: ROOT,
     stdio: ["ignore", logFd, logFd],
     windowsHide: true,
-    env: { ...process.env, SKIP_OPEN_BROWSER: "true" },
+    env: { ...process.env, ...workTemp(), SKIP_OPEN_BROWSER: "true" },
   });
   serverProcess.on("error", (err) => {
     try {
@@ -139,6 +139,21 @@ async function ensureServerRunning(port) {
   const ready = await waitForServer(port, 5 * 60 * 1000);
   if (!ready) {
     throw new Error("Server did not become ready within 5 minutes — check logs/electron-server.log for what's stuck");
+  }
+}
+
+/** Joining a video writes hundreds of MB of pieces. An app installed on another
+ *  drive keeps them there, so a nearly full C: does not stop it. The folder is
+ *  plain ASCII at the drive's root: piper cannot read paths with accents. */
+function workTemp() {
+  const drive = ROOT.slice(0, 2).toUpperCase();
+  if (process.platform !== "win32" || !/^[A-Z]:$/.test(drive) || drive === (process.env.SystemDrive || "C:").toUpperCase()) return {};
+  try {
+    const dir = `${drive}\\AI-Video-Studio-Temp`;
+    mkdirSync(dir, { recursive: true });
+    return { TEMP: dir, TMP: dir };
+  } catch {
+    return {};
   }
 }
 

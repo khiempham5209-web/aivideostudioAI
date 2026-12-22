@@ -15,5 +15,6 @@ describe("scene transitions", () => {
   it("takes at most half of a short scene", () => {
     expect(transitionFrames(300)).toBe(TRANSITION_FRAMES);
     expect(transitionFrames(11)).toBe(5);
+    expect([transitionFrames(300, "fade"), transitionFrames(30, "fade"), transitionFrames(300, "zoomin")]).toEqual([24, 15, 15]);
   });
 });

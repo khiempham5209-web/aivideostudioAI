@@ -3,6 +3,8 @@
  *  more frames on top of the scene after it, so no scene moves and the voice
  *  stays where it was. The Edit screen has its own in timeline-fx.js. */
 export const TRANSITION_FRAMES = 15;
+/** A plain fade takes longer, so one picture melts into the next. */
+const FADE_FRAMES = 24;
 
 const XFADE: Record<string, string> = {
   fade: "fade", black: "fadeblack", smooth: "smoothleft", slide: "slideleft", zoom: "zoomin", blur: "hblur", circle: "circleopen",
@@ -14,6 +16,9 @@ export function cleanTransition(value: unknown): string {
   return typeof value === "string" && (value === "mix" || Object.hasOwn(XFADE, value)) ? value : "";
 }
 
+/** A Story whose owner never chose one fades softly from picture to picture. */
+export const storyTransition = (value: unknown): string => (value == null ? "fade" : cleanTransition(value));
+
 /** ffmpeg xfade name for the cut into scene `index` (0-based), "" for none. */
 export function transitionInto(setting: string, index: number): string {
   if (index < 1) return "";
@@ -21,8 +26,8 @@ export function transitionInto(setting: string, index: number): string {
 }
 
 /** Frames the transition into a scene may take: never over half of it. */
-export function transitionFrames(sceneFrames: number): number {
-  return Math.min(TRANSITION_FRAMES, Math.floor(sceneFrames / 2));
+export function transitionFrames(sceneFrames: number, name = ""): number {
+  return Math.min(name === "fade" ? FADE_FRAMES : TRANSITION_FRAMES, Math.floor(sceneFrames / 2));
 }
 
 /** Filter that lays the end of the scene before ([from]) over the start of

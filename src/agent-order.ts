@@ -21,6 +21,7 @@ import {
 } from "./storage/db.js";
 
 import { DEFAULT_STORY_RULES, motionSceneTarget } from "./story-visuals.js";
+import { SUBTITLE_LANGS } from "./subtitle-langs.js";
 import { productPhotoOrder } from "./product-photos.js";
 import { targetVoiceWords, voiceWordsPerSec } from "./voice-rate.js";
 
@@ -85,7 +86,7 @@ function parseJson(text: string | null | undefined): Dict {
 
 const PART_LABEL: Record<string, string> = {
   script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video",
-  frame: "Khung hình", clip: "Clip", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", metadata: "Tiêu đề + Hashtag + Mô tả",
+  frame: "Khung hình", clip: "Clip", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", metadata: "Tiêu đề + Hashtag + Mô tả", subtitles: "Phụ đề dịch",
 };
 
 /** Phần nào của workConfig đang giao cho agent (khóa part thật). */
@@ -410,6 +411,29 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
           nextOrders: kind === "part_revise" ? NEXT_AFTER_REVIEW : [],
           notes: kind === "part_approved" ? [`Hoàn thiện xong báo POST /api/bridge/projects/${projectId}/part-status { "part": "${part}", "status": "done" } (lần này thành Xong).`] : [],
         },
+      }) };
+    }
+    case "subtitle_translate": {
+      const langs = (Array.isArray(payload.langs) ? payload.langs : []) as string[];
+      const lines = (Array.isArray(payload.lines) ? payload.lines : []) as string[];
+      const names = langs.map((l) => `${SUBTITLE_LANGS[l]?.vi ?? l} (${l})`).join(", ");
+      return { ...payload, order: finish({
+        form: ORDER_FORM, kind,
+        task: { title: `Dịch phụ đề sang ${langs.length} thứ tiếng`, projectId: projectId || null, projectTitle, doOnly: [`Dịch ${lines.length} câu phụ đề sang: ${names}`], doNot: ["Không sửa kịch bản, voice, hình hay video", "Không gộp, bỏ hoặc thêm câu"] },
+        rules: [...GENERAL_RULES.filter((t) => !t.includes("part-status")).map((text) => ({ source: "Luật chung", text })),
+          { source: "Dịch phụ đề", text: "Đọc hết inputs.lines trước khi dịch: đây là lời kể liền mạch, một câu nói có thể nằm trên nhiều dòng. Dịch sát nghĩa, tự nhiên như người bản xứ kể chuyện, không dịch từng chữ." },
+          { source: "Dịch phụ đề", text: "Mỗi dòng i cho ra ĐÚNG một dòng dịch cùng số i, mang phần nghĩa của dòng đó. Ngắn gọn để kịp đọc (khoảng 42 ký tự với chữ Latin, 20 ký tự với Trung/Nhật/Hàn)." },
+          { source: "Dịch phụ đề", text: "Tên người, tên riêng dùng thống nhất trong cả bài. Xưng hô hợp quan hệ nhân vật. Không thêm chú thích, không để sót tiếng Việt." },
+          { source: "Dịch phụ đề", text: "Tự dịch bằng khả năng ngôn ngữ của bạn, không gọi dịch vụ trả phí." },
+          { source: "Dịch phụ đề", text: "Không làm được thì đóng lệnh status \"failed\" kèm resultNote ghi rõ lý do." }],
+        inputs: { langs, lines: lines.map((text, i) => ({ i: i + 1, text })) },
+        deliverables: langs.map((lang) => ({
+          part: "subtitles", required: true, method: "POST" as const, endpoint: `/api/bridge/projects/${projectId}/subtitles`,
+          what: `Bản dịch ${SUBTITLE_LANGS[lang]?.vi ?? lang}`,
+          format: `JSON, đủ ${lines.length} dòng. Có thể gửi làm nhiều lần, app trả về số dòng còn thiếu.`,
+          body: `{ "requestId": "<id lệnh>", "lang": "${lang}", "lines": [ { "i": 1, "text": "..." } ] }`,
+        })),
+        after: { needsApproval: [], close: "Lệnh tự đóng khi app nhận đủ mọi dòng của mọi thứ tiếng.", closesItself: true, nextOrders: ["subtitle_translate (chỉ những câu chủ vừa sửa)"], notes: [] },
       }) };
     }
     default:
