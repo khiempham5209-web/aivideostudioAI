@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { FFMPEG_BIN } from "../utils/binaries.js";
-import { concatVideos, muxAudioOntoVideo } from "./video-tools.js";
+import { concatVideos, muxAudioOntoVideo, shrinkFilter } from "./video-tools.js";
 import { loadTimelineFx, type ClipState, type MotionPart } from "./timeline-fx.js";
 import { buildTimelineAss } from "./timeline-text.js";
 import { warpAudioFile } from "./warp-audio.js";
@@ -72,7 +72,9 @@ export async function renderProjectTimeline(
   resolveAssetPath: ResolveAssetPath = async (asset) => asset.file_path,
   onProgress?: (step: string, progress: number) => void,
   subtitles: { mode?: "none" | "vi" | "both"; translate?: (lines: string[]) => Promise<string[]> } = {},
+  shortSide = 1080,
 ): Promise<TimelineRenderResult> {
+  const shrink = shrinkFilter(aspect, shortSide);
   await mkdir(outputDir, { recursive: true });
   // Neighbouring pieces of a long timeline ask for the same files at once.
   const opened = new Map<string, Promise<string>>(), openFile = resolveAssetPath;
@@ -124,7 +126,7 @@ export async function renderProjectTimeline(
   const overlayIds = new Set(byType("overlay").map((c) => c.id));
   const cuts = timelineCuts(visualClips, durationSec);
   if (cuts.length === 2) {
-    await renderVisualComposite(visualClips, transitionClips, width, height, durationSec, silentVideoPath, resolve(outputDir), ass, resolveAssetPath, overlayIds);
+    await renderVisualComposite(visualClips, transitionClips, width, height, durationSec, silentVideoPath, resolve(outputDir), ass, resolveAssetPath, overlayIds, undefined, shrink);
   } else {
     // A long timeline is drawn in pieces: one ffmpeg with 150 pictures needs
     // more memory and a longer command line than Windows gives it.
@@ -140,7 +142,7 @@ export async function renderProjectTimeline(
         const near = visualClips.filter((c) => c.start_time < to + 3 && c.start_time + c.duration > from - 3);
         const moves = transitionClips.filter((c) => { const mid = c.start_time + c.duration / 2; return mid > from - 2.2 && mid < to + 2.2; });
         const shift = (c: TimelineClipRecord) => ({ ...c, start_time: c.start_time - from });
-        await renderVisualComposite(near.map(shift), moves.map(shift), width, height, frames / RENDER_FPS, files[i], dir, ass, resolveAssetPath, overlayIds, { from, frames });
+        await renderVisualComposite(near.map(shift), moves.map(shift), width, height, frames / RENDER_FPS, files[i], dir, ass, resolveAssetPath, overlayIds, { from, frames }, shrink);
         done++;
         report(`Dựng hình đoạn ${done}/${cuts.length - 1}`, 10 + Math.round((done / (cuts.length - 1)) * 44));
       }
@@ -228,6 +230,8 @@ async function renderVisualComposite(
   /** One piece of a longer timeline: clip times are counted from `from`, so
    *  clips already running have a start below zero. */
   piece?: { from: number; frames: number },
+  /** Last filter, for a video smaller than it was laid out. */
+  shrink = "",
 ): Promise<void> {
   const tl = await loadTimelineFx();
   // Sizes in timeline-fx.js are for a short side of 1080.
@@ -511,7 +515,7 @@ async function renderVisualComposite(
     // The text is timed for the whole timeline.
     last = piece ? `setpts=PTS+${piece.from.toFixed(5)}/TB,ass=timeline-text.ass,setpts=PTS-STARTPTS,format=yuv420p` : "ass=timeline-text.ass,format=yuv420p";
   }
-  filterParts.push(`${base}${last}[vout]`);
+  filterParts.push(`${base}${last}${shrink ? `,${shrink}` : ""}[vout]`);
   const graph = filterParts.join(";\n");
   // Windows refuses command lines over 32k characters; long timelines pass that.
   if (graph.length > 12000) {

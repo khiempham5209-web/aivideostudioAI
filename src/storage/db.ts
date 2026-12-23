@@ -223,6 +223,8 @@ export interface UserSettingsRecord {
   voice_default: string | null;
   /** JSON {langs, worker, auto, savedAt}: see subtitle-langs.ts. */
   subtitle_plan: string | null;
+  /** Kiểu nền: classic | flat | glass | n-line … n-accent; trống = classic. */
+  ui_look: string | null;
   /** Map "api:HH:MM"|"bot:HH:MM" -> "YYYY-MM-DD" đã chạy, chống trùng
    *  theo từng khung giờ trong ngày. */
   channel_auto_runs: string | null;
@@ -581,6 +583,7 @@ db.exec(`
     channel_links TEXT,
     voice_default TEXT,
     subtitle_plan TEXT,
+    ui_look TEXT,
     channel_auto_runs TEXT,
     product_rules TEXT,
     story_rules TEXT,
@@ -1049,6 +1052,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN channel_links TEXT",
   "ALTER TABLE user_settings ADD COLUMN voice_default TEXT",
   "ALTER TABLE user_settings ADD COLUMN subtitle_plan TEXT",
+  "ALTER TABLE user_settings ADD COLUMN ui_look TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_runs TEXT",
 ]) {
   try {
@@ -1445,6 +1449,7 @@ async function initPostgresMirror() {
         channel_links TEXT,
     voice_default TEXT,
     subtitle_plan TEXT,
+    ui_look TEXT,
         channel_auto_runs TEXT,
         product_rules TEXT,
         story_rules TEXT,
@@ -1870,6 +1875,7 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_links", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_links TEXT` },
     { label: "user_settings.voice_default", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS voice_default TEXT` },
     { label: "user_settings.subtitle_plan", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS subtitle_plan TEXT` },
+    { label: "user_settings.ui_look", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS ui_look TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
     { label: "sync_watermarks_remote", sql: `CREATE TABLE IF NOT EXISTS sync_watermarks_remote (device_id TEXT NOT NULL, table_name TEXT NOT NULL, watermark TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(device_id, table_name))` },
@@ -2496,6 +2502,10 @@ function setLocalSecret(name: string, value: string) {
   if (value) db.prepare("INSERT INTO local_secrets (name, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(name, value, new Date().toISOString());
   else db.prepare("DELETE FROM local_secrets WHERE name = ?").run(name);
 }
+/** An agent's token as made on this machine, so its owner can look at it again.
+ *  Stays in local_secrets: the shared database only ever holds the hash. */
+export function saveAgentToken(agentId: string, token: string): void { setLocalSecret(`agent_token:${agentId}`, token); }
+export function readAgentToken(agentId: string): string { return getLocalSecret(`agent_token:${agentId}`); }
 function neonApiConfig(): NeonApiConfig | null {
   if (process.env.NEON_API_KEY) return { apiKey: process.env.NEON_API_KEY, projectId: process.env.NEON_PROJECT_ID || "", source: "env" };
   const apiKey = getLocalSecret("neon_api_key");
@@ -4700,6 +4710,14 @@ export function getLatestJobForProject(projectId: string): RenderJobRecord | und
     .get(projectId) as RenderJobRecord | undefined;
 }
 
+/** The newest finished video, even when a later run was cancelled or failed. */
+export function getLatestVideoOfProject(projectId: string): { path: string; at: string } | null {
+  const row = db
+    .prepare("SELECT video_path AS path, COALESCE(finished_at, created_at) AS at FROM render_jobs WHERE project_id = ? AND status = 'completed' AND video_path <> '' ORDER BY created_at DESC LIMIT 1")
+    .get(projectId) as { path: string; at: string } | undefined;
+  return row ? { path: row.path, at: row.at } : null;
+}
+
 /** Batch 2026-12-08: a job left queued/running by a previous process
  * (app closed / End task mid-voice) must not block the project forever
  * with 409s. Mark stale ones failed so the owner can simply retry.
@@ -6124,7 +6142,7 @@ const SETTINGS_FIELD_GROUPS = {
   fixedAccount: [
     "storage_quota_bytes", "credits", "default_language", "default_ratio", "default_quality",
     "theme", "ui_scale", "storage_mode", "save_root", "nav_config", "nav_visible_count",
-    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links", "voice_default", "subtitle_plan",
+    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links", "voice_default", "subtitle_plan", "ui_look",
   ],
   transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
 } as const;
@@ -6218,7 +6236,7 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links" | "voice_default" | "subtitle_plan">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links" | "voice_default" | "subtitle_plan" | "ui_look">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   const stamps = parseFieldStamps(current as unknown as Record<string, unknown>);
@@ -6231,7 +6249,7 @@ export function updateUserSettings(
   }
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, voice_default = ?, subtitle_plan = ?, field_stamps_json = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, voice_default = ?, subtitle_plan = ?, ui_look = ?, field_stamps_json = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -6260,6 +6278,7 @@ export function updateUserSettings(
     data.channel_links === undefined ? (current.channel_links ?? null) : data.channel_links,
     data.voice_default === undefined ? (current.voice_default ?? null) : data.voice_default,
     data.subtitle_plan === undefined ? (current.subtitle_plan ?? null) : data.subtitle_plan,
+    data.ui_look ?? current.ui_look ?? null,
     JSON.stringify(stamps),
     nowIso(),
     email,

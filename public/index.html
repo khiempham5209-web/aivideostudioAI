@@ -55,6 +55,7 @@
           document.documentElement.style.colorScheme = avsUi.light ? "light" : "dark";
           if (avsUi.uiScale) document.documentElement.style.setProperty("--ui-scale", String(avsUi.uiScale));
           window.__avsCachedLight = !!avsUi.light;
+          window.__avsCachedLook = avsUi.look;
         }
       } catch (e) {}
     </script>
@@ -1177,7 +1178,6 @@
       #userButton { display: flex; justify-content: center; padding: 6px 4px 9px; border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; color: var(--text); font-size: 13px; font-weight: 700; cursor: pointer; }
       .shell-menu #logoutButton { color: #fb7185; }
       body.light .shell-menu #logoutButton { color: #be123c; }
-      #serverErrorDropdown { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 61; display: none; width: 320px; max-height: 320px; overflow: auto; padding: 10px; border: 1px solid rgba(148, 163, 184, .25); border-radius: 10px; background: var(--panel); box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
       .edit-project { margin-bottom: 12px; }
       .edit-project .panel-body { display: flex; align-items: center; gap: 14px; padding: 11px 16px; }
       .edit-project label { flex: none; margin: 0; }
@@ -1478,6 +1478,7 @@
       /* Thống kê: thẻ KÊNH chiếm 2 cột lưới trên màn rộng (biểu đồ lấp đầy
          thẻ, AFF/STORY/SHOP xếp bên cạnh); điện thoại về 1 cột và cột số
          xếp lên trên đường xu hướng để nhãn mốc không bị thu quá nhỏ. */
+      .ops-point:hover circle { r: 6px; }
       .ops-span2 { grid-column: span 2; }
       @media (max-width: 760px) {
         .ops-span2 { grid-column: auto; }
@@ -1795,14 +1796,15 @@
       .c5 { grid-column: 4 / 11; }
 
       .export-grid {
-        grid-template-columns: minmax(0, 0.8fr) 480px;
+        grid-template-columns: minmax(0, 1fr) 480px;
         align-items: start;
       }
 
       .export-grid .preview-frame {
-        height: min(48vh, 420px);
-        width: auto;
-        max-width: 100%;
+        /* As wide as the panel, or as tall as the screen allows; the box always has the video's own shape. */
+        width: min(100%, calc(62vh * var(--ar, 0.5625)));
+        height: auto;
+        min-height: 0;
         margin: 0 auto;
       }
 
@@ -1811,6 +1813,12 @@
         grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 8px;
       }
+      .export-left { display:grid; gap:14px; min-width:0; }
+      .sub-tag.none { opacity:.4; cursor:not-allowed; }
+      .post-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; align-items:start; }
+      .post-row label { grid-column:1 / -1; margin:0; }
+      .post-row p { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+      #exportQuality { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
       .progress {
         display: grid;
@@ -3220,7 +3228,7 @@
       .pv-root, .pv-stage, .pv-words, .pv-ui { position:absolute; inset:0; overflow:hidden; }
       .pv-root { z-index:1; overflow:visible; background:#000; user-select:none; touch-action:none; }
       .preview-frame:has(> .pv-root) { background:#030712; }
-      .preview-frame:has(> .pv-root)::before { display:none; }
+      .preview-frame:has(> .pv-root)::before, .preview-frame:has(> video)::before { display:none; }
       .pv-stage { isolation:isolate; }
       .pv-words, .pv-ui { pointer-events:none; }
       .pv-ui { z-index:5; overflow:visible; }
@@ -3491,7 +3499,6 @@
         .project-picker-row, .project-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
         .pager-bar, .pager-bar-end { justify-content: center; }
         .page-head p.muted { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-        #opsPanel > .panel-head > div:last-child { justify-content: flex-start !important; width: 100%; }
         #opsRangePicker { flex: 1 1 100%; }
         #quickOverviewPanel .panel-body > .grid, #opsSummary { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
         #shopViewBar { flex-wrap: wrap; }
@@ -3572,6 +3579,146 @@
         .sdash { max-height: calc(100dvh - 16px) !important; padding: 0 14px 14px !important; }
       }
 
+      /* ==== Kiểu nền (Cài đặt ▸ Giao diện): hiện tại | phẳng | kính mờ ====
+         body[data-look]. Màu người dùng tự chọn vẫn thắng vì nằm inline trên body. */
+      body[data-look="flat"] { background: var(--bg); --shadow: none; --panel: var(--bg) !important; }
+      body[data-look="flat"]:not(.light) { --bg: #0e1013; --nav: #0b0d10; --panel-2: #15181c; --panel-3: #1c2025; --line: #23272e; --line-2: #383f49; }
+      body[data-look="flat"].light { --line: rgba(105, 84, 52, .28); }
+      body[data-look="flat"] .sidebar { background: var(--nav); backdrop-filter: none; }
+      body[data-look="flat"] .nav button.active { border-color: transparent; background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+      body[data-look="flat"] :is(.storage, #accountCard) { background: none; }
+      body[data-look="flat"] .page > .page-head { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+      body[data-look="flat"] .page .panel { border: 0; border-radius: 0; background: none; box-shadow: none; }
+      body[data-look="flat"] .page > .panel + .panel { border-top: 1px solid var(--line); }
+      body[data-look="flat"] .page .panel > .panel-head { border-bottom: 0; padding: 12px 0 8px; }
+      body[data-look="flat"] .page .panel > .panel-body { padding: 0 0 14px; }
+      body[data-look="flat"] .page .card { background: none; box-shadow: none; }
+      body[data-look="flat"] :is(.metrics, #opsSummary) > .card { min-height: 0; padding: 6px 16px; border-width: 0 0 0 1px; border-radius: 0; }
+      body[data-look="flat"] #opsBlocks > .card { border-width: 1px 0 0; border-radius: 0; padding: 14px 0 0; }
+      @media (min-width: 861px) {
+        body[data-look="flat"] :is(.export-grid, .dashboard-grid) > .panel + .panel { padding-left: 18px; border-left: 1px solid var(--line); }
+      }
+
+      body[data-look="glass"] { background: var(--bg); --shadow: none; --glass-line: color-mix(in srgb, var(--text) 10%, transparent); }
+      body[data-look="glass"]:not(.light) { --bg: #080b11; --nav: #0b1018; --panel: #1a202b; --panel-2: #1d2430; --panel-3: #262e3c; --line: rgba(255, 255, 255, .1); --line-2: rgba(255, 255, 255, .18); }
+      /* Lớp ánh màu đứng yên riêng một lớp: cuộn trang không phải tô lại, nhẹ card. */
+      body[data-look="glass"]::before {
+        content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: var(--glow, .42);
+        background: radial-gradient(1100px 620px at 88% -8%, var(--accent), transparent 68%), radial-gradient(900px 640px at 4% 104%, var(--accent-2), transparent 68%);
+      }
+      body[data-look="glass"].light { --glow: .26; }
+      body[data-look="glass"]:is([data-screen="timeline"], [data-screen="export"]) { --glow: .1; } /* màn xem video: không để ánh màu lẫn với hình */
+      body[data-look="glass"] .sidebar { background: color-mix(in srgb, var(--nav) 55%, transparent); backdrop-filter: none; }
+      body[data-look="glass"] .nav button.active { border-color: color-mix(in srgb, var(--accent) 32%, transparent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+      body[data-look="glass"] .page :is(.panel, .card) { border-color: var(--glass-line); border-radius: 14px; background: color-mix(in srgb, var(--panel) 66%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 7%, transparent); }
+      body[data-look="glass"] .page .panel :is(.panel, .card) { background: color-mix(in srgb, var(--panel-2) 45%, transparent); }
+      body[data-look="glass"] :is(.storage, #accountCard) { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+
+      /* Sáu mẫu nền có khung riêng cho từng bảng (data-look="n-…"): --b* là màu gốc,
+         --p* là phần trăm màu chủ đạo pha vào nền, bảng, ô con, viền, thanh bên. */
+      body[data-look^="n-"] {
+        --p0: 0%; --p1: 0%; --p2: 0%; --pl: 0%; --pn: 0%;
+        --bg: color-mix(in srgb, var(--accent) var(--p0), var(--b0)) !important;
+        --panel: color-mix(in srgb, var(--accent) var(--p1), var(--b1)) !important;
+        --panel-2: color-mix(in srgb, var(--accent) var(--p2), var(--b2)) !important;
+        --panel-3: color-mix(in srgb, var(--text) 8%, var(--panel-2)) !important;
+        --line: color-mix(in srgb, var(--accent) var(--pl), var(--bl)) !important;
+        --line-2: color-mix(in srgb, var(--text) 14%, var(--line)) !important;
+        --nav: color-mix(in srgb, var(--accent) var(--pn), var(--bn)) !important;
+        --box: var(--line); --head: transparent; --shadow: none;
+        background: var(--bg);
+      }
+      body[data-look^="n-"]:not(.light) { --b0: #0e1013; --b1: #171a1f; --b2: #20242b; --bl: #2b313a; --bn: #0b0d10; }
+      body[data-look^="n-"].light { --b0: var(--base-bg, #ece5d8); --b1: var(--base-panel, #f7f1e3); --b2: var(--base-panel-2, #eee5d2); --bl: #cdbfa5; --bn: var(--base-nav, #f0e8d8); }
+      body[data-look="n-line"]:not(.light) { --b1: #0e1013; --b2: #0e1013; --bl: #333941; }
+      body[data-look="n-line"].light { --b1: var(--b0); --b2: var(--b0); --bl: #b9a988; }
+      body[data-look="n-block"] { --box: transparent; }
+      body[data-look="n-frame"]:not(.light) { --b1: #14171c; --b2: #1b1f26; --bl: #2f3641; }
+      body[data-look="n-frame"] { --head: var(--panel-2); }
+      body:is([data-look="n-tint"], [data-look="n-deep"], [data-look="n-accent"]):not(.light) { --b0: #0b0e12; --b1: #13171c; --b2: #1a1f25; --bl: #262c34; --bn: #090c0f; }
+      body[data-look="n-tint"] { --p0: 4%; --p1: 7%; --p2: 9%; --pl: 13%; --pn: 3%; }
+      body[data-look="n-deep"] { --p0: 9%; --p1: 13%; --p2: 16%; --pl: 22%; --pn: 7%; }
+      body[data-look="n-accent"] { --p0: 3%; --p1: 4%; --p2: 5%; --pl: 8%; --pn: 2%; --head: color-mix(in srgb, var(--accent) 15%, var(--panel)); }
+      /* Màn xem video: chỉ còn chút màu để không lẫn với hình. */
+      body:is([data-look="n-tint"], [data-look="n-deep"], [data-look="n-accent"]):is([data-screen="timeline"], [data-screen="export"]) { --p0: 2%; --p1: 3%; --p2: 4%; --pl: 7%; --pn: 2%; }
+      body[data-look^="n-"] .sidebar { background: var(--nav); backdrop-filter: none; }
+      body[data-look^="n-"] .nav button.active { border-color: transparent; background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+      body[data-look^="n-"] :is(.storage, #accountCard) { background: var(--panel); }
+      body[data-look^="n-"] .page > .page-head { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+      body[data-look^="n-"] .page :is(.panel, .card) { border-color: var(--box); border-radius: 11px; background: var(--panel); box-shadow: none; }
+      body[data-look^="n-"] .page .panel :is(.panel, .card) { border-radius: 9px; background: var(--panel-2); }
+      body[data-look^="n-"] .page .panel > .panel-head { border-bottom-color: var(--line); border-radius: 10px 10px 0 0; background: var(--head); }
+      body[data-look="n-accent"] .page > .page-head { border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+      body[data-look="n-accent"] .page :is(.metrics, #opsSummary, #opsBlocks) > .card { border-top: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+      body[data-look="n-accent"] .sidebar { border-right-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+      /* Các mẫu này tự có màu nền, khung, viền: ẩn ba ô màu không dùng tới. */
+      body[data-look^="n-"] #themeColorRows .own-look { display: none; }
+      body:not([data-look^="n-"]) #ownLookNote { display: none; }
+      .look-thumb.n { --a: var(--accent); background: var(--g); }
+      .look-thumb.n > i { border-color: var(--d); background: var(--g); }
+      .look-thumb.n > span i { border-color: var(--d); background: var(--k); }
+      .look-thumb.n.top > span i { border-top: 2px solid var(--accent); }
+
+      /* Dashboard: bộ lọc nằm cùng hàng tiêu đề, không còn khung bọc ngoài. */
+      #opsTools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; flex: none; max-width: 100%; }
+      #opsPanel { margin-bottom: 14px; }
+      #opsSummary > .card, #stats .metrics > .card { min-height: 0; padding: 10px 14px; }
+      #opsSummary > .card strong, #stats .metrics > .card strong { margin-top: 4px; }
+      #stats .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      @media (max-width: 860px) {
+        #opsTools { justify-content: flex-start; width: 100%; }
+        #stats .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+
+      /* Cài đặt: danh mục nhóm bên trái, mỗi lần chỉ hiện một nhóm. */
+      .settings-wrap { display: grid; grid-template-columns: 178px minmax(0, 1fr); align-items: start; }
+      #settingsNav { position: sticky; top: 74px; display: grid; gap: 2px; padding: 14px 10px; }
+      #settingsNav button { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-weight: 650; text-align: left; white-space: nowrap; }
+      #settingsNav button:hover { color: var(--text); }
+      #settingsNav button.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+      #settingsNav svg { width: 17px; height: 17px; flex: none; }
+      .settings-wrap > .panel-body { min-height: calc(100vh / var(--avs-scale, 1) - 130px); align-content: start; border-left: 1px solid var(--line); }
+      .settings-wrap > .panel-body > .set-off { display: none !important; }
+      .settings-wrap > .panel-body.group-look { gap: 0; }
+      .set-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
+      .set-row > label { margin: 0; }
+      .set-row .slide { display: flex; align-items: center; gap: 10px; max-width: 380px; }
+      .set-row .slide input { flex: 1; }
+      .set-row .tiny { margin: 0; }
+      .set-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      .set-chips button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 9px; background: none; color: var(--text); font-weight: 650; }
+      .set-chips button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+      .set-chips i { width: 13px; height: 13px; border-radius: 50%; }
+      #lookPicker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 8px 0 16px; }
+      #lookPicker button { padding: 9px; border: 1px solid var(--line-2); border-radius: 12px; background: none; color: var(--text); font-weight: 700; text-align: left; }
+      #lookPicker button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+      .look-thumb { display: grid; grid-template-columns: 22% 1fr; height: 96px; margin-bottom: 8px; overflow: hidden; border-radius: 8px; background: #070a10; }
+      .look-thumb > i { background: #0b111b; border-right: 1px solid #232c3a; }
+      .look-thumb > span { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 2fr; gap: 6px; padding: 8px; }
+      .look-thumb > span i { border: 1px solid #2b3648; border-radius: 4px; background: #131a26; }
+      .look-thumb > span i:last-child { grid-column: 1 / -1; }
+      .look-thumb.flat { background: #0e1013; }
+      .look-thumb.flat > i { background: #0b0d10; border-color: #23272e; }
+      .look-thumb.flat > span i { border-width: 0 0 0 1px; border-color: #3a414b; border-radius: 0; background: none; }
+      .look-thumb.flat > span i:last-child { border-width: 1px 0 0; }
+      .look-thumb.glass { background: radial-gradient(circle at 95% 0, color-mix(in srgb, var(--accent) 55%, transparent), transparent 62%), radial-gradient(circle at 0 105%, color-mix(in srgb, var(--accent-2) 55%, transparent), transparent 62%), #080b11; }
+      .look-thumb.glass > i { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .12); }
+      .look-thumb.glass > span i { border-color: rgba(255, 255, 255, .2); border-radius: 6px; background: rgba(255, 255, 255, .09); }
+      #themeColorsMore { border-top: 1px solid var(--line); }
+      #themeColorsMore > summary { padding: 14px 0; cursor: pointer; font-weight: 700; }
+      #themeColorsMore .set-row { padding: 10px 0; }
+      #themeColorRows { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 24px; }
+      #themeColorRows .theme-color-row { border-top: 0; }
+      @media (max-width: 860px) {
+        .settings-wrap { grid-template-columns: minmax(0, 1fr); }
+        #settingsNav { position: static; display: flex; gap: 6px; padding: 10px 14px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+        #settingsNav button { min-height: 42px; }
+        .settings-wrap > .panel-body { border-left: 0; }
+        .set-row { grid-template-columns: minmax(0, 1fr); }
+        #lookPicker { gap: 8px; }
+        #lookPicker button { padding: 6px; }
+        .look-thumb { height: 72px; }
+      }
 </style>
   </head>
   <body>
@@ -3588,7 +3735,7 @@
       // Áp class sáng/tối từ cache ngay khi body vừa có (trước khi vẽ
       // nội dung) + hẹn giờ tối đa 3s cho màn chờ: server chậm/offline
       // cũng không giữ người dùng ở màn chờ quá 3 giây.
-      try { if (window.__avsCachedLight) document.body.classList.add("light"); } catch (e) {}
+      try { if (window.__avsCachedLight) document.body.classList.add("light"); if (window.__avsCachedLook) document.body.dataset.look = window.__avsCachedLook; } catch (e) {}
       window.__avsBootDeadline = setTimeout(function () {
         var el = document.getElementById("bootLoading");
         if (el) { el.classList.add("avs-hide"); setTimeout(function () { el.remove(); }, 400); }
@@ -3713,7 +3860,7 @@
       <section class="modal">
         <div class="panel-head">
           <div>
-            <h3>Cài đặt tài khoản</h3>
+            <h3>Cài đặt</h3>
             <p class="tiny">Lưu riêng theo Gmail đang đăng nhập.<span id="settingsAppVersion"></span></p>
           </div>
           <div style="display:flex;gap:10px;flex:none;">
@@ -3721,8 +3868,19 @@
             <button class="btn" id="closeSettingsButton" type="button">Đóng</button>
           </div>
         </div>
+        <div class="settings-wrap">
+        <nav id="settingsNav" aria-label="Nhóm cài đặt">
+          <button type="button" data-set-group="look"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>Giao diện</button>
+          <button type="button" data-set-group="general"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Chung</button>
+          <button type="button" data-set-group="video"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>Video và giọng</button>
+          <button type="button" data-set-group="channels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="m8 3 4 4 4-4"/></svg>Kênh</button>
+          <button type="button" data-set-group="rules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>Quy tắc</button>
+          <button type="button" data-set-group="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4M9 13v1M15 13v1"/></svg>Agent</button>
+          <button type="button" data-set-group="storage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Lưu trữ</button>
+          <button type="button" data-set-group="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>Giới thiệu</button>
+        </nav>
         <div class="panel-body field-stack">
-          <div id="aboutApp"><label>Giới thiệu</label>
+          <div data-set="about" id="aboutApp"><label>Giới thiệu</label>
             <div style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;margin-top:8px;">
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><img src="icon-192.png" alt="" style="width:34px;height:34px;border-radius:9px;" /><strong>AI Video Studio</strong><span class="pill" style="background:#16a34a;color:#fff;">✓ Bản chính chủ</span></div>
               <div class="tiny" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 14px;">
@@ -3733,12 +3891,12 @@
               </div>
             </div>
           </div>
-          <div><label for="settingsLanguage">Ngôn ngữ mặc định</label><select id="settingsLanguage"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
-          <div><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
-          <div><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option><option>480p</option><option>4K</option></select></div>
-          <div><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsSpeechNormalize" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Tự sửa cách đọc: viết tắt theo từ điển (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa lạ thì đánh vần (TPCN → “tê pê cê nờ”), có chấm thì đọc kiểu Anh (C.A → “xi ây”), tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt = đọc đúng nguyên văn bạn viết.</span></div></div>
-          <div><label for="settingsNotifSound">Âm thanh thông báo</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsNotifSound" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Kêu "ding" nhẹ khi có thông báo mới ở chuông hoặc Muse trả lời trong Chat AI. Cài đặt chung cho tài khoản, áp dụng mọi máy.</span></div></div>
-          <div><label>Tự động lấy số liệu kênh</label><p class="tiny" style="margin-top:4px;">Bật cột nào hiện cột đó, bật cả hai càng chắc số liệu. Giờ Việt Nam, mỗi khung giờ chạy một lần mỗi ngày, có thông báo ở chuông khi xong.</p>
+          <div data-set="general"><label for="settingsLanguage">Ngôn ngữ mặc định</label><select id="settingsLanguage"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
+          <div data-set="video"><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
+          <div data-set="video"><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option></select></div>
+          <div data-set="video"><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsSpeechNormalize" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Tự sửa cách đọc: viết tắt theo từ điển (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa lạ thì đánh vần (TPCN → “tê pê cê nờ”), có chấm thì đọc kiểu Anh (C.A → “xi ây”), tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt = đọc đúng nguyên văn bạn viết.</span></div></div>
+          <div data-set="general"><label for="settingsNotifSound">Âm thanh thông báo</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsNotifSound" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Kêu "ding" nhẹ khi có thông báo mới ở chuông hoặc Muse trả lời trong Chat AI. Cài đặt chung cho tài khoản, áp dụng mọi máy.</span></div></div>
+          <div data-set="channels"><label>Tự động lấy số liệu kênh</label><p class="tiny" style="margin-top:4px;">Bật cột nào hiện cột đó, bật cả hai càng chắc số liệu. Giờ Việt Nam, mỗi khung giờ chạy một lần mỗi ngày, có thông báo ở chuông khi xong.</p>
             <div class="channel-auto-grid">
               <div class="channel-auto-col">
                 <div class="channel-auto-head"><strong>API kênh</strong><input class="src-switch" type="checkbox" id="channelAutoApiToggle" /></div>
@@ -3752,17 +3910,18 @@
               </div>
             </div>
           </div>
-          <div id="settingsChannelLinks"><label>Link kênh</label><p class="tiny" style="margin-top:4px;">Dán link trang của bạn. Ở Quản lý kênh, bấm đúp tên nền tảng là mở kênh ra trên trình duyệt. Kéo ⠿ để đổi vị trí các tag. Có nhiều tài khoản cùng nền tảng thì thêm mỗi tài khoản một dòng.</p><div class="channel-link-rows" id="channelLinkRows"></div><select id="channelSiteAdd" aria-label="Thêm kênh" style="width:auto;margin-top:10px;"></select></div>
-          <div><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
-          <div><label for="settingsStoryRules">Bộ quy tắc Story</label><p class="tiny" style="margin-top:4px;">Gửi kèm mọi lệnh Story giao cho agent. Mỗi dòng một quy tắc, sửa xong bấm Lưu cài đặt là lệnh sau nhận bản mới. Dòng "SỐ CẢNH CHUYỂN ĐỘNG" quyết định agent phải nộp bao nhiêu clip: đổi số sau dấu = là được.</p><textarea id="settingsStoryRules" rows="10" style="margin-top:6px;width:100%;"></textarea><button class="btn" id="storyRulesResetButton" type="button" style="margin-top:6px;min-height:34px;padding:4px 12px;font-size:13px;">Về quy tắc mặc định</button></div>
-          <div><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Bật được nhiều agent cùng lúc. Agent đang bật sẽ hiện ở ô chọn người làm từng phần việc và ở ô Nguồn của Chat AI. Tắt là không giao việc mới; việc đã giao vẫn làm tiếp. Lưu ngay khi gạt.</p>
+          <div data-set="channels" id="settingsChannelLinks"><label>Link kênh</label><p class="tiny" style="margin-top:4px;">Dán link trang của bạn. Ở Quản lý kênh, bấm đúp tên nền tảng là mở kênh ra trên trình duyệt. Kéo ⠿ để đổi vị trí các tag. Có nhiều tài khoản cùng nền tảng thì thêm mỗi tài khoản một dòng.</p><div class="channel-link-rows" id="channelLinkRows"></div><select id="channelSiteAdd" aria-label="Thêm kênh" style="width:auto;margin-top:10px;"></select></div>
+          <div data-set="rules"><label for="settingsProductRules">Bộ quy tắc video sản phẩm</label><p class="tiny" style="margin-top:4px;">Bộ quy tắc cố định khi tạo kịch bản video sản phẩm (nhân vật, bám sát sản phẩm, hình ảnh thực, giọng mặc định…). AI viết kịch bản sản phẩm trong app PHẢI theo đúng bộ này — sửa ở đây là áp dụng cho mọi dự án tạo sau đó.</p><textarea id="settingsProductRules" rows="9" style="margin-top:6px;width:100%;"></textarea></div>
+          <details data-set="rules" id="lockedRulesBox"><summary style="cursor:pointer;font-weight:700;">🔒 Quy tắc khóa cho mọi dự án</summary><p class="tiny" style="margin-top:4px;">Luôn gửi kèm mọi lệnh làm kịch bản và hình, cả Story lẫn AFF, dự án cũ và mới. Không sửa và không tắt được.</p><div id="lockedRules" class="tiny" style="white-space:pre-line;margin-top:6px;"></div></details>
+          <div data-set="rules"><label for="settingsStoryRules">Bộ quy tắc Story</label><p class="tiny" style="margin-top:4px;">Gửi kèm mọi lệnh Story giao cho agent. Mỗi dòng một quy tắc, sửa xong bấm Lưu cài đặt là lệnh sau nhận bản mới. Dòng "SỐ CẢNH CHUYỂN ĐỘNG" quyết định agent phải nộp bao nhiêu clip: đổi số sau dấu = là được. Muốn đặt riêng cho một video thì điền ô Số clip trong Cài đặt giao việc của dự án đó.</p><textarea id="settingsStoryRules" rows="10" style="margin-top:6px;width:100%;"></textarea><button class="btn" id="storyRulesResetButton" type="button" style="margin-top:6px;min-height:34px;padding:4px 12px;font-size:13px;">Về quy tắc mặc định</button></div>
+          <div data-set="agents"><label>Nguồn xử lý</label><p class="tiny" style="margin-top:4px;">Bật được nhiều agent cùng lúc. Agent đang bật sẽ hiện ở ô chọn người làm từng phần việc và ở ô Nguồn của Chat AI. Tắt là không giao việc mới; việc đã giao vẫn làm tiếp. Lưu ngay khi gạt.</p>
             <div class="src-row"><div><strong>Muse</strong><div class="tiny">Chính Muse của bạn, qua cầu nối — hiểu quy tắc của bạn, kiểm tra chất lượng. Không cần API key.</div></div><input class="src-switch" type="checkbox" id="srcToggleClaudeCode" data-source="claude_code" /></div>
             <div id="agentSourceRows"></div>
             <div class="src-row"><div><strong>Gemini</strong> <span class="pill">API trong app</span><div class="tiny">Viết kịch bản ngay trong app, chọn ở màn Tạo dự án mới. Không nhận việc và không chat như agent.</div></div></div>
           </div>
-          <div id="agentSection"><label>Agent kết nối</label><p class="tiny" style="margin-top:4px;">Mỗi agent một token riêng. Thêm được nhiều agent: Claude, Muse tài khoản 2, Gemini… Agent đã thêm sẽ hiện ở Nguồn xử lý (để chat) và ở ô chọn người làm của từng phần việc.</p>
+          <div data-set="agents" id="agentSection"><label>Agent kết nối</label><p class="tiny" style="margin-top:4px;">Mỗi agent một token riêng. Thêm được nhiều agent: Claude, Muse tài khoản 2, Gemini… Agent đã thêm sẽ hiện ở Nguồn xử lý (để chat) và ở ô chọn người làm của từng phần việc.</p>
           <div style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;margin-top:8px;">
-            <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;"><span><strong>Muse</strong> <span class="pill">Mặc định</span> <span class="pill" id="museSeenPill" style="display:none;color:#fff;"></span> <span class="tiny" id="bridgeTokenMasked" style="font-family:monospace;">••••••••</span></span>
+            <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;"><span id="museTokenHead" role="button" tabindex="0" title="Bấm để mở hoặc đóng" style="cursor:pointer;flex:1;min-width:0;"><span id="museTokenArrow" style="display:inline-block;width:14px;">▸</span><strong>Muse</strong> <span class="pill">Mặc định</span> <span class="pill" id="museSeenPill" style="display:none;color:#fff;"></span> <span class="tiny" id="bridgeTokenMasked" style="font-family:monospace;">••••••••</span></span>
               <span style="display:flex;gap:8px;"><button class="btn" id="bridgeTokenShowButton" type="button">Hiện token</button><button class="btn" id="bridgeTokenRegenButton" type="button">Tạo lại token</button></span></div>
             <div id="bridgeTokenRevealBox" style="display:none;margin-top:8px;">
               <div style="display:flex;gap:8px;align-items:center;">
@@ -3776,9 +3935,7 @@
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;"><input id="agentNameInput" maxlength="40" placeholder="Tên agent, ví dụ: Claude, Muse (tk 2), Gemini" style="flex:1;min-width:200px;" /><button class="btn primary" id="agentAddButton" type="button">＋ Thêm agent</button></div>
           </div>
         </div>
-        <footer>
-          <button class="btn" id="cancelSettingsButton" type="button">Hủy</button>
-        </footer>
+        </div>
       </section>
     </div>
     <div class="modal-backdrop" id="navCustomizeModal">
@@ -3889,7 +4046,6 @@
               <span class="account-sync"><span class="chip" id="serverChip">Đang kết nối…</span><span id="syncStatusText"></span></span>
             </div>
           </div>
-          <div id="serverErrorDropdown"></div>
           <div class="shell-menu" id="profileDropdown">
             <div id="userButton" data-page="account" title="Xem Tài khoản & gói">Chưa đăng nhập</div>
             <button class="btn" id="settingsButton" type="button">Cài đặt</button>
@@ -4603,7 +4759,7 @@
                   <label class="ai-check"><input type="checkbox" data-ai-edit-opt="musicDucking" checked><span class="ai-check-icon">🎚</span> Nhạc tự nhỏ khi có giọng</label>
                 </div>
                 <p class="tiny" style="margin-top:12px;">Lưu tự động theo tài khoản.</p>
-              </div></span><label class="edit-sub-mode" title="Chữ in vào hình khi render: không in, chỉ tiếng Việt, hoặc thêm dòng tiếng Anh ở dưới. Chữ Anh chỉ hiện trong video xuất ra."><span>💬</span><select id="editSubtitleMode" aria-label="Phụ đề trên video" disabled></select></label><button class="btn primary" id="renderTimelineButton">🎬 Render video từ Timeline</button></div>
+              </div></span><label class="edit-sub-mode" title="Chữ in vào hình khi render: không in, chỉ tiếng Việt, hoặc thêm dòng tiếng Anh ở dưới. Chữ Anh chỉ hiện trong video xuất ra."><span>💬</span><select id="editSubtitleMode" aria-label="Phụ đề trên video" disabled></select></label><button class="btn primary" id="renderTimelineButton">🎬 Render video</button></div>
           </div>
           <div class="editor-shell">
             <section class="panel editor-side"><div class="side-scroll"><div class="panel-head"><div><h3>🎛️ Thư viện &amp; Thuộc tính</h3><p class="tiny">Chèn nhanh vào timeline và chỉnh clip đang chọn — cùng một chỗ.</p></div><span class="pill ok" id="clipInspectorBadge">Chưa chọn clip</span></div><div class="side-tabs"><button type="button" class="lib-tab side-tab active" id="sideTabLibrary">📚 Thư viện</button><button type="button" class="lib-tab side-tab" id="sideTabInspector">🎛️ Thuộc tính clip</button><span class="tiny" id="inspDirtyDot" style="display:none;color:#f59e0b;font-weight:700;">● chưa lưu — bấm Áp dụng để lưu</span></div><div id="sidePageLibrary"><div class="panel-body field-stack">
@@ -4692,23 +4848,26 @@
 
         <section class="page" id="export">
           <div class="page-head">
-            <div><h2>Xuất video</h2><p class="muted">480p/720p/1080p/4K, MP4/MOV, render video và thanh tiến trình xử lý.</p></div>
+            <div><h2>Xuất video</h2><p class="muted">Xuất MP4 720p hoặc 1080p và theo dõi tiến trình xử lý.</p></div>
           </div>
           <div class="grid export-grid">
+            <div class="export-left">
             <div class="panel">
-              <div class="panel-head"><h3>Preview xuất video</h3><span class="pill">9:16</span></div>
+              <div class="panel-head"><h3>Preview xuất video</h3><span class="pill" id="exportAspectBadge">9:16</span></div>
               <div class="panel-body">
-                <div class="preview-frame" style="--art:linear-gradient(135deg,#171717,#713f12 45%,#1e1b4b);"><div style="z-index:1;text-align:center;"><h2>Chưa có video xuất</h2><p class="muted">Bấm "Xuất video" hoặc render ở Edit V3 để xem video thật ở đây.</p></div></div>
+                <div class="preview-frame" style="--art:linear-gradient(135deg,#171717,#713f12 45%,#1e1b4b);"><div style="z-index:1;text-align:center;"><h2>Chưa có video xuất</h2><p class="muted">Bấm "Xuất video" hoặc render ở màn Edit để xem video thật ở đây.</p></div></div>
               </div>
+            </div>
+            <div class="panel"><div class="panel-head"><h3>💬 Tải phụ đề</h3><span id="exportSubsAll"></span></div><div class="panel-body"><div class="sub-tags" id="exportSubs"></div></div></div>
+            <div class="panel"><div class="panel-head"><h3>🏷️ Thông tin đăng bài</h3><span id="exportPostAll" style="display:flex;gap:8px;"></span></div><div class="panel-body field-stack" id="exportPost"></div></div>
             </div>
             <div class="panel">
               <div class="panel-head"><h3>Export Settings</h3></div>
               <div class="panel-body field-stack">
-                <div><label>Chất lượng</label><div class="quality"><button>480p</button><button>720p</button><button class="active">1080p</button><button>4K</button></div></div>
-                <div><label for="format">Định dạng</label><select id="format"><option>MP4</option><option>MOV</option></select></div>
-                <div><label for="codec">Codec</label><select id="codec"><option>AVC H.264</option><option>HEVC H.265</option></select></div>
+                <div><label>Chất lượng</label><div class="quality" id="exportQuality"><button type="button" title="File nhẹ hơn, xuất nhanh hơn một chút">720p</button><button type="button" class="active" title="Nét nhất, nên dùng để đăng">1080p</button></div></div>
                 <div title="Hiệu ứng nối giữa các cảnh khi app trên máy tính ghép video. Không làm đổi độ dài và voice."><label for="exportTransition">🔀 Chuyển cảnh</label><select id="exportTransition" disabled></select></div>
                 <div title="Chữ in thẳng vào hình khi app trên máy tính xuất video."><label for="exportSubtitleMode">💬 Phụ đề trên video</label><select id="exportSubtitleMode" disabled></select></div>
+                <p class="tiny" id="exportSource" style="margin:0;"></p>
                 <button class="btn primary" id="renderButton">Xuất video</button>
                 <button class="btn" id="cancelButton">Hủy render</button>
                 <div class="progress"><div style="display:flex;justify-content:space-between;"><strong>Thanh tiến trình xử lý</strong><span id="exportPct">0%</span></div><div class="bar"><span id="exportBar" style="width:0%;"></span></div></div>
@@ -4725,30 +4884,24 @@
 
         <section class="page" id="stats">
           <div class="page-head">
-            <div><h2>Thống kê</h2><p class="muted">Số video, dung lượng, lượt xuất video — toàn bộ số liệu thật từ dữ liệu của bạn.</p></div>
-          </div>
-          <div class="panel" id="opsPanel" style="margin-bottom:16px;">
-            <div class="panel-head">
-              <div><h3>📊 Vận hành tổng hợp</h3><p class="tiny">Dashboard tổng hợp của plan: Kênh → AFF → Story → Shop → Ngách → Kho, kèm biểu đồ. Mục chưa có số sẽ ghi rõ “chưa có dữ liệu”.</p></div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
-                <div class="segmented" id="opsRangePicker" style="grid-template-columns:repeat(4,minmax(0,1fr));min-width:290px;">
-                  <button type="button" data-range="day">Ngày</button>
-                  <button class="active" type="button" data-range="week">Tuần</button>
-                  <button type="button" data-range="month">Tháng</button>
-                  <button type="button" data-range="year">Năm</button>
-                </div>
-                <span class="tiny" style="font-weight:700;">Tùy chọn:</span>
-                <input type="date" id="opsFromDate" style="width:auto;padding:6px 8px;" title="Từ ngày" />
-                <span class="tiny">đến</span>
-                <input type="date" id="opsToDate" style="width:auto;padding:6px 8px;" title="Đến ngày" />
-                <button class="btn" id="opsRefreshButton" type="button">🔄 Làm mới</button>
+            <div><h2>Thống kê</h2><p class="muted" id="opsComputedAt">Số liệu thật từ dữ liệu của bạn.</p></div>
+            <div id="opsTools">
+              <div class="segmented" id="opsRangePicker" style="grid-template-columns:repeat(4,minmax(0,1fr));min-width:290px;">
+                <button type="button" data-range="day">Ngày</button>
+                <button class="active" type="button" data-range="week">Tuần</button>
+                <button type="button" data-range="month">Tháng</button>
+                <button type="button" data-range="year">Năm</button>
               </div>
+              <span class="tiny" style="font-weight:700;">Tùy chọn:</span>
+              <input type="date" id="opsFromDate" style="width:auto;padding:6px 8px;" title="Từ ngày" />
+              <span class="tiny">đến</span>
+              <input type="date" id="opsToDate" style="width:auto;padding:6px 8px;" title="Đến ngày" />
+              <button class="btn" id="opsRefreshButton" type="button">🔄 Làm mới</button>
             </div>
-            <div class="panel-body">
-              <div class="tiny" id="opsComputedAt" style="margin-bottom:8px;"></div>
+          </div>
+          <div id="opsPanel">
               <div class="grid" id="opsSummary" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:14px;"></div>
-              <div id="opsBlocks" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;"><div class="empty">Đang tải số vận hành…</div></div>
-            </div>
+              <div id="opsBlocks" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:12px;"><div class="empty">Đang tải số vận hành…</div></div>
           </div>
           <div class="grid metrics">
             <div class="card"><span class="muted">Số video</span><strong id="statVideo">0</strong><span class="trend">Tổng project</span></div>
@@ -5111,6 +5264,7 @@
       // declared further down would still be in the temporal dead zone at
       // that point and the ReferenceError would kill the whole script
       // (boot splash forever). Keep these declarations up here.
+      let savedUiLook = "classic"; // kiểu nền đã lưu; đang xem thử thì nằm ở body.dataset.look
       let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
       let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
 
@@ -5124,40 +5278,45 @@
         const settingsBody = $("#settingsModal .panel-body");
         if (settingsBody && !$("#settingsTheme")) {
           settingsBody.insertAdjacentHTML("beforeend", `
-            <div><label for="settingsTheme">Giao diện</label><select id="settingsTheme"><option value="light">Sáng (be/trắng)</option><option value="dark">Tối</option><option value="auto">Tự động (theo hệ thống)</option></select></div>
-            <div id="themeColorsBlock">
-              <label>Màu giao diện</label>
-              <p class="tiny" style="margin-top:4px;">Chọn màu sẵn hoặc bấm ✎ để tự pha. Màu áp dụng ngay để xem trước — bấm “Lưu cài đặt” mới lưu cố định. Màu bạn set thắng cả hai chế độ Sáng/Tối; ô để “Mặc định” thì theo chế độ.</p>
-              <div id="themePresetRow" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-                <button type="button" class="theme-preset-chip" data-theme-preset="tim-goc">Tím gốc</button>
-                <button type="button" class="theme-preset-chip" data-theme-preset="dem-xanh">Đêm xanh</button>
-                <button type="button" class="theme-preset-chip" data-theme-preset="hoang-hon">Hoàng hôn</button>
-                <button type="button" class="theme-preset-chip" data-theme-preset="rung-xanh">Rừng xanh</button>
-              </div>
-              <div class="theme-color-row"><span>Độ sáng nền sáng</span><span style="display:flex;align-items:center;gap:8px;flex:1;max-width:260px;"><input type="range" id="lightBrightnessRange" min="0" max="100" step="1" value="50" style="flex:1;"><span class="tiny" id="lightBrightnessValue" style="min-width:34px;text-align:right;">50%</span></span></div>
-              <p class="tiny" style="margin-top:2px;">Chỉ áp dụng chế độ Sáng và Tự động khi hệ thống sáng. Kéo trái nền đậm/dịu hơn, kéo phải sáng hơn. Màu nền/khung tự chọn ở dưới vẫn thắng thanh này.</p>
-              <div id="themeColorRows" style="margin-top:6px;">
+            <div data-set="look"><label>Kiểu nền</label><div id="lookPicker">
+              <button type="button" data-look-pick="classic"><span class="look-thumb classic"><i></i><span><i></i><i></i><i></i><i></i></span></span>Hiện tại</button>
+              <button type="button" data-look-pick="flat"><span class="look-thumb flat"><i></i><span><i></i><i></i><i></i><i></i></span></span>Phẳng</button>
+              <button type="button" data-look-pick="glass"><span class="look-thumb glass"><i></i><span><i></i><i></i><i></i><i></i></span></span>Kính mờ</button>
+              <button type="button" data-look-pick="n-line"><span class="look-thumb n" style="--g:#0e1013;--k:#0e1013;--d:#414954"><i></i><span><i></i><i></i><i></i><i></i></span></span>A. Viền mảnh</button>
+              <button type="button" data-look-pick="n-block"><span class="look-thumb n" style="--g:#0e1013;--k:#20242b;--d:transparent"><i></i><span><i></i><i></i><i></i><i></i></span></span>B. Khối nền</button>
+              <button type="button" data-look-pick="n-frame"><span class="look-thumb n" style="--g:#0e1013;--k:#191d23;--d:#3a434f"><i></i><span><i></i><i></i><i></i><i></i></span></span>C. Khối có viền</button>
+              <button type="button" data-look-pick="n-tint"><span class="look-thumb n" style="--g:color-mix(in srgb,var(--a) 6%,#0b0e12);--k:color-mix(in srgb,var(--a) 12%,#161b20);--d:color-mix(in srgb,var(--a) 18%,#262c34)"><i></i><span><i></i><i></i><i></i><i></i></span></span>D. Pha nhẹ</button>
+              <button type="button" data-look-pick="n-deep"><span class="look-thumb n" style="--g:color-mix(in srgb,var(--a) 13%,#0b0e12);--k:color-mix(in srgb,var(--a) 22%,#161b20);--d:color-mix(in srgb,var(--a) 30%,#262c34)"><i></i><span><i></i><i></i><i></i><i></i></span></span>E. Pha đậm</button>
+              <button type="button" data-look-pick="n-accent"><span class="look-thumb n top" style="--g:color-mix(in srgb,var(--a) 3%,#0b0e12);--k:color-mix(in srgb,var(--a) 6%,#161b20);--d:color-mix(in srgb,var(--a) 10%,#262c34)"><i></i><span><i></i><i></i><i></i><i></i></span></span>F. Điểm nhấn</button>
+            </div></div>
+            <div data-set="look" class="set-row"><label>Chế độ</label><div class="set-chips" id="themeModeRow"><button type="button" data-theme-mode="light">Sáng</button><button type="button" data-theme-mode="dark">Tối</button><button type="button" data-theme-mode="auto" title="Theo sáng tối của máy">Tự động</button></div><select id="settingsTheme" hidden><option value="light">Sáng</option><option value="dark">Tối</option><option value="auto">Tự động</option></select></div>
+            <div data-set="look" class="set-row"><label>Bộ màu</label><div class="set-chips" id="themePresetRow"></div></div>
+            <details data-set="look" id="themeColorsMore"><summary>Tự chỉnh từng màu</summary>
+              <p class="tiny" id="ownLookNote">Mẫu A đến F có sẵn màu nền, khung và viền nên không chỉnh riêng ba màu này.</p>
+              <div id="themeColorRows">
                 <div class="theme-color-row"><span>Màu chủ đạo</span><button type="button" class="theme-swatch-btn" data-theme-key="accent"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
-                <div class="theme-color-row"><span>Màu nền</span><button type="button" class="theme-swatch-btn" data-theme-key="bg"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
+                <div class="theme-color-row own-look"><span>Màu nền</span><button type="button" class="theme-swatch-btn" data-theme-key="bg"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
                 <div class="theme-color-row"><span>Màu chữ</span><button type="button" class="theme-swatch-btn" data-theme-key="text"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
-                <div class="theme-color-row"><span>Màu viền</span><button type="button" class="theme-swatch-btn" data-theme-key="line"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
-                <div class="theme-color-row"><span>Màu khung</span><button type="button" class="theme-swatch-btn" data-theme-key="panel"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
+                <div class="theme-color-row own-look"><span>Màu viền</span><button type="button" class="theme-swatch-btn" data-theme-key="line"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
+                <div class="theme-color-row own-look"><span>Màu khung</span><button type="button" class="theme-swatch-btn" data-theme-key="panel"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
                 <div class="theme-color-row"><span>Màu tag</span><button type="button" class="theme-swatch-btn" data-theme-key="tag"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Mặc định</span></button></div>
               </div>
-              <div class="theme-color-row"><span>Chữ &amp; icon trên nền màu</span><select id="onColorModeSelect" style="width:auto;min-height:34px;padding:4px 8px;"><option value="auto">Tự động phối theo tông</option><option value="manual">Tự chọn</option></select></div>
+              <div class="set-row"><label for="onColorModeSelect">Chữ trên nền màu</label><select id="onColorModeSelect" style="width:auto;justify-self:start;"><option value="auto">Tự động phối theo tông</option><option value="manual">Tự chọn</option></select></div>
               <div id="onColorManualRows" style="display:none;">
                 <div class="theme-color-row"><span>Chữ trên màu chủ đạo</span><button type="button" class="theme-swatch-btn" data-on-key="accent"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Tự động</span></button></div>
                 <div class="theme-color-row"><span>Chữ trên màu tag</span><button type="button" class="theme-swatch-btn" data-on-key="tag"><span class="theme-swatch-dot"></span><span class="theme-swatch-label">Tự động</span></button></div>
               </div>
-              <p class="tiny" id="themeContrastWarning" style="display:none;margin-top:8px;color:#fbbf24;">⚠ Màu chữ gần trùng màu nền, sẽ khó đọc</p>
-              <button class="btn" id="resetThemeColorsButton" type="button" style="margin-top:10px;">Về mặc định</button>
-            </div>
-            <div><label for="settingsScale">Cỡ chữ hiển thị web</label><select id="settingsScale"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
-            <div><label>Tỉ lệ hiển thị (máy này)</label><div style="display:flex;align-items:center;gap:8px;max-width:340px;"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100" style="flex:1;"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote">Áp dụng riêng trên máy này; kéo thanh chỉ chọn trước, bấm “Lưu cài đặt” mới áp dụng. Đóng mà không lưu thì giữ nguyên tỉ lệ đang dùng.</p><div style="display:flex;align-items:center;gap:8px;max-width:340px;margin-top:6px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
-            <div><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
-            <div><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
-            <div><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
-            <div><label>Dung lượng đám mây (R2)</label><p class="tiny">Dung lượng đám mây → mở tại Công cụ nâng cao ▸ <button class="btn" id="openStorageManagerLink" type="button" style="padding:2px 10px;">Quản lý dung lượng</button></p></div>
+              <div class="set-row" title="Chỉ áp dụng khi app đang ở chế độ Sáng"><label for="lightBrightnessRange">Độ sáng nền sáng</label><span class="slide"><input type="range" id="lightBrightnessRange" min="0" max="100" step="1" value="50"><span class="tiny" id="lightBrightnessValue" style="min-width:34px;text-align:right;">50%</span></span></div>
+              <p class="tiny" id="themeContrastWarning" style="display:none;color:#fbbf24;">⚠ Màu chữ gần trùng màu nền, sẽ khó đọc</p>
+              <button class="btn" id="resetThemeColorsButton" type="button" style="margin:4px 0 14px;">Về mặc định</button>
+            </details>
+            <div data-set="look" class="set-row"><label for="settingsScale">Cỡ chữ</label><select id="settingsScale" style="width:auto;justify-self:start;"><option value="0.857">12px</option><option value="0.929">13px</option><option value="1" selected>14px (mặc định)</option><option value="1.071">15px</option><option value="1.143">16px</option><option value="1.214">17px</option><option value="1.286">18px</option></select></div>
+            <div data-set="look" class="set-row"><label for="displayScaleRange">Tỉ lệ màn hình</label><div><div class="slide"><input type="range" id="displayScaleRange" min="50" max="125" step="5" value="100"><span class="tiny" id="displayScaleValue" style="min-width:40px;text-align:right;">100%</span><button class="btn" id="displayScaleReset" type="button" style="padding:4px 10px;">Về 100%</button></div><p class="tiny" id="displayScaleNote" style="margin-top:6px;"></p></div></div>
+            <div data-set="general"><div style="display:flex;align-items:center;gap:8px;max-width:420px;"><label class="tiny" for="deviceNameInput" style="white-space:nowrap;">Tên máy này</label><input id="deviceNameInput" style="flex:1;" maxlength="80" placeholder="Để trống = tên máy tính tự nhận diện"></div><label style="margin-top:10px;">Các máy của tài khoản</label><div id="deviceRegistryList"><p class="tiny">Đang tải sổ đăng ký máy…</p></div></div>
+            <div data-set="storage"><label for="settingsStorageMode">Chế độ lưu file</label><select id="settingsStorageMode"><option value="server">Server/local app storage</option><option value="download">Browser download sau khi xuất</option><option value="drive">Google Drive (kho online)</option></select><p class="tiny">Deploy web lưu trên server và tải về máy người dùng. Local app có thể mở thư mục output trên máy đang chạy server.</p></div>
+            <div data-set="storage"><label>Google Drive — kho online</label><p class="tiny" id="driveStatusText">Đang kiểm tra kết nối…</p><button class="btn" id="connectDriveButton" type="button">Kết nối Google Drive</button><p class="tiny">Video đã xuất được đẩy vào thư mục “AI Video Studio” trong Drive của bạn để xem/tải từ mọi máy. Render vẫn chạy local như cũ, không bị ảnh hưởng.</p></div>
+            <div data-set="storage"><label for="settingsSaveRoot">Thư mục lưu local/server</label><input id="settingsSaveRoot" placeholder="Ví dụ: D:\\AI_Video_Studio_Output" /></div>
+            <div data-set="storage"><label>Dung lượng đám mây (R2)</label><p class="tiny">Dung lượng đám mây → mở tại Công cụ nâng cao ▸ <button class="btn" id="openStorageManagerLink" type="button" style="padding:2px 10px;">Quản lý dung lượng</button></p></div>
           `);
           // Tỉ lệ hiển thị riêng từng máy: kéo thanh chỉ ghi nhận giá
           // trị CHỜ (pending) — zoom/localStorage/sổ đăng ký máy chỉ
@@ -5181,8 +5340,8 @@
             const note = $("#displayScaleNote");
             if (note) {
               note.textContent = pendingDisplayScale === savedDisplayScale
-                ? "Áp dụng riêng trên máy này; server ghi sổ để biết máy nào đang để tỉ lệ bao nhiêu. Đang dùng: " + savedDisplayScale + "%. Kéo thanh rồi bấm “Lưu cài đặt” để đổi."
-                : "Chưa áp dụng: đang dùng " + savedDisplayScale + "%, sẽ đổi thành " + pendingDisplayScale + "% khi bấm “Lưu cài đặt”. Đóng mà không lưu thì giữ nguyên " + savedDisplayScale + "%.";
+                ? "Chỉ áp dụng trên máy này."
+                : "Chưa áp dụng: đang dùng " + savedDisplayScale + "%, sẽ đổi thành " + pendingDisplayScale + "% khi bấm Lưu cài đặt.";
             }
           };
           const applyDisplayScale = (v) => {
@@ -5244,8 +5403,9 @@
               });
             });
           });
-          $("#themePresetRow")?.querySelectorAll("[data-theme-preset]").forEach((chip) => {
-            chip.addEventListener("click", () => applyThemePreset(chip.getAttribute("data-theme-preset")));
+          $("#themePresetRow")?.addEventListener("click", (e) => {
+            const chip = e.target.closest("[data-theme-preset]");
+            if (chip) applyThemePreset(chip.dataset.themePreset);
           });
           $("#resetThemeColorsButton")?.addEventListener("click", () => {
             themeColorsState.colors = {};
@@ -5831,7 +5991,7 @@
         const r2Link = $("#openStorageManagerLink");
         if (r2Link && !r2Link.dataset.bound) {
           r2Link.dataset.bound = "1";
-          r2Link.addEventListener("click", () => { window.__avsDisplayScale?.revert(); $("#settingsModal")?.classList.remove("show"); switchPage("storage-manager"); });
+          r2Link.addEventListener("click", () => { $("#closeSettingsButton").click(); switchPage("storage-manager"); });
         }
         // --- Nguồn xử lý (Chat AI): Settings toggles <-> Chat AI page dropdown.
         // UI shell only: the value just records WHICH source would handle
@@ -5943,13 +6103,21 @@
         if (bridgeShowBtn && !bridgeShowBtn.dataset.bound) {
           bridgeShowBtn.dataset.bound = "1";
           bridgeShowBtn.addEventListener("click", async () => {
+            const box = $("#bridgeTokenRevealBox"), open = box?.style.display === "none";
+            $("#museTokenArrow").textContent = open ? "▾" : "▸"; bridgeShowBtn.textContent = open ? "Ẩn token" : "Hiện token";
+            if (!open) { box.style.display = "none"; return; }
             await loadBridgeToken();
             if (!bridgeTokenValue) { toast("Không lấy được token cầu nối."); return; }
-            const box = $("#bridgeTokenRevealBox");
             const input = $("#bridgeTokenInput");
             if (input) input.value = bridgeTokenValue;
             if (box) box.style.display = "";
           });
+        }
+        const museHead = $("#museTokenHead");
+        if (museHead && !museHead.dataset.bound) {
+          museHead.dataset.bound = "1";
+          museHead.addEventListener("click", () => bridgeShowBtn?.click());
+          museHead.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); bridgeShowBtn?.click(); } });
         }
         const bridgeCopyBtn = $("#bridgeTokenCopyButton");
         if (bridgeCopyBtn && !bridgeCopyBtn.dataset.bound) {
@@ -6077,10 +6245,35 @@
             : `Chat với ${chatAiWho()} chưa mở được.`;
         }
 
+        /** Tên tự đặt thì theo tên dự án lúc này và giờ tạo theo máy đang xem; chủ đổi tên rồi thì giữ tên đó. */
+        function chatAiName(t) {
+          if (!t.auto_title) return t.title || "Đoạn chat mới";
+          const d = new Date(t.project_created_at), two = (n) => String(n).padStart(2, "0");
+          return `${t.project_title} · ${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`;
+        }
+        // Agent tự mở đoạn mới, hoặc đoạn khác có tin: cập nhật danh sách đang mở.
+        window.chatAiUnreadChanged = async () => {
+          if (!chatAiState.live || !$("#chat-ai").classList.contains("active") || document.activeElement === $("#chatAiThreadSelect")) return;
+          if (Object.keys(chatUnreadState.perThread || {}).some((id) => !chatAiState.threads.some((t) => t.id === id))) {
+            const mine = chatAiMine((await api("/api/chat/threads")).threads);
+            if (mine.length) chatAiState.threads = mine;
+          }
+          chatAiRenderThreads();
+        };
+        /** Nút Chat trên thẻ dự án: mở đoạn riêng của dự án với agent đang làm nó. */
+        window.chatAiOpenProject = async (projectId, agent) => {
+          const source = isOtherAgent(agent) ? agent : "claude_code";
+          const d = await api("/api/chat/threads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId, source }) });
+          setProcessingSource(source);
+          chatAiState.threadId = d.thread.id;
+          switchPage("chat-ai");
+        };
         function chatAiRenderThreads() {
           const sel = $("#chatAiThreadSelect");
           if (!sel) return;
-          sel.innerHTML = chatAiState.threads.map((t) => `<option value="${chatAiEsc(t.id)}">${chatAiEsc(t.title || "Đoạn chat mới")}</option>`).join("");
+          const unread = chatUnreadState.perThread || {};
+          const group = (label, list) => list.length ? `<optgroup label="${label}">${list.map((t) => `<option value="${chatAiEsc(t.id)}">${unread[t.id] && t.id !== chatAiState.threadId ? `● (${unread[t.id]}) ` : ""}${chatAiEsc(chatAiName(t))}</option>`).join("")}</optgroup>` : "";
+          sel.innerHTML = group("Chat chung", chatAiState.threads.filter((t) => !t.project_id)) + group("Chat riêng từng dự án", chatAiState.threads.filter((t) => t.project_id));
           if (chatAiState.threadId) sel.value = chatAiState.threadId;
           const renameBtn = $("#chatAiRenameThreadButton");
           if (renameBtn) renameBtn.disabled = !chatAiState.live || !chatAiState.threadId;
@@ -6091,7 +6284,7 @@
           const titleEl = $("#chatAiThreadTitle");
           if (titleEl) {
             const cur = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
-            titleEl.textContent = cur ? (cur.title || "Đoạn chat mới") : "Đoạn chat";
+            titleEl.textContent = cur ? chatAiName(cur) : "Đoạn chat";
           }
         }
 
@@ -6360,7 +6553,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         async function chatAiRenameThread() {
           if (!chatAiState.live || !chatAiState.threadId) return;
           const current = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
-          const name = await askText("Đổi tên đoạn chat:", current ? (current.title || "") : "");
+          const name = await askText("Đổi tên đoạn chat:", current ? chatAiName(current) : "");
           if (name === null) return;
           const title = name.trim();
           if (!title) return;
@@ -6376,7 +6569,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         async function chatAiDeleteThread() {
           if (!chatAiState.live || !chatAiState.threadId) return;
           const current = chatAiState.threads.find((t) => t.id === chatAiState.threadId);
-          const name = current ? (current.title || "Đoạn chat mới") : "đoạn chat này";
+          const name = current ? chatAiName(current) : "đoạn chat này";
           if (!window.confirm(`Xóa hẳn đoạn chat "${name}"?\nToàn bộ tin nhắn${chatAiState.stored?.size ? ` và ${chatAiState.stored.size} file` : ""} trong đoạn sẽ bị xóa và không khôi phục được.`)) return;
           const deletedId = chatAiState.threadId;
           await api("/api/chat/threads/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: deletedId }) });
@@ -6827,8 +7020,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
         const exportFolderInput = $("#exportFolderName");
         const exportFolderLabel = exportFolderInput?.closest("div")?.querySelector("label");
-        if (exportFolderLabel) exportFolderLabel.textContent = "Ten du an / ten file xuat";
-        if (exportFolderInput) exportFolderInput.placeholder = "Tu tao theo ten du an neu de trong";
+        if (exportFolderLabel) exportFolderLabel.textContent = "Tên dự án / tên file xuất";
+        if (exportFolderInput) exportFolderInput.placeholder = "Để trống thì tự đặt theo tên dự án";
         $("#burnSubtitles")?.closest("label")?.remove();
         if (!$("#burnSubtitles")) document.body.insertAdjacentHTML("beforeend", `<input id="burnSubtitles" type="checkbox" checked hidden />`);
         renderEditorWorkspace();
@@ -6850,8 +7043,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         stopAllMedia();
         if (page !== "chat-ai") window.chatAiStopPolling?.();
         $$(".page").forEach((el) => el.classList.toggle("active", el.id === page));
+        document.body.dataset.screen = page;
         $$("[data-page]").forEach((el) => el.classList.toggle("active", el.dataset.page === page));
         if (page === "timeline") { fitTimelineOnce(); syncSubtitleModes(); }
+        if (page === "export") drawExportInfo();
         if (page === "jobs" || page === "outputs") loadJobs().catch(showError);
         if (page === "history") loadHistory().catch(showError);
         if (page === "account") renderAccountInfo();
@@ -7034,38 +7229,28 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           }),
         }).then(() => loadNotifications().catch(() => {})).catch(() => {});
       }
-      let lastErrorDetail = null;
+      /** Lỗi hiện nhanh ở góc rồi nằm lại trong chuông, một lỗi mỗi ngày một tin. */
+      function reportAppError(message, page = document.querySelector(".page.active")?.id || "") {
+        const label = DEFAULT_NAV_ITEMS.find((it) => it.page === page)?.label || document.querySelector(".page.active h2")?.textContent.trim() || "Ứng dụng";
+        api("/api/notifications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "app_error", title: `App · ${label} · Bị lỗi`, body: message, dedupeKey: `app_error:${new Date().toISOString().slice(0, 10)}:${message.slice(0, 120)}` }),
+        }).then(() => loadNotifications().catch(() => {})).catch(() => {});
+      }
 
       // AI script-generation fallback (server silently used a generic 6-scene
       // skeleton because the real AI call failed) used to only show a toast
       // that vanished in ~3s with no way to see it again. Route it through the
-      // same persistent error chip as showError() instead.
+      // same bell as showError() instead.
       function reportScriptFallbackIfNeeded(scriptData) {
         if (!scriptData.usedFallback) return false;
         const message = `AI chưa tạo được kịch bản thật (${scriptData.fallbackReason || "không rõ lỗi"}) — đã dùng kịch bản mẫu dự phòng 6 scene chung chung, không phải nội dung AI viết riêng cho đề tài này. Bấm "Regenerate" để thử lại, hoặc sửa tay lời đọc trước khi tạo MP3.`;
-        $("#serverChip").textContent = "Có lỗi";
-        $("#serverChip").className = "chip warn";
-        $("#serverChip").style.cursor = "pointer";
-        lastErrorDetail = { message, page: document.querySelector(".page.active")?.id || "", time: new Date() };
-        renderServerErrorDropdown();
+        reportAppError(message);
         toast(message);
         return true;
       }
 
-      function renderServerErrorDropdown() {
-        const box = $("#serverErrorDropdown");
-        if (!box) return;
-        if (!lastErrorDetail) { box.style.display = "none"; return; }
-        const pageLabel = DEFAULT_NAV_ITEMS.find((it) => it.page === lastErrorDetail.page)?.label || lastErrorDetail.page || "Không rõ màn";
-        const timeText = lastErrorDetail.time.toLocaleTimeString("vi-VN");
-        box.innerHTML = `
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;"><strong class="tiny">Chi tiết lỗi gần nhất</strong><button class="btn" id="serverErrorCloseButton" type="button" style="padding:2px 8px;min-height:auto;">Đóng</button></div>
-          <p class="tiny"><strong>Màn hình:</strong> ${pageLabel}</p>
-          <p class="tiny" style="margin-top:4px;"><strong>Thời gian:</strong> ${timeText}</p>
-          <p class="tiny" style="margin-top:4px;word-break:break-word;"><strong>Nội dung lỗi:</strong> ${lastErrorDetail.message}</p>
-        `;
-        $("#serverErrorCloseButton")?.addEventListener("click", (e) => { e.stopPropagation(); box.style.display = "none"; });
-      }
 
       let lastUiSettings = { theme: "dark", ui_scale: 1 };
       function applyUiSettings(settings) {
@@ -7201,6 +7386,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (/^#[0-9a-f]{6}$/i.test(v)) return hexToRgb(v);
         const m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(v);
         if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+        const mix = /^color-mix\(in srgb, *(#[0-9a-f]{6}) (\d+)%, *(#[0-9a-f]{6})\)$/i.exec(v); // nền pha màu chủ đạo
+        if (mix) return hexToRgb(mixHex(mix[3], mix[1], Number(mix[2]) / 100));
         return null;
       }
 
@@ -7254,7 +7441,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         return worst(hexToRgb("#ffffff")) >= worst(hexToRgb(tintHex)) ? "#ffffff" : tintHex;
       }
 
-      const THEME_DERIVED_PROPS = ["--accent", "--accent-2", "--accent-light", "--accent-deep", "--accent-soft", "--on-accent", "--bg", "--text", "--muted", "--line", "--line-2", "--panel", "--panel-2", "--panel-3", "--nav", "--tag", "--on-tag"];
+      const THEME_DERIVED_PROPS = ["--accent", "--accent-2", "--accent-light", "--accent-deep", "--accent-soft", "--on-accent", "--bg", "--text", "--muted", "--line", "--line-2", "--panel", "--panel-2", "--panel-3", "--nav", "--tag", "--on-tag", "--base-bg", "--base-nav", "--base-panel", "--base-panel-2"];
 
       function clampLightBrightness(value) {
         const n = Number(value);
@@ -7273,9 +7460,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const warm = (l, sat) => hslToHex(38, sat, Math.max(0.55, Math.min(0.97, l + shift)));
         const body = document.body;
         body.style.setProperty("--bg", warm(0.865, 0.34));
+        body.style.setProperty("--base-bg", warm(0.865, 0.34));
         body.style.setProperty("--nav", warm(0.895, 0.36));
+        body.style.setProperty("--base-nav", warm(0.895, 0.36));
         body.style.setProperty("--panel", warm(0.925, 0.38));
+        body.style.setProperty("--base-panel", warm(0.925, 0.38));
         body.style.setProperty("--panel-2", warm(0.825, 0.36));
+        body.style.setProperty("--base-panel-2", warm(0.89, 0.36));
         body.style.setProperty("--panel-3", warm(0.765, 0.34));
       }
 
@@ -7379,6 +7570,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const v = $("#lightBrightnessValue");
           if (v) v.textContent = clampLightBrightness(themeColorsState.lightBrightness) + "%";
         }
+        drawLookPickers();
         const wrap = $("#themeColorRows");
         if (!wrap) return;
         wrap.querySelectorAll("[data-theme-key]").forEach((btn) => {
@@ -7421,8 +7613,27 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         "rung-xanh": { accent: "#16a34a", bg: "#060f0a", panel: "#0c1a12", line: "#22c55e", tag: "#15803d" },
       };
 
+      const PRESET_NAMES = { "tim-goc": "Tím gốc", "dem-xanh": "Đêm xanh", "hoang-hon": "Hoàng hôn", "rung-xanh": "Rừng xanh" };
+      /** Đánh dấu kiểu nền, chế độ và bộ màu đang xem trong Cài đặt ▸ Giao diện. */
+      function drawLookPickers() {
+        const row = $("#themePresetRow");
+        if (!row) return;
+        const same = (a, b) => THEME_COLOR_KEYS.every((key) => (a[key] || "") === (b[key] || ""));
+        const now = Object.keys(themeColorsState.colors).length ? themeColorsState.colors : THEME_PRESETS["tim-goc"], saved = savedThemeColors.colors;
+        const sets = Object.entries(THEME_PRESETS).map(([id, colors]) => [id, PRESET_NAMES[id], colors]);
+        if (Object.keys(saved).length && !sets.some(([, , colors]) => same(colors, saved))) sets.unshift(["saved", "Đang dùng", saved]);
+        row.innerHTML = sets.map(([id, name, colors]) => `<button type="button" data-theme-preset="${id}" class="${same(colors, now) ? "active" : ""}"><i style="background:${colors.accent || "var(--accent)"}"></i>${name}</button>`).join("");
+        $$("[data-look-pick]").forEach((b) => b.classList.toggle("active", b.dataset.lookPick === (document.body.dataset.look || "classic")));
+        $$("[data-theme-mode]").forEach((b) => b.classList.toggle("active", b.dataset.themeMode === $("#settingsTheme").value));
+      }
+      function applyUiLook(look) {
+        document.body.dataset.look = /^(flat|glass|n-(line|block|frame|tint|deep|accent))$/.test(look) ? look : "classic";
+        applyThemeColors(themeColorsState);
+        drawLookPickers();
+      }
+
       function applyThemePreset(id) {
-        const preset = THEME_PRESETS[id];
+        const preset = id === "saved" ? savedThemeColors.colors : THEME_PRESETS[id];
         if (!preset) return;
         themeColorsState.colors = { ...preset };
         applyThemeColors(themeColorsState);
@@ -9029,7 +9240,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // riêng. Đổ sẵn các ô chọn theo mặc định ở lần đầu hiện.
         if ($("#storyWorkPartsField")) $("#storyWorkPartsField").style.display = mode === "affiliate" ? "none" : "";
         if ($("#createWorkConfigFields") && !$("#createWorkConfigFields").innerHTML) {
-          $("#createWorkConfigFields").innerHTML = workConfigSelectsHtml(DEFAULT_WORK_CONFIG, "data-wc-create") + `<div style="grid-column:1/-1;">${approvalChecksHtml(DEFAULT_APPROVAL_CONFIG, "data-ap-create")}</div>`;
+          $("#createWorkConfigFields").innerHTML = workConfigSelectsHtml(DEFAULT_WORK_CONFIG, "data-wc-create") + `<div title="${escapeHtml(MOTION_CLIPS_TIP)}"><label class="tiny" for="createMotionClips">🎞️ Số clip</label><input type="number" min="0" max="100" step="1" id="createMotionClips" placeholder="Tự tính" /></div><div style="grid-column:1/-1;">${approvalChecksHtml(DEFAULT_APPROVAL_CONFIG, "data-ap-create")}</div>`;
         }
         if ($("#contentDurationField")) $("#contentDurationField").style.display = mode === "affiliate" ? "none" : "block";
         // Mode affiliate bỏ hẳn 2 ô Tên dự án / Đề tài (tên lấy theo sản
@@ -9877,8 +10088,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const cssRatio = ASPECT_CSS[ratio] || "9/16";
         ["#editorPreviewFrame", "#timelinePreviewFrame", "#exportPreviewFrame", "#dashboardPreviewFrame"].forEach((sel) => {
           const el = $(sel);
-          if (el) el.style.aspectRatio = cssRatio;
+          if (!el) return;
+          el.style.aspectRatio = cssRatio;
+          const [w, h] = cssRatio.split("/").map(Number);
+          el.style.setProperty("--ar", w / h);
         });
+        if ($("#exportAspectBadge")) $("#exportAspectBadge").textContent = ratio;
         if ($("#editorAspectBadge")) $("#editorAspectBadge").textContent = `Canvas ${ratio} · ${ASPECT_PX[ratio] || "1080×1920"}`;
         if ($("#previewAspectSelect")) $("#previewAspectSelect").value = ratio;
       }
@@ -11209,7 +11424,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const track = (state.timelineTracks || []).find((t) => t.id === id);
           if (!track) return;
           const trackClips = (state.timelineClips || []).filter((c) => c.track_id === id);
-          detail.innerHTML = `<strong>${track.label}</strong><p class="tiny">${trackClips.length} clip · ${track.muted ? "Đang mute" : "Đang bật"} · ${track.locked ? "Đã khóa" : "Chưa khóa"}</p><button class="btn primary" id="explorerOpenTimelineBtn">Mở trong Edit V3</button>`;
+          detail.innerHTML = `<strong>${track.label}</strong><p class="tiny">${trackClips.length} clip · ${track.muted ? "Đang mute" : "Đang bật"} · ${track.locked ? "Đã khóa" : "Chưa khóa"}</p><button class="btn primary" id="explorerOpenTimelineBtn">Mở trong màn Edit</button>`;
           $("#explorerOpenTimelineBtn")?.addEventListener("click", () => switchPage("timeline"));
           return;
         }
@@ -12534,8 +12749,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           clearMediaPlayer($("#voiceAudioPreview"));
         }
         if (jobVideoPath && $("#exportPreviewFrame")) {
+          if (exportInfoSeen[project?.id]?.data?.video?.path !== jobVideoPath) drawExportInfo(true);
           const player = `<video controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;border-radius:8px;"><source src="${fileUrl(jobVideoPath)}" type="video/mp4" /></video>`;
-          $("#exportPreviewFrame").innerHTML = player;
+          if ($("#exportPreviewFrame source")?.getAttribute("src") !== fileUrl(jobVideoPath)) $("#exportPreviewFrame").innerHTML = player;
           if ($("#dashboardPreviewFrame")) $("#dashboardPreviewFrame").innerHTML = player;
           attachMediaErrorHandlers(document);
         }
@@ -12612,6 +12828,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           localStorage.setItem("avs_ui_settings_cache_v1", JSON.stringify({
             light: document.body.classList.contains("light"),
             uiScale: Math.min(1.25, Math.max(0.85, Number(lastUiSettings.ui_scale) || 1)),
+            look: document.body.dataset.look,
             vars,
           }));
         } catch {}
@@ -12735,6 +12952,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         wireChannelAutoConfig();
         adoptChannelAutoConfig(data.settings);
         if ($("#settingsProductRules")) $("#settingsProductRules").value = data.settings.product_rules || "";
+        if ($("#lockedRules")) $("#lockedRules").textContent = (data.settings.locked_rules || []).join("\n\n");
         if ($("#settingsStoryRules") && data.settings.story_rules) {
           $("#settingsStoryRules").value = data.settings.story_rules;
           $("#settingsStoryRules").dataset.loaded = "1";
@@ -12743,7 +12961,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if ($("#settingsQuota")) $("#settingsQuota").value = String(Math.round((data.settings.storage_quota_bytes || 0) / 1024 / 1024 / 1024));
         $("#settingsLanguage").value = data.settings.default_language || "Tiếng Việt";
         $("#settingsRatio").value = data.settings.default_ratio || "9:16";
-        $("#settingsQuality").value = data.settings.default_quality || "1080p";
+        $("#settingsQuality").value = data.settings.default_quality === "720p" ? "720p" : "1080p";
+        document.querySelectorAll("#exportQuality button").forEach((b) => b.classList.toggle("active", b.textContent === $("#settingsQuality").value));
         $("#settingsTheme").value = data.settings.theme || "dark";
         $("#settingsScale").value = String(data.settings.ui_scale || 1);
         $("#settingsStorageMode").value = data.settings.storage_mode || "server";
@@ -12754,6 +12973,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // về đúng bản này.
         savedThemeColors = parseThemeColors(data.settings.theme_colors);
         themeColorsState = cloneThemeColors(savedThemeColors);
+        savedUiLook = data.settings.ui_look || "classic";
+        applyUiLook(savedUiLook);
         applyThemeColors(themeColorsState);
         renderThemeColorRows();
         // Setting thật đã áp xong: gỡ style cache ở <head> (có
@@ -12975,7 +13196,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const running = state.jobs.filter((j) => j.status === "queued" || j.status === "running");
         if ($("#jobsRunningPill")) $("#jobsRunningPill").textContent = `${running.length} đang chạy`;
         if (!state.jobs.length) {
-          body.innerHTML = '<div class="empty">Chưa có job nào. Bấm Render ở màn Edit V3 hoặc Xuất video để tạo job đầu tiên.</div>';
+          body.innerHTML = '<div class="empty">Chưa có job nào. Bấm Render ở màn Edit hoặc Xuất video để tạo job đầu tiên.</div>';
           return;
         }
         const statusPill = (job) => {
@@ -13356,6 +13577,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       };
       /** Bấm mở thì tới đâu: { label, page } hoặc phần việc của dự án. */
       function notifTarget(n, v = notifView(n)) {
+        if (n.kind === "app_error") return { label: "Mở Trang chủ", page: "dashboard" };
         if (n.kind === "sync_error") return { label: "Mở nhật ký đồng bộ", page: "storage-manager" };
         if (n.link_page === "update" && v.level === "need") return { label: "Mở bản cập nhật", page: "update" };
         if (n.link_page === "project" && n.link_id) {
@@ -13389,6 +13611,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }[part.status] : "";
         const hint = byPart ? byPart
           : n.kind === "sync_error" ? "Xem nhật ký đồng bộ để biết bảng nào lỗi. App tự thử lại ở lượt sau."
+          : n.kind === "app_error" ? "Làm lại thao tác vừa rồi. Vẫn lỗi thì gửi dòng này cho người sửa app."
           : v.level === "error" ? "Mở ra xem rồi tạo lại."
           : /^Chờ bạn duyệt vào kho/.test(result) ? "Mở Kho sản phẩm để chọn sản phẩm giữ lại."
           : /^Chờ bạn/.test(result) ? "Mở phần này rồi bấm Duyệt, hoặc Từ chối kèm lý do."
@@ -13724,6 +13947,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const data = await api("/api/chat/unread");
         const prev = chatUnreadState.count;
         chatUnreadState.count = Number(data.unreadCount) || 0;
+        const before = JSON.stringify(chatUnreadState.perThread || {});
+        chatUnreadState.perThread = data.perThread || {};
+        if (before !== JSON.stringify(chatUnreadState.perThread)) window.chatAiUnreadChanged?.().catch(() => {});
         renderChatUnreadBadge();
         const chatOpen = document.querySelector("section.page.active")?.id === "chat-ai";
         if (chatUnreadState.loadedOnce && chatUnreadState.count > prev && !chatOpen) playNotifDing();
@@ -13829,21 +14055,6 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (box) box.style.display = "none";
         }
       });
-      $("#serverChip")?.addEventListener("click", (event) => {
-        if (!lastErrorDetail || $("#serverChip").classList.contains("ok")) return;
-        event.stopPropagation();
-        closeShellMenus();
-        const box = $("#serverErrorDropdown");
-        if (!box) return;
-        renderServerErrorDropdown();
-        box.style.display = box.style.display === "block" ? "none" : "block";
-      });
-      document.addEventListener("click", (event) => {
-        const box = $("#serverErrorDropdown");
-        if (box && box.style.display === "block" && !box.contains(event.target) && event.target.id !== "serverChip") {
-          box.style.display = "none";
-        }
-      });
       $("#notifBellButton")?.addEventListener("click", (event) => {
         event.stopPropagation();
         toggleNotifDropdown();
@@ -13865,7 +14076,6 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       function toggleShellMenu(id) {
         const menu = $(`#${id}`), open = !menu.classList.contains("open");
         closeShellMenus(id);
-        $("#serverErrorDropdown").style.display = "none";
         menu.classList.toggle("open", open);
         $(`#${SHELL_MENUS[id]}`).setAttribute("aria-expanded", String(open));
         if (!open || id !== "moreMenu") return;
@@ -13936,11 +14146,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           showLogin({ googleConfigured: true, devLoginEnabled: false });
         } else {
           const message = error?.error || error?.message || "Có lỗi khi xử lý.";
-          $("#serverChip").textContent = "Có lỗi";
-          $("#serverChip").className = "chip warn";
-          $("#serverChip").style.cursor = "pointer";
-          lastErrorDetail = { message, page: document.querySelector(".page.active")?.id || "", time: new Date() };
-          renderServerErrorDropdown();
+          // Bấm nhầm, thiếu ô (4xx) chỉ cần báo nhanh; lỗi thật mới vào chuông.
+          if (!(error?.status >= 400 && error.status < 500)) reportAppError(message);
           if (/request entity too large|request body is too large|payload too large/i.test(message)) {
             const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
             toast(isLocal
@@ -14262,8 +14469,21 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }
       }
 
+      // A menu tab the user renamed names its page too; an untouched tab keeps the page's own heading.
+      function applyPageTitles(config) {
+        config.forEach((item) => {
+          const head = document.getElementById(item.page)?.querySelector(".page-head h2");
+          if (!head) return;
+          if (!head.dataset.own) head.dataset.own = head.textContent;
+          const own = DEFAULT_NAV_ITEMS.find((d) => d.page === item.page)?.label;
+          const name = String(item.label || "").trim();
+          head.textContent = name && name !== own ? name : head.dataset.own;
+        });
+      }
+
       function applyNavConfig() {
         const config = getNavConfig();
+        applyPageTitles(config);
         const activePage = document.querySelector(".page.active")?.id || "dashboard";
         // Chia menu theo VỊ TRÍ, không theo nhóm cứng: N mục đầu (N do người
         // dùng tự đặt) -> thanh bên; mọi mục còn lại -> dấu ☰.
@@ -14441,8 +14661,38 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         $("#settingsModal").classList.add("show");
         renderDeviceRegistry();
       });
-      $("#closeSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); window.__avsDisplayScale?.revert(); $("#settingsModal").classList.remove("show"); });
-      $("#cancelSettingsButton").addEventListener("click", () => { revertThemeColorPreview(); window.__avsDisplayScale?.revert(); $("#settingsModal").classList.remove("show"); });
+      /** Đóng không lưu: mọi thứ đang xem thử (kiểu nền, sáng tối, màu, cỡ chữ, tỉ lệ) về bản đã lưu. */
+      function closeSettings() {
+        if (state.settings) {
+          $("#settingsTheme").value = state.settings.theme || "dark";
+          $("#settingsScale").value = String(state.settings.ui_scale || 1);
+          applyUiSettings(state.settings);
+        }
+        revertThemeColorPreview();
+        applyUiLook(savedUiLook);
+        window.__avsDisplayScale?.revert();
+        $("#settingsModal").classList.remove("show");
+      }
+      $("#closeSettingsButton").addEventListener("click", closeSettings);
+      /** Mỗi lần chỉ hiện một nhóm cài đặt. */
+      function showSettingsGroup(group) {
+        const body = $("#settingsModal .panel-body");
+        $$("#settingsNav button").forEach((b) => b.classList.toggle("active", b.dataset.setGroup === group));
+        for (const el of body.children) el.classList.toggle("set-off", el.dataset.set !== group);
+        body.classList.toggle("group-look", group === "look");
+        $("#settingsModal .modal").scrollTop = 0;
+        $$("#settingsModal input[type=range]").forEach(paintRange);
+      }
+      $("#settingsNav").addEventListener("click", (e) => { const b = e.target.closest("[data-set-group]"); if (b) showSettingsGroup(b.dataset.setGroup); });
+      showSettingsGroup("look");
+      $("#lookPicker").addEventListener("click", (e) => { const b = e.target.closest("[data-look-pick]"); if (b) applyUiLook(b.dataset.lookPick); });
+      $("#themeModeRow").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-theme-mode]");
+        if (!b) return;
+        $("#settingsTheme").value = b.dataset.themeMode;
+        $("#settingsTheme").dispatchEvent(new Event("change"));
+        drawLookPickers();
+      });
       $("#settingsTheme").addEventListener("change", () => { applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }); applyThemeColors(themeColorsState); });
       $("#settingsScale").addEventListener("input", () => applyUiSettings({ theme: $("#settingsTheme").value, ui_scale: Number($("#settingsScale").value || 1) }));
       // "Reload cloud": đo lại dung lượng R2 thật ngay lúc bấm
@@ -14481,9 +14731,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       $("#saveSettingsButton").addEventListener("click", async () => {
         readChannelRows();
         const noName = channelDraft.findIndex((site) => !site.name);
-        if (noName >= 0) { $$("#channelLinkRows > label")[noName].querySelector(".site-name").focus(); toast("Đặt tên cho tag vừa thêm."); return; }
+        if (noName >= 0) { showSettingsGroup("channels"); $$("#channelLinkRows > label")[noName].querySelector(".site-name").focus(); toast("Đặt tên cho tag vừa thêm."); return; }
         const links = $$("[data-channel-link]").map((input) => [input, readChannelLink(input.value)]), wrong = links.find(([, url]) => url === null);
-        if (wrong) { wrong[0].focus(); toast("Link kênh chưa đúng. Ví dụ: https://www.tiktok.com/@tenkenh"); return; }
+        if (wrong) { showSettingsGroup("channels"); wrong[0].focus(); toast("Link kênh chưa đúng. Ví dụ: https://www.tiktok.com/@tenkenh"); return; }
         // Lưu cài đặt cũng đóng dấu client_saved_at (F1c) — cổng so sánh
         // newest-wins trong loadSettings chỉ áp cho phần ghi đè nav, các
         // mục theme/cỡ chữ vẫn áp như cũ nhưng cùng hưởng độ bền ghi.
@@ -14503,6 +14753,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             defaultQuality: $("#settingsQuality").value,
             theme: $("#settingsTheme").value,
             uiScale: Number($("#settingsScale").value || 1),
+            uiLook: document.body.dataset.look || "classic",
             storageMode: $("#settingsStorageMode").value,
             saveRoot: $("#settingsSaveRoot").value,
             speechNormalize: $("#settingsSpeechNormalize") ? $("#settingsSpeechNormalize").checked : true,
@@ -14663,6 +14914,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             durationMode: activeDurationMode(),
             mode,
             workConfig: mode === "content" ? readWorkConfigFrom($("#createWorkConfigFields"), "data-wc-create") : undefined,
+            motionClips: mode === "content" ? $("#createMotionClips")?.value || undefined : undefined,
             approvalConfig: mode === "content" ? readApprovalFrom($("#createWorkConfigFields"), "data-ap-create") : undefined,
             productId: mode === "affiliate" ? ($("#createProductSelect")?.value || undefined) : undefined,
             platform: mode === "affiliate" ? activePlatform() : undefined,
@@ -15119,8 +15371,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!exportProjectId) return toast("Hãy chọn dự án cần xuất trước.");
         $("#renderButton").disabled = true;
         try {
+          if (exportsTimeline()) return await startTimelineRender(exportProjectId);
           await startFullVideoRender(exportProjectId, {
             folderName: $("#exportFolderName")?.value || "",
+            quality: exportQuality(),
             burnSubtitles: $("#editBurnSubtitles")?.checked !== false,
           });
         } catch (error) {
@@ -15768,7 +16022,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       /** lang = a language, or "all" for one .zip with every finished one. */
       async function downloadSubtitles(btn) {
         const pid = btn.dataset.project, lang = btn.dataset.subtitleFile;
-        const project = Object.values(productionUi).flatMap((ui) => ui.projects || []).find((p) => p.id === pid);
+        const project = [...Object.values(productionUi).flatMap((ui) => ui.projects || []), ...state.projects].find((p) => p.id === pid);
         btn.disabled = true;
         try {
           const res = await fetch(`/api/projects/${pid}/subtitles?lang=${lang}`);
@@ -15860,7 +16114,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           state.timelineFitFor = "";
           if (state.undoProjectId === pid) state.undoProjectId = "";
           await open();
-          toast(`Đã xếp ${data.scenes} cảnh${data.missing ? `, ${data.missing} cảnh chưa có hình` : ""}. Sửa xong bấm Render video từ Timeline.`);
+          toast(`Đã xếp ${data.scenes} cảnh${data.missing ? `, ${data.missing} cảnh chưa có hình` : ""}. Sửa xong bấm Render video.`);
         };
         btn.disabled = true;
         try {
@@ -15874,16 +16128,85 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           form.querySelector("[data-again]").addEventListener("click", () => { close(); lay(true).catch(showError); });
         } catch (err) { showError(err); } finally { btn.disabled = false; }
       }
+      const exportInfoSeen = {}; // project -> { at, data }
+      const menuName = (page) => getNavConfig().find((item) => item.page === page)?.label || page;
+      const exportProject = () => state.projects.find((p) => p.id === ($("#exportProjectSelect")?.value || state.activeProjectId));
+      /** Last video, subtitle files and post texts of the project picked on the export page. */
+      async function drawExportInfo(force) {
+        const project = exportProject();
+        paintExportInfo(project);
+        if (!project || !$("#export").classList.contains("active")) return;
+        const seen = exportInfoSeen[project.id];
+        if (!force && seen && Date.now() - seen.at < 15000) return;
+        exportInfoSeen[project.id] = { at: Date.now(), data: seen?.data };
+        try {
+          exportInfoSeen[project.id].data = await api(`/api/projects/${project.id}/export-info`);
+          if (exportProject()?.id === project.id) paintExportInfo(project);
+        } catch (err) { delete exportInfoSeen[project.id]; showError(err); }
+      }
+      function paintExportInfo(project) {
+        const info = project && exportInfoSeen[project.id]?.data, frame = $("#exportPreviewFrame");
+        const video = info?.video && !(state.deletedMediaPaths || []).includes(info.video.path) ? info.video : null;
+        if (frame) {
+          const url = video ? fileUrl(video.path) : "";
+          if (video && frame.querySelector("source")?.getAttribute("src") !== url) {
+            frame.innerHTML = `<video controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;background:#000;border-radius:8px;"><source src="${url}" type="video/mp4" /></video>`;
+            attachMediaErrorHandlers(frame);
+          } else if (!video && (info || !project)) {
+            frame.innerHTML = '<div style="z-index:1;text-align:center;"><h2>Chưa có video xuất</h2><p class="muted">Sau khi xuất, video xem trước sẽ hiện ở đây.</p></div>';
+          }
+          if (!$("#exportVideoNote")) frame.insertAdjacentHTML("afterend", '<div id="exportVideoNote" class="tiny" style="display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:10px;"></div>');
+          $("#exportVideoNote").innerHTML = video ? `<span>Bản xuất xong gần nhất: ${escapeHtml(fmtWhen(video.at))}</span><a class="btn" href="${fileDownloadUrl(video.path, `${fileBase(project)}.mp4`)}">⬇ Tải video</a>` : "";
+        }
+        const have = new Set(info?.subtitles || []), subs = $("#exportSubs");
+        const langs = [["vi", "Việt"], ...Object.entries(SUBTITLE_LANGS)].sort((a, b) => have.has(b[0]) - have.has(a[0]));
+        subs.innerHTML = !info ? '<small>Đang xem dự án có phụ đề tiếng nào…</small>' : langs.map(([code, name]) => (have.has(code)
+          ? `<button class="sub-tag ok" type="button" data-subtitle-file="${code}" data-project="${project.id}" title="Tải file phụ đề tiếng ${name}">⬇ ${name}</button>`
+          : `<button class="sub-tag none" type="button" aria-disabled="true" data-no-subtitle="${name}" title="Chưa có phụ đề tiếng ${name}">${name}</button>`)).join("");
+        $("#exportSubsAll").innerHTML = have.size > 1 ? `<button class="btn" type="button" data-subtitle-file="all" data-project="${project.id}" title="Một file nén gồm mọi thứ tiếng đã có">⬇ Tải hết</button>` : "";
+        document.querySelectorAll("#exportSubs [data-subtitle-file], #exportSubsAll [data-subtitle-file]").forEach((b) => b.addEventListener("click", () => downloadSubtitles(b)));
+        subs.querySelectorAll("[data-no-subtitle]").forEach((b) => b.addEventListener("click", () => toast(have.has("vi")
+          ? `Chưa có phụ đề tiếng ${b.dataset.noSubtitle}. ${project.mode === "affiliate" ? "Dịch phụ đề hiện chỉ có cho dự án Story." : `Tạo thêm ở ${menuName("story-projects")} ▸ chọn dự án ▸ dòng 🌐 Dịch phụ đề.`}`
+          : `Dự án chưa có voice nên chưa có phụ đề. Tạo voice trước ở ${menuName("voice")}.`)));
+        const post = info?.post || {}, rows = [["Tiêu đề", post.title], ["Mô tả", post.description], ["Hashtag", post.hashtags]];
+        $("#exportPost").innerHTML = !info ? '<small>Đang tải…</small>' : rows.map(([name, text], i) => `<div class="post-row"><label>${name}</label><p class="${text ? "" : "muted"}">${escapeHtml(text || `Chưa có ${name.toLowerCase()}.`)}</p>${text ? `<button class="btn" type="button" data-copy-post="${i}" title="Chép ${name.toLowerCase()}">📋 Chép</button>` : ""}</div>`).join("");
+        const all = rows.map(([, text]) => text).filter(Boolean).join("\n\n");
+        $("#exportPostAll").innerHTML = all ? '<button class="btn" type="button" data-copy-post="all" title="Chép cả tiêu đề, mô tả và hashtag">📋 Chép hết</button><button class="btn" type="button" id="exportPostFile" title="Tải một file chữ gồm cả ba">⬇ Tải .txt</button>' : "";
+        document.querySelectorAll("[data-copy-post]").forEach((b) => b.addEventListener("click", () => copyText(b.dataset.copyPost === "all" ? all : rows[b.dataset.copyPost][1])));
+        $("#exportPostFile")?.addEventListener("click", () => {
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob(["\ufeff" + all.replace(/\r?\n/g, "\r\n")], { type: "text/plain;charset=utf-8" }));
+          link.download = `${fileBase(project)}.txt`;
+          document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        });
+      }
+      const fileBase = (project) => (project?.title || "video").replace(/[\\/:*?"<>|]+/g, "-").trim();
+      async function copyText(text) {
+        try { await navigator.clipboard.writeText(text); }
+        catch {
+          const box = document.createElement("textarea");
+          box.value = text; document.body.append(box); box.select(); document.execCommand("copy"); box.remove();
+        }
+        toast("Đã chép.");
+      }
       function syncExportTransition() {
         syncSubtitleModes();
+        drawExportInfo();
         const select = $("#exportTransition");
         const project = state.projects.find((p) => p.id === ($("#exportProjectSelect")?.value || state.activeProjectId));
         select.innerHTML = sceneTransitionOptions(project ? transitionOf(project) : "");
-        select.disabled = !project;
+        // The Edit version has its own transitions between clips.
+        const fromEdit = exportsTimeline();
+        select.disabled = !project || fromEdit;
+        $("#exportSource").textContent = !project ? "" : fromEdit
+          ? "Nguồn: bản đã sửa trong Edit (chuyển cảnh lấy theo Edit)."
+          : "Nguồn: ghép theo cảnh. Muốn xuất bản đã sửa thì bấm Render video ở màn Edit.";
       }
       $("#exportSubtitleMode")?.addEventListener("change", (e) => saveSubtitleMode(e.target, $("#exportProjectSelect")?.value || state.activeProjectId));
       $("#editSubtitleMode")?.addEventListener("change", (e) => saveSubtitleMode(e.target, state.activeProjectId));
       $("#exportTransition").addEventListener("change", (event) => saveSceneTransition(event.target, $("#exportProjectSelect")?.value || state.activeProjectId, "Đã lưu chuyển cảnh. Bấm Xuất video để áp dụng."));
+      const MOTION_CLIPS_TIP = "Agent làm đúng số clip này, chia đều đoạn đầu, giữa, cuối; cảnh còn lại là tranh. Để trống thì tính theo độ dài video. Hết lượt giữa chừng thì cảnh thiếu dùng tranh.";
       function jobSettingsHtml(kind, project, parts) {
         const pid = project.id;
         const aff = kind === "affiliate";
@@ -15909,6 +16232,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           ...(aff ? [escapeHtml(cc.character) + (cc.outfit ? ` (${escapeHtml(cc.outfit)})` : "")] : []),
           ...Object.entries(who).map(([name, list]) => `${list.join(", ")}: <b>${escapeHtml(name)}</b>`),
           `Duyệt: ${approve.length ? approve.join(", ") : "không phần nào"}`,
+          ...(!aff && Number.isInteger(parts.motionClips) ? [`<b>${parts.motionClips} clip</b>`] : []),
           ...(clipOn ? ["Chia clip nhỏ"] : []),
           ...(aff && !autoAssembleFromParts(parts) ? ["Không tự giao ghép"] : []),
         ].join(" · ");
@@ -15922,12 +16246,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const cell = (label, control, right = "", hint = "") => `<div title="${escapeHtml(hint)}"><div class="lb"><span>${label}</span>${right}</div>${control}</div>`;
         const base = cell("📐 Tỉ lệ", `<select data-chot-aspect="${pid}">${["9:16", "16:9", "1:1"].map((a) => `<option value="${a}" ${a === aspect ? "selected" : ""}>${a}${a === "9:16" ? " dọc" : a === "16:9" ? " ngang" : " vuông"}</option>`).join("")}</select>`)
           + cell("⏱ Độ dài", `<select data-chot-duration="${pid}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select>`);
+        const clips = aff ? "" : cell("🎞️ Số clip", `<input type="number" min="0" max="100" step="1" data-motion-clips="${pid}" value="${parts.motionClips ?? ""}" placeholder="Tự tính" />`, "", MOTION_CLIPS_TIP);
         const work = defs.map((def) => cell(SHORT_PART_LABEL[def.key] || def.label,
           `<select data-wc-key="${def.key}">${def.options.map(([v, l]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`,
           `<label class="ck" title="Agent nộp xong phần này thì chờ bạn duyệt rồi mới làm tiếp"><input type="checkbox" data-ap-key="${def.key}" ${approval[def.key] ? "checked" : ""} />Duyệt</label>`, PART_HINT[def.key] || "")).join("");
         const character = aff ? cell("👤 Nhân vật", `<input data-char-name="${pid}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" />`, "", "Mặt, tóc, dáng cố định theo ảnh tham chiếu; chỉ trang phục thay đổi")
           + cell("👗 Trang phục", `<input data-char-outfit="${pid}" value="${escapeHtml(cc.outfit)}" placeholder="Trống = tự chọn hợp sản phẩm" />`) : "";
-        const grids = aff ? `<div class="job-set-grid">${base}${character}</div><div class="job-set-grid">${work}</div>` : `<div class="job-set-grid">${base}${work}</div>`;
+        const grids = aff ? `<div class="job-set-grid">${base}${character}</div><div class="job-set-grid">${work}</div>` : `<div class="job-set-grid">${base}${clips}${work}</div>`;
         const checks = aff ? `<label class="ck" title="Duyệt khung hình trước, rồi duyệt từng clip 7–8 giây, app tự ghép theo voice"><input type="checkbox" data-clip-toggle="${pid}" ${clipOn ? "checked" : ""} />🎞️ Chia clip nhỏ, duyệt từng clip</label>
               <label class="ck" title="Exe tạo voice xong thì server giao Muse ghép voice + video ngay"><input type="checkbox" data-auto-assemble="${pid}" ${autoAssembleFromParts(parts) ? "checked" : ""} />🎬 Voice xong thì tự giao Muse ghép</label>` : "";
         return `<div class="job-set" data-job-set="${pid}">
@@ -15947,6 +16272,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           workConfig: readWorkConfigFrom(form, "data-wc-key", kind),
           approvalConfig: readApprovalFrom(form, "data-ap-key"),
           ...readChotFrom(box, pid),
+          ...(kind === "affiliate" ? {} : { motionClips: box.querySelector(`[data-motion-clips="${pid}"]`)?.value ?? "" }),
           ...(kind === "affiliate" ? {
             characterConfig: readCharacterConfigFrom(box, pid),
             autoAssemble: readAutoAssembleFrom(box, pid),
@@ -15993,8 +16319,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (isAgentValue(selected) && !rows.some(([v]) => v === selected)) rows.push([selected, `⚠️ ${agentName(selected)}${agentIsOn(selected) ? "" : " (đang tắt)"}`]);
         return rows.map(([v, l]) => `<option value="${escapeHtml(v)}" ${v === selected ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
       }
-      async function loadAgents() {
-        const d = await api("/api/agents");
+      async function loadAgents(seenOnly = false) {
+        const d = await api(`/api/agents${seenOnly ? "?seen=1" : ""}`);
         state.agents = d.agents || [];
         state.agentsBlocked = d.blocked || null; state.agentsSeenKnown = d.seenKnown;
         const musePill = $("#museSeenPill");
@@ -16036,18 +16362,22 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!box) return;
         box.innerHTML = activeAgents().map((a) => {
           const [seen, color] = agentSeenText(a.lastSeenAt, state.agentsSeenKnown);
-          const reveal = agentReveal && agentReveal.id === a.id ? `<div class="field-stack" style="margin-top:10px;gap:8px;">
-              <div><label>Token (chỉ hiện lần này)</label><div style="display:flex;gap:8px;"><input readonly value="${escapeHtml(agentReveal.token)}" style="flex:1;min-width:0;font-family:monospace;" /><button class="btn primary" type="button" data-agent-copy="token">Copy</button></div><p class="tiny" style="margin-top:4px;">Dán vào kho bảo mật của agent, không dán vào chat.</p></div>
+          const open = agentReveal && agentReveal.id === a.id;
+          const token = !open ? "" : agentReveal.token
+            ? `<div style="display:flex;gap:8px;"><input type="${agentReveal.show ? "text" : "password"}" readonly autocomplete="off" value="${escapeHtml(agentReveal.token)}" style="flex:1;min-width:0;font-family:monospace;" /><button class="btn" type="button" data-agent-eye>${agentReveal.show ? "Ẩn" : "Hiện"}</button><button class="btn primary" type="button" data-agent-copy="token">Copy</button></div><p class="tiny" style="margin-top:4px;">Dán vào kho bảo mật của agent, không dán vào chat. Token chỉ lưu trên máy này.</p>`
+            : `<p class="tiny">Máy này không giữ token của agent (tạo từ bản cũ hoặc ở máy khác). Agent vẫn chạy bình thường. Muốn xem được thì bấm Tạo lại token rồi dán token mới cho agent.</p>`;
+          const reveal = open ? `<div class="field-stack" style="margin-top:10px;gap:8px;">
+              <div><label>Token</label>${token}</div>
               <div><label>Lời dặn kết nối — gửi nguyên văn cho agent</label><textarea readonly rows="8" style="width:100%;font-size:12px;">${escapeHtml(agentReveal.guide)}</textarea><button class="btn" type="button" data-agent-copy="guide" style="margin-top:6px;">Copy lời dặn</button></div></div>` : "";
           return `<div style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;margin-top:8px;">
-              <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;"><span><strong>${escapeHtml(a.name)}</strong> <span class="pill" style="background:${color};color:#fff;">${seen}</span> <span class="tiny" style="font-family:monospace;">${escapeHtml(a.hint)}••••</span></span>
+              <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;"><span data-agent-open="${a.id}" role="button" tabindex="0" aria-expanded="${open ? "true" : "false"}" title="Bấm để mở hoặc đóng" style="cursor:pointer;flex:1;min-width:0;"><span style="display:inline-block;width:14px;">${open ? "▾" : "▸"}</span><strong>${escapeHtml(a.name)}</strong> <span class="pill" data-agent-seen="${a.id}" style="background:${color};color:#fff;">${seen}</span> <span class="tiny" style="font-family:monospace;">${escapeHtml(a.hint)}••••</span></span>
               <span style="display:flex;gap:8px;"><button class="btn" type="button" data-agent-token="${a.id}">Tạo lại token</button><button class="btn" type="button" data-agent-remove="${a.id}" style="color:#dc2626;">Xóa</button></span></div>${reveal}</div>`;
         }).join("") + (state.agentsBlocked && activeAgents().length ? `<p class="tiny" style="margin-top:8px;color:#f59e0b;">⚠️ ${escapeHtml(state.agentsBlocked)}</p>` : "");
         const run = async (btn, url, method, body, done) => {
           btn.disabled = true;
           try {
             const d = await api(url, { method, body: body ? JSON.stringify(body) : undefined });
-            agentReveal = d.token ? { id: d.created.id, token: d.token, guide: d.guide } : null;
+            agentReveal = d.token ? { id: d.created.id, token: d.token, guide: d.guide, show: true } : null;
             await loadAgents();
             renderAgentList();
             toast(done);
@@ -16055,6 +16385,20 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           } catch (err) { showError(err); return false; } finally { btn.disabled = false; }
         };
         renderAgentList.run = run;
+        box.querySelectorAll("[data-agent-open]").forEach((head) => {
+          const id = head.dataset.agentOpen;
+          const flip = async () => {
+            if (agentReveal?.id === id) { agentReveal = null; renderAgentList(); return; }
+            try {
+              const d = await api(`/api/agents/${id}/token`);
+              agentReveal = { id, token: d.token || "", guide: d.guide || "" };
+              renderAgentList();
+            } catch (err) { showError(err); }
+          };
+          head.addEventListener("click", flip);
+          head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+        });
+        box.querySelector("[data-agent-eye]")?.addEventListener("click", () => { agentReveal.show = !agentReveal.show; renderAgentList(); });
         box.querySelectorAll("[data-agent-token]").forEach((btn) => btn.addEventListener("click", () => {
           if (confirm(`Tạo lại token cho ${agentName("agent:" + btn.dataset.agentToken)}? Token cũ hết hiệu lực trong vài giây.`)) run(btn, `/api/agents/${btn.dataset.agentToken}/token`, "POST", null, "Đã tạo token mới.");
         }));
@@ -16067,9 +16411,19 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           toast("Đã copy.");
         }));
       }
+      /** Cài đặt đang mở thì tự hỏi lại ai đang kết nối; chỉ đổi nhãn, không vẽ lại ô đang mở. */
+      async function refreshAgentSeen() {
+        if (document.hidden || !$("#settingsModal").classList.contains("show")) return;
+        await loadAgents(true);
+        activeAgents().forEach((a) => {
+          const pill = document.querySelector(`[data-agent-seen="${a.id}"]`);
+          if (pill) [pill.textContent, pill.style.background] = agentSeenText(a.lastSeenAt, state.agentsSeenKnown);
+        });
+      }
       function bindAgentSettings() {
         agentReveal = null;
         loadAgents().then(renderAgentList).catch(() => {});
+        if (!bindAgentSettings.timer) bindAgentSettings.timer = setInterval(() => refreshAgentSeen().catch(() => {}), 20000);
         const add = $("#agentAddButton");
         if (!add || add.dataset.bound) return;
         add.dataset.bound = "1";
@@ -16664,6 +17018,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           const input = $(`[data-channel-link="${channelPlatform}"]`);
           if (!input || !$("#settingsModal").classList.contains("show")) return;
           clearInterval(wait);
+          showSettingsGroup("channels");
           input.scrollIntoView({ block: "center" });
           input.focus();
         }, 100);
@@ -17225,6 +17580,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
               <button class="btn ${state.activeProjectId === project.id ? "" : "primary"}" type="button" data-apply-project="${project.id}" ${state.activeProjectId === project.id ? "disabled style=\"opacity:.55;\"" : ""}>${state.activeProjectId === project.id ? "✓ Đang áp dụng" : "✓ Áp dụng dự án này"}</button>
               <button class="btn" type="button" data-open-voice="${project.id}">🎙️ Tạo voice</button>
               <button class="btn" type="button" data-open-project="${project.id}">Mở trong Edit</button>
+              <button class="btn" type="button" data-chat-project="${project.id}" data-agent="${escapeHtml(Object.values(workConfigFromParts(parts, kind)).find(isAgentValue) || "Muse")}" title="Mở đoạn chat riêng của dự án này">💬 Chat</button>
               <button class="btn notif-del" type="button" data-delete-project="${project.id}">Xóa</button>
             </span></div>
             <div class="panel-body field-stack">
@@ -17380,6 +17736,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           selectProject(found, { skipPageSwitch: true });
           toast(`Đã áp dụng dự án "${found.title || ""}" — tạo voice / edit / xuất video sẽ dùng dự án này.`);
           await loadProductionProjects();
+        }));
+        box.querySelectorAll("[data-chat-project]").forEach((btn) => btn.addEventListener("click", () => {
+          btn.disabled = true;
+          window.chatAiOpenProject(btn.dataset.chatProject, btn.dataset.agent).catch(showError).finally(() => { btn.disabled = false; });
         }));
         box.querySelectorAll("[data-open-project]").forEach((btn) => btn.addEventListener("click", () => {
           const found = (state.projects || []).find((p) => p.id === btn.dataset.openProject);
@@ -17713,8 +18073,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (milestones.length < 2) {
           return `<span class="tiny">${win.label} — chưa đủ 2 mốc số liệu trong kỳ này để vẽ xu hướng. Chọn kỳ dài hơn hoặc bấm Reload data ở Quản lý kênh để ghi thêm mốc.</span>`;
         }
-        const labelEvery = milestones.length <= 14 ? 1 : (milestones.length <= 22 ? 2 : 3);
-        const W = 640, H = 74, padT = 28, padB = 6, padL = 8, padR = 10;
+        const W = 640, H = 74, padT = 24, padB = 6, padL = 8, padR = 10;
         const X = (i) => padL + (W - padL - padR) * i / Math.max(1, milestones.length - 1);
         const metrics = [
           { label: "Follow", field: "followers", color: "#7c3aed" },
@@ -17739,19 +18098,14 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">`
             + `<polygon points="${padL},${H - padB} ${pts} ${W - padR},${H - padB}" fill="${m.color}" opacity="0.12"/>`
             + `<polyline points="${pts}" fill="none" stroke="${m.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
+          // Chỉ ghi số đầu và số cuối; từng ngày thì rê chuột để khỏi đè chữ lên nhau.
+          const step = (W - padL - padR) / Math.max(1, fill.length - 1);
           fill.forEach((v, i) => {
-            const show = i % labelEvery === 0 || i === fill.length - 1;
-            svg += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${show ? 3 : 2}" fill="${m.color}" opacity="${show ? 1 : 0.55}"/>`;
-            if (show) {
-              const anchor = i === 0 ? "start" : (i === fill.length - 1 ? "end" : "middle");
-              svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 13).toFixed(1)}" font-size="11" font-weight="700" fill="${m.color}" text-anchor="${anchor}">${fmtShortNum(v)}</text>`;
-              if (i > 0 && fill[i - 1]) {
-                const d = v - fill[i - 1];
-                const pct = d / fill[i - 1] * 100;
-                const dTxt = (d >= 0 ? "+" : "-") + (Math.abs(d) < 10000 ? fmtNum(Math.abs(d)) : fmtShortNum(Math.abs(d)));
-                svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 3).toFixed(1)}" font-size="9.5" fill="${pct >= 0 ? "#16a34a" : "#dc2626"}" text-anchor="${anchor}">${dTxt} (${fmtDeltaPct(pct)})</text>`;
-              }
-            }
+            const edge = i === 0 || i === fill.length - 1;
+            const d = i ? v - fill[i - 1] : 0;
+            const tip = `${fmtDay(milestones[i].created_at, true)}: ${fmtNum(v)}${i && fill[i - 1] ? ` (${d >= 0 ? "+" : "-"}${fmtNum(Math.abs(d))}, ${fmtDeltaPct(d / fill[i - 1] * 100)})` : ""}`;
+            if (edge) svg += `<text x="${X(i).toFixed(1)}" y="${(Y(v) - 9).toFixed(1)}" font-size="15" font-weight="700" fill="${m.color}" text-anchor="${i ? "end" : "start"}">${fmtShortNum(v)}</text>`;
+            svg += `<g class="ops-point"><circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${edge ? 4 : 2.6}" fill="${m.color}"/><rect x="${(X(i) - step / 2).toFixed(1)}" y="0" width="${step.toFixed(1)}" height="${H}" fill="transparent"/><title>${tip}</title></g>`;
           });
           svg += "</svg>";
           const first = fill[0], last = fill[fill.length - 1];
@@ -17768,18 +18122,17 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // nay) thì dd/mm/yy cho khỏi nhầm.
         const years = new Set(milestones.map((ms) => new Date(t(ms)).getFullYear()));
         const withYear = years.size > 1 || !years.has(new Date().getFullYear());
+        const marks = Math.min(5, milestones.length); // nhiều nhất 5 ngày, cách đều
+        const shown = new Set(Array.from({ length: marks }, (_, k) => Math.round(k * (milestones.length - 1) / (marks - 1))));
         const axis = milestones.map((ms, i) => {
-          const show = i % labelEvery === 0 || i === milestones.length - 1;
-          if (!show) return "";
+          if (!shown.has(i)) return "";
           const left = X(i) / W * 100;
           const tf = i === 0 ? "translateX(0)" : (i === milestones.length - 1 ? "translateX(-100%)" : "translateX(-50%)");
           return `<span style="position:absolute;left:${left.toFixed(1)}%;transform:${tf};white-space:nowrap;">${fmtDay(ms.created_at, withYear)}</span>`;
         }).join("");
-        // Chữ ngày dưới mốc: to dễ đọc khi ít mốc, tự nhỏ dần khi mốc dày.
-        const axisFont = milestones.length <= 14 ? 12.5 : (milestones.length <= 22 ? 11.5 : 10.5);
         return `<span class="tiny" style="font-weight:700;">${win.label} · ${milestones.length} mốc</span>`
           + rows
-          + `<div class="ops-chart-axis" style="position:relative;height:18px;margin-left:116px;opacity:.7;font-size:${axisFont}px;">${axis}</div>`;
+          + `<div class="ops-chart-axis" style="position:relative;height:18px;margin-left:116px;opacity:.7;font-size:12px;">${axis}</div>`;
       }
       function fmtDay(iso, withYear) {
         try {
@@ -17900,9 +18253,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!d) { box.innerHTML = '<div class="empty">Chưa tải được số vận hành.</div>'; if (summary) summary.innerHTML = ""; return; }
         const computedEl = $("#opsComputedAt");
         if (computedEl) {
-          computedEl.textContent = d.computedAt
-            ? `Số liệu tính lúc ${new Date(d.computedAt).toLocaleTimeString("vi-VN")}${d.cached ? " · bản lưu sẵn trong database, tự cập nhật thêm khi có dữ liệu mới" : ""}`
-            : "";
+          computedEl.textContent = d.computedAt ? `Số liệu tính lúc ${new Date(d.computedAt).toLocaleTimeString("vi-VN")}` : "";
         }
         try { const sd = await api("/api/channels/snapshots"); snaps = sd.snapshots || []; } catch { snaps = null; }
 
@@ -18349,6 +18700,20 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         }).catch(showError);
       });
 
+      /** True when the export page was opened from Edit for the project picked there. */
+      function exportsTimeline() {
+        const id = $("#exportProjectSelect")?.value || state.activeProjectId;
+        return Boolean(id) && state.exportFromTimeline === id;
+      }
+      const exportQuality = () => document.querySelector("#exportQuality .active")?.textContent || "1080p";
+      async function startTimelineRender(projectId) {
+        const data = await api(`/api/projects/${projectId}/timeline/render`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quality: exportQuality() }) });
+        state.activeJobId = data.job.id;
+        setJob(data.project, data.job);
+        toast("Đã bắt đầu xuất video từ bản Edit.");
+        registerActiveJob(projectId, data.job);
+      }
+
       // Straight-line "kịch bản -> MP4" path, shared by the script page's
       // "🎬 Xuất video (MP4)" button and the Export page's "Xuất video" button
       // — both just trigger a real render job and jump to the export/progress
@@ -18378,7 +18743,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const data = await api(`/api/projects/${projectId}/render`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ folderName: options.folderName || "", burnSubtitles: options.burnSubtitles !== false }),
+          body: JSON.stringify({ folderName: options.folderName || "", burnSubtitles: options.burnSubtitles !== false, quality: options.quality }),
         });
         state.activeJobId = data.job.id;
         setJob(data.project, data.job);
@@ -18760,13 +19125,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!(state.timelineClips || []).length) return toast("Timeline chưa có clip nào để render.");
         $("#renderTimelineButton").disabled = true;
         try {
+          // Only opens the export page; the render starts with "Xuất video" there.
           await flushInspectorDraft();
-          const data = await api(`/api/projects/${state.activeProjectId}/timeline/render`, { method: "POST" });
-          state.activeJobId = data.job.id;
-          setJob(data.project, data.job);
+          state.exportFromTimeline = state.activeProjectId;
+          if ($("#exportProjectSelect")) $("#exportProjectSelect").value = state.activeProjectId;
+          syncExportTransition();
           switchPage("export");
-          toast("Đã bắt đầu render video thật từ Timeline.");
-          registerActiveJob(state.activeProjectId, data.job);
+          toast("Chọn xong thì bấm Xuất video để bắt đầu.");
         } catch (error) {
           showError(error);
         } finally {
@@ -19184,7 +19549,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       });
       $$(".apply-animation-btn").forEach((button) => button.addEventListener("click", async () => {
         const clip = selectedClip();
-        if (!clip) return toast("Hãy chọn 1 clip trên Timeline (Edit V3) trước khi áp dụng animation.");
+        if (!clip) return toast("Hãy chọn 1 clip trên Timeline (màn Edit) trước khi áp dụng animation.");
         await updateClipRemote(clip.id, { animation: button.dataset.animation });
         toast(`Đã áp dụng animation "${button.textContent.trim()}" cho clip "${clip.label}".`);
       }));

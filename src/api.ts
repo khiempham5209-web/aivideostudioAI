@@ -113,6 +113,7 @@ import {
   getScene,
   getTrack,
   getLatestJobForProject,
+  getLatestVideoOfProject,
   cleanupStaleRenderJobs,
   getProject,
   getStats,
@@ -201,6 +202,8 @@ import {
   getAgent,
   listAgents,
   saveAgent,
+  saveAgentToken,
+  readAgentToken,
   touchAgent,
   type AgentRecord,
   createClaudeRequest as rawCreateClaudeRequest,
@@ -228,7 +231,7 @@ import { clearOrderUnpicked, clearPartNotices, notifyOrderUnpicked, orderUnpicke
 import { buildAgentOrder, storyLengthSec } from "./agent-order.js";
 import { FAILED, NEEDS_REVIEW, friendlyJobError, noticeBody, noticeTitle, PART_LABELS, partNotice } from "./notice-text.js";
 import { MAX_PRODUCT_PHOTOS, PRODUCT_PHOTO_ROLES, productPhotosOf, setPhotoRole, warehousePhotos } from "./product-photos.js";
-import { DEFAULT_STORY_RULES, checkSceneVisual, motionSceneTarget, sceneNumberOf, storyVisualState, type StoryVisualState } from "./story-visuals.js";
+import { DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, checkSceneVisual, clipSlotProblem, cleanMotionClips, storyClipTarget, sceneNumberOf, storyVisualState, type StoryVisualState } from "./story-visuals.js";
 
 /** The order in its fixed form, addressed to the agent it is for.
  *  payload.agentId names the only agent that may see it; none = Muse. */
@@ -1599,7 +1602,7 @@ async function handleChatListThreads(req: IncomingMessage, res: ServerResponse) 
   }
   try {
     const rows = await supabaseFetch("chat_threads?select=id,title,source,created_at,updated_at&order=updated_at.desc");
-    sendJson(res, 200, { connected: true, threads: Array.isArray(rows) ? rows : [] });
+    sendJson(res, 200, { connected: true, threads: (Array.isArray(rows) ? rows as ThreadRow[] : []).map(threadView) });
   } catch {
     chatUpstreamError(res);
   }
@@ -1612,12 +1615,15 @@ async function handleChatCreateThread(req: IncomingMessage, res: ServerResponse)
     sendJson(res, 503, { connected: false, error: "Cầu nối chat chưa được cấu hình trên máy chủ." });
     return;
   }
-  const body = (await readJsonBody(req).catch(() => ({}))) as { title?: unknown; source?: unknown };
-  const source = typeof body.source === "string" && body.source.trim() ? body.source.trim().slice(0, 40) : "claude_code";
+  const body = (await readJsonBody(req).catch(() => ({}))) as { title?: unknown; source?: unknown; projectId?: unknown };
+  const source = typeof body.source === "string" && body.source.trim() ? body.source.trim().split("#")[0].slice(0, 40) : "claude_code";
   const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : CHAT_DEFAULT_THREAD_TITLE;
   const unusable = assertAgentUsable(user.email, isOtherAgent(source) ? source : "Muse") ?? (isOtherAgent(source) ? newOrdersBlocked() : null);
   if (unusable) { sendJson(res, 409, { error: unusable }); return; }
+  const project = typeof body.projectId === "string" ? getUserProject(user.email, body.projectId) : undefined;
+  if (body.projectId && !project) { sendJson(res, 404, { error: "Không tìm thấy dự án." }); return; }
   try {
+    if (project) { sendJson(res, 200, { thread: threadView(await projectThread(project, threadAgent(source))) }); return; }
     const rows = await supabaseFetch("chat_threads", { method: "POST", body: { title, source }, prefer: "return=representation" });
     const thread = Array.isArray(rows) ? rows[0] : rows;
     if (!thread) throw new Error("Empty create-thread response");
@@ -1673,7 +1679,7 @@ async function handleChatPostMessage(req: IncomingMessage, res: ServerResponse) 
   }
   try {
     const source = await chatThreadSource(threadId);
-    const unusable = assertAgentUsable(user.email, isOtherAgent(source) ? source : "Muse");
+    const unusable = assertAgentUsable(user.email, threadAgent(source));
     if (unusable) { sendJson(res, 409, { error: unusable }); return; }
     const userRows = await supabaseFetch("chat_messages", {
       method: "POST",
@@ -1747,7 +1753,7 @@ async function handleChatRenameThread(req: IncomingMessage, res: ServerResponse)
       sendJson(res, 404, { error: "Không tìm thấy đoạn chat." });
       return;
     }
-    sendJson(res, 200, { thread });
+    sendJson(res, 200, { thread: threadView(thread as ThreadRow) });
   } catch {
     chatUpstreamError(res);
   }
@@ -1999,7 +2005,82 @@ async function markChatRead(caller: string, messages: Array<Record<string, unkno
 
 /* A chat thread belongs to one agent, named by its source column:
  * "agent:<id>", anything else = Muse. */
-const threadIsFor = (source: unknown, caller: string) => (isOtherAgent(source) ? source : "Muse") === caller;
+const threadAgent = (source: unknown) => { const who = String(source ?? "").split("#")[0]; return isOtherAgent(who) ? who : "Muse"; };
+const threadIsFor = (source: unknown, caller: string) => threadAgent(source) === caller;
+/* A project's own chat carries the project in the same column:
+ * "claude_code#proj_…", "agent:<id>#proj_…". No "#" = a general chat. */
+const threadProjectId = (source: unknown) => /#(proj_\w+)$/.exec(String(source ?? ""))?.[1] ?? null;
+type ThreadRow = Record<string, unknown>;
+function projectChatTitle(project: ProjectRecord): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(project.created_at)).map((x) => [x.type, x.value]));
+  const at = `${p.day}/${p.month} ${p.hour}:${p.minute}`;
+  return `${(project.title || project.topic || "Dự án").slice(0, 90)} · ${at}`;
+}
+/** A thread row as the page and the agents see it. */
+function threadView(t: ThreadRow): ThreadRow {
+  const projectId = threadProjectId(t.source), project = projectId ? getProject(projectId) : undefined;
+  return {
+    ...t, source: String(t.source ?? "").split("#")[0], project_id: projectId,
+    ...(project ? { project_title: project.title || project.topic || "Dự án", project_created_at: project.created_at, auto_title: t.title === projectChatTitle(project) } : {}),
+  };
+}
+const openingThreads = new Map<string, Promise<ThreadRow>>();
+/** Finds the chat or makes it; two callers at once get the same one. */
+function openThread(key: string, find: () => Promise<ThreadRow | undefined>, make: { title: string; source: string }): Promise<ThreadRow> {
+  const busy = openingThreads.get(key);
+  if (busy) return busy;
+  const work = (async () => {
+    const found = await find();
+    if (found) return found;
+    const rows = await supabaseFetch("chat_threads", { method: "POST", body: make, prefer: "return=representation" });
+    const row = (Array.isArray(rows) ? rows[0] : rows) as ThreadRow | undefined;
+    if (!row) throw new Error("Empty create-thread response");
+    return row;
+  })().finally(() => openingThreads.delete(key));
+  openingThreads.set(key, work);
+  return work;
+}
+const sourceOfAgent = (agent: string) => agent === "Muse" ? "claude_code" : agent;
+function projectThread(project: ProjectRecord, agent: string): Promise<ThreadRow> {
+  const source = `${sourceOfAgent(agent)}#${project.id}`;
+  return openThread(source, async () => {
+    const rows = await supabaseFetch(`chat_threads?select=id,title,source,created_at,updated_at&source=eq.${encodeURIComponent(source)}&order=created_at.asc&limit=1`);
+    return Array.isArray(rows) ? rows[0] as ThreadRow | undefined : undefined;
+  }, { title: projectChatTitle(project), source });
+}
+function generalThread(agent: string): Promise<ThreadRow> {
+  return openThread(`${agent}#chung`, async () => {
+    const rows = await supabaseFetch("chat_threads?select=id,title,source,created_at,updated_at&order=updated_at.desc");
+    return (Array.isArray(rows) ? rows as ThreadRow[] : []).find((t) => threadIsFor(t.source, agent) && !threadProjectId(t.source) && /^\s*(chat chung|check giao việc)\s*$/i.test(String(t.title ?? "")));
+  }, { title: "Chat chung", source: sourceOfAgent(agent) });
+}
+/** Where an agent's message belongs: { projectId } → that project's chat,
+ *  { general } → the general chat, else the thread it named. Sends the
+ *  refusal itself (null). askedIn = the general chat the owner asked in. */
+async function agentThread(req: IncomingMessage, res: ServerResponse, want: { threadId: string; projectId: string; general: boolean }): Promise<{ id: string; title: string; askedIn: string } | null> {
+  const agent = callerOf(req);
+  if (want.threadId && !(await callerOwnsThread(req, res, want.threadId))) return null;
+  if (want.projectId) {
+    const project = getProject(want.projectId);
+    if (!project) { sendJson(res, 404, { error: "Không có dự án này. Kiểm tra lại projectId." }); return null; }
+    const refused = callerBlocked(req, project);
+    if (refused) { sendJson(res, 403, { error: refused }); return null; }
+    const from = want.threadId ? threadProjectId(await chatThreadSource(want.threadId)) : null;
+    if (from && from !== project.id) { sendJson(res, 409, { error: `Đoạn chat này là của dự án "${getProject(from)?.title ?? from}", không phải "${project.title ?? project.id}". Kiểm tra lại projectId.` }); return null; }
+    const thread = await projectThread(project, agent);
+    return { id: String(thread.id), title: project.title || project.topic || "Dự án", askedIn: want.threadId && !from && want.threadId !== thread.id ? want.threadId : "" };
+  }
+  if (want.general) { const thread = await generalThread(agent); return { id: String(thread.id), title: String(thread.title ?? ""), askedIn: "" }; }
+  return { id: want.threadId, title: "", askedIn: "" };
+}
+const CHAT_RULES = [
+  "Mỗi dự án có một đoạn chat riêng, app tự mở và tự đặt tên. Nói về dự án nào thì gửi kèm projectId của dự án đó: POST /api/bridge/reply { \"projectId\": \"...\", \"content\": \"...\" }.",
+  "Tin của chủ có project_id: chỉ nói về đúng dự án đó. Tin ở chat chung mà hỏi về một dự án: trả lời với cả threadId của tin và projectId, app đưa câu trả lời vào chat dự án và báo lại ở chat chung.",
+  "Chat chung chỉ để báo tình hình nhiều việc, tốc độ xử lý, lỗi kết nối: { \"general\": true, \"content\": \"...\" }.",
+  "Gửi file: POST /api/bridge/chat-file?projectId=<id>&fileName=<tên>&note=<ghi chú>, body là file.",
+  "Trả lời một tin: kèm \"replyTo\": \"<id tin>\". App báo 409 nếu một phiên khác của bạn đã trả lời tin đó, khi ấy không gửi lại.",
+];
+const answeredChat = new Map<string, number>();
 async function chatThreadSource(threadId: string): Promise<unknown> {
   const rows = await supabaseFetch(`chat_threads?select=source&id=eq.${encodeURIComponent(threadId)}`);
   return Array.isArray(rows) && rows[0] ? (rows[0] as { source?: unknown }).source ?? null : undefined;
@@ -2087,9 +2168,12 @@ async function handleBridgeInbox(req: IncomingMessage, res: ServerResponse) {
       const threads = new Map(
         ((Array.isArray(threadRows) ? threadRows : []) as Array<Record<string, unknown>>).map((t) => [String(t.id), t]),
       );
-      for (const m of messages) m.thread_title = threads.get(String(m.thread_id))?.title ?? null;
+      for (const m of messages) {
+        const t = threads.get(String(m.thread_id)), view = t ? threadView(t) : {};
+        m.thread_title = view.title ?? null; m.project_id = view.project_id ?? null; m.project_title = view.project_title ?? null;
+      }
       const own = messages.filter((m) => threadIsFor(threads.get(String(m.thread_id))?.source, callerOf(req)));
-      sendJson(res, 200, { messages: await withAgentFiles(own, sanitizeFileName) });
+      sendJson(res, 200, { messages: await withAgentFiles(own, sanitizeFileName), ...(own.length ? { chatRules: CHAT_RULES } : {}) });
       await markChatRead(callerOf(req), own);
       return;
     }
@@ -2107,7 +2191,7 @@ async function handleBridgeThreads(req: IncomingMessage, res: ServerResponse) {
   }
   try {
     const rows = await supabaseFetch("chat_threads?select=id,title,source,created_at,updated_at&order=updated_at.desc");
-    sendJson(res, 200, { threads: (Array.isArray(rows) ? rows as Array<Record<string, unknown>> : []).filter((t) => threadIsFor(t.source, callerOf(req))) });
+    sendJson(res, 200, { threads: (Array.isArray(rows) ? rows as Array<Record<string, unknown>> : []).filter((t) => threadIsFor(t.source, callerOf(req))).map(threadView) });
   } catch {
     chatUpstreamError(res);
   }
@@ -2146,15 +2230,23 @@ async function handleBridgeReply(req: IncomingMessage, res: ServerResponse) {
     chatUpstreamError(res);
     return;
   }
-  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; content?: unknown };
-  const threadId = typeof body.threadId === "string" ? body.threadId : "";
+  const body = (await readJsonBody(req).catch(() => ({}))) as { threadId?: unknown; projectId?: unknown; general?: unknown; replyTo?: unknown; content?: unknown };
+  const want = { threadId: typeof body.threadId === "string" ? body.threadId : "", projectId: typeof body.projectId === "string" ? body.projectId : "", general: body.general === true };
   const content = typeof body.content === "string" ? body.content.trim().slice(0, 20000) : "";
-  if (!threadId || !content) {
-    sendJson(res, 400, { error: "threadId and non-empty content are required" });
+  if ((!want.threadId && !want.projectId && !want.general) || !content) {
+    sendJson(res, 400, { error: "Cần content và một trong: projectId, general: true, threadId." });
     return;
   }
+  // Two sessions of the same agent may both pick a message up: one answer only.
+  const answered = typeof body.replyTo === "string" && body.replyTo ? `${callerOf(req)}|${body.replyTo}` : "";
+  if (answered && answeredChat.has(answered)) { sendJson(res, 409, { error: "Tin này đã được trả lời rồi. Không gửi trùng." }); return; }
+  if (answered) answeredChat.set(answered, Date.now());
+  if (answeredChat.size > 500) for (const [key, at] of answeredChat) if (Date.now() - at > 86_400_000) answeredChat.delete(key);
+  let sent = false;
   try {
-    if (!(await callerOwnsThread(req, res, threadId))) return;
+    const target = await agentThread(req, res, want);
+    if (!target) return;
+    const threadId = target.id;
     const rows = await supabaseFetch("chat_messages", {
       method: "POST",
       body: { thread_id: threadId, role: "assistant", content },
@@ -2166,12 +2258,16 @@ async function handleBridgeReply(req: IncomingMessage, res: ServerResponse) {
     });
     const message = Array.isArray(rows) ? rows[0] : rows;
     if (!message) throw new Error("Empty bridge-reply response");
+    sent = true;
+    if (target.askedIn) await supabaseFetch("chat_messages", { method: "POST", body: { thread_id: target.askedIn, role: "assistant", content: `Đã trả lời trong chat dự án "${target.title}".` } }).catch(() => {});
     // Wake open pages (web + exe via push channel) so the Chat AI
     // unread badge updates and the ding can sound right away.
     emitDesktopDataChanged();
     sendJson(res, 201, { message });
   } catch {
     chatUpstreamError(res);
+  } finally {
+    if (answered && !sent) answeredChat.delete(answered);
   }
 }
 
@@ -2966,7 +3062,13 @@ function jobResponse(projectId: string, jobId: string) {
   };
 }
 
-function startRenderJob(projectId: string, jobId: string, folderName?: string, burnSubtitles = false) {
+/** Short side of the finished video: what the page asked for, else the owner's
+ *  default in Settings. Only 720p and 1080p exist. */
+function exportShortSide(ownerEmail: string, asked?: unknown): number {
+  return (asked === "720p" || asked === "1080p" ? asked : getUserSettings(ownerEmail).default_quality) === "720p" ? 720 : 1080;
+}
+
+function startRenderJob(projectId: string, jobId: string, folderName?: string, burnSubtitles = false, quality?: unknown) {
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3053,6 +3155,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         transition: isStory ? storyTransition(renderParts.sceneTransition) : cleanTransition(renderParts.sceneTransition),
         backgroundAudioPath,
         burnSubtitles: burnSubtitles && subtitleMode !== "none",
+        shortSide: exportShortSide(project.owner_email, quality),
         translate: translatorFor(project, subtitleMode),
         onProgress: (step, progress) => {
           lastProgressAt = Date.now();
@@ -3323,7 +3426,7 @@ async function layStoryOnTimeline(res: ServerResponse, project: ProjectRecord, r
   sendJson(res, 200, { ok: true, clips: count, scenes: scenes.length, missing });
 }
 
-function startTimelineRenderJob(projectId: string, jobId: string) {
+function startTimelineRenderJob(projectId: string, jobId: string, quality?: unknown) {
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3359,6 +3462,7 @@ function startTimelineRenderJob(projectId: string, jobId: string) {
           updateRenderJob(jobId, { current_step: step, progress: Math.min(89, progress) });
         },
         (() => { const mode = cleanSubtitleMode(readProjectParts(project).subtitleMode); return { mode: secondLang(mode) ? "both" as const : mode as "none" | "vi", translate: translatorFor(project, mode) }; })(),
+        exportShortSide(project.owner_email, quality),
       );
       if (isCancelled()) return;
 
@@ -4494,6 +4598,8 @@ async function handleCreateProject(req: IncomingMessage, res: ServerResponse) {
     updateProject(project.id, { title: body.projectName.trim() });
     project.title = body.projectName.trim();
   }
+  const motionClips = cleanMotionClips((body as { motionClips?: unknown }).motionClips);
+  if (mode === "content" && motionClips !== null) updateProjectParts(project.id, JSON.stringify({ ...readProjectParts(getProject(project.id) ?? project), motionClips }));
   if (body.workConfig && typeof body.workConfig === "object") {
     stampProjectWorkConfig(project.id, sanitizeWorkConfig(body.workConfig, mode));
   } else if (mode === "affiliate") {
@@ -4553,7 +4659,7 @@ async function handleStartProjectRender(req: IncomingMessage, res: ServerRespons
   const burnSubtitles = (body as { burnSubtitles?: unknown }).burnSubtitles === true;
   forgetAutoVideo(projectId);
   const job = createRenderJob(projectId);
-  startRenderJob(projectId, job.id, folderName, burnSubtitles);
+  startRenderJob(projectId, job.id, folderName, burnSubtitles, (body as { quality?: unknown }).quality);
   sendJson(res, 202, { ok: true, project, job });
 }
 
@@ -4985,7 +5091,7 @@ async function handleRedoProjectPart(req: IncomingMessage, res: ServerResponse, 
     },
   });
   const now = new Date().toISOString();
-  parts[part] = { ...prev, ...NO_PROGRESS, status: "doing", provider: worker, note: `Đã giao ${agentName(worker)} làm lại`, approvedAt: null, requestId: request.id, revisionRequestId: request.id, redoAt: now, updatedAt: request.created_at };
+  parts[part] = { ...prev, ...NO_PROGRESS, status: "doing", provider: worker, note: `Đã giao ${agentName(worker)} làm lại`, approvedAt: null, clipLimit: false, requestId: request.id, revisionRequestId: request.id, redoAt: now, updatedAt: request.created_at };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
   clearPartNotices(user.email, projectId, part);
   emitDesktopDataChanged();
@@ -6733,7 +6839,7 @@ async function handleDeleteNotifications(req: IncomingMessage, res: ServerRespon
       const request = listPendingClaudeRequests().find((r) => r.id === requestId && r.owner_email === user.email);
       if (request) updateClaudeRequestPayload(request.id, { ...(safeParseJson(request.payload_json) as object), noticeOff: who.join(":") });
     }
-    const fromPage = gone.filter((n) => n.dedupe_key && ["update_available", "update_installed", "sync_error"].includes(n.kind)).map((n) => n.dedupe_key!);
+    const fromPage = gone.filter((n) => n.dedupe_key && ["update_available", "update_installed", "sync_error", "app_error"].includes(n.kind)).map((n) => n.dedupe_key!);
     if (fromPage.length) {
       const key = `notice-gone:${user.email}`;
       const before = safeParseJson(await getSiteSetting(key) ?? "[]");
@@ -6791,6 +6897,7 @@ async function handleCreateClientNotification(req: IncomingMessage, res: ServerR
     update_available: { linkPage: "update" },
     update_installed: { linkPage: null },
     sync_error: { linkPage: "dashboard" },
+    app_error: { linkPage: "dashboard" },
   };
   if (!allowed[kind]) {
     sendJson(res, 400, { error: "Loại thông báo không hợp lệ" });
@@ -7348,7 +7455,7 @@ async function handleCreateClaudeRequest(req: IncomingMessage, res: ServerRespon
         for (const key of keys) {
           if (settled(key)) continue;
           parts[key] = {
-            ...((parts[key] as object) ?? {}), ...NO_PROGRESS, status: "doing", provider: job.worker, requestId: job.request.id, approvedAt: null,
+            ...((parts[key] as object) ?? {}), ...NO_PROGRESS, ...(key === "illustrations" ? { clipLimit: false } : {}), status: "doing", provider: job.worker, requestId: job.request.id, approvedAt: null,
             note: waits ? `Giao ${agentName(job.worker)}, chờ kịch bản xong` : `Đã giao ${agentName(job.worker)}, đang xử lý`, updatedAt: new Date().toISOString(),
           };
         }
@@ -7538,6 +7645,7 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
     const cm = body.clipMode as Record<string, unknown>;
     current.clipMode = { enabled: cm.enabled === true && project.mode === "affiliate", maker: cm.maker === "me" || isOtherAgent(cm.maker) ? cm.maker : "Muse", setting: typeof cm.setting === "string" ? cm.setting.trim().slice(0, 500) : "" };
   }
+  if (body.motionClips !== undefined) current.motionClips = cleanMotionClips(body.motionClips);
   if (typeof body.imageMotion === "string") current.imageMotion = cleanImageMotion(body.imageMotion);
   if (typeof body.subtitleMode === "string") current.subtitleMode = cleanSubtitleMode(body.subtitleMode);
   if (typeof body.sceneTransition === "string") current.sceneTransition = cleanTransition(body.sceneTransition);
@@ -8051,6 +8159,7 @@ function agentGuide(name: string): string {
     "CHAT VỚI CHỦ",
     "7. GET /api/bridge/inbox?since=<thời điểm ISO lần đọc trước> → tin nhắn mới của chủ gửi cho bạn (kèm thread_id).",
     "8. Trả lời: POST /api/bridge/reply { \"threadId\": \"...\", \"content\": \"...\" }. Cần đọc lại cả đoạn: GET /api/bridge/history?threadId=...",
+    ...CHAT_RULES.map((rule) => `   - ${rule}`),
     "   Tin có ảnh/file của chủ thì kèm files: [{ name, url, expiresAt }]. Tải bằng url (không cần token, hạn 24 giờ; hết hạn thì đọc lại history để lấy url mới). deleted: true = chủ đã xóa file.",
     "",
     "Không làm việc ngoài lệnh: chat chỉ để hỏi đáp, việc sản xuất chỉ nhận ở bước 3. Không làm được thì đóng lệnh failed và ghi rõ lý do.",
@@ -8068,15 +8177,23 @@ async function handleBridgeHello(req: IncomingMessage, res: ServerResponse) {
 async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?: string, action?: string) {
   const user = requireUser(req, res);
   if (!user) return;
-  await mergeBridgeTablesFromPostgres({ force: true, tables: ["agents"] }).catch(() => {});
+  // The open Settings box keeps asking who is connected: no need to wake the shared database.
+  const seenOnly = new URL(req.url ?? "", "http://localhost").searchParams.get("seen") === "1";
+  if (!seenOnly) await mergeBridgeTablesFromPostgres({ force: true, tables: ["agents"] }).catch(() => {});
   // Agents call the web server, so it knows best when each was last seen.
-  const seen = await agentsSeen(user.email, true);
+  const seen = await agentsSeen(user.email, !seenOnly);
   const view = (a: AgentRecord) => ({ value: `agent:${a.id}`, id: a.id, name: a.name, hint: a.token_hint, status: a.status, lastSeenAt: seen?.agents?.[a.id] ?? a.last_seen_at, createdAt: a.created_at });
   const list = () => ({ ok: true, serverUrl: PRODUCTION_BACKEND_URL, blocked: newOrdersBlocked(), museLastSeenAt: seen?.muse ?? museLastSeenAt, seenKnown: Boolean(seen), agents: listAgents(user.email).map(view) });
-  if (req.method === "GET") { sendJson(res, 200, list()); return; }
+  if (req.method === "GET" && !agentId) { sendJson(res, 200, list()); return; }
   const existing = agentId ? getAgent(agentId) : undefined;
   if (agentId && (!existing || existing.owner_email !== user.email || existing.status !== "active")) { sendJson(res, 404, { error: "Không tìm thấy agent này." }); return; }
+  if (req.method === "GET" && existing) {
+    const kept = readAgentToken(existing.id);
+    sendJson(res, 200, { ok: true, token: kept && hashToken(kept) === existing.token_hash ? kept : null, guide: agentGuide(existing.name) });
+    return;
+  }
   if (req.method === "DELETE" && existing) {
+    saveAgentToken(existing.id, "");
     for (const r of listPendingClaudeRequests()) {
       if ((safeParseJson(r.payload_json) as Record<string, unknown>).agentId === `agent:${existing.id}`) updateClaudeRequest(r.id, { status: "failed", result_note: "Agent này đã bị xóa — chọn agent khác rồi giao lại." });
     }
@@ -8094,6 +8211,7 @@ async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?:
   } else if (action !== "token") { sendJson(res, 404, { error: "Không có thao tác này." }); return; }
   const token = `avs_${randomBytes(24).toString("hex")}`;
   const agent = saveAgent({ id: existing?.id, owner_email: user.email, name, token_hash: hashToken(token), token_hint: token.slice(0, 8), status: "active" });
+  if (!IS_PRODUCTION) saveAgentToken(agent.id, token);
   sendJson(res, existing ? 200 : 201, { ...list(), created: view(agent), token, guide: agentGuide(agent.name) });
 }
 
@@ -8111,7 +8229,7 @@ function storyVisualsOf(projectId: string, parts: Record<string, unknown>): Stor
   const rec = (parts.illustrations && typeof parts.illustrations === "object" ? parts.illustrations : {}) as Record<string, unknown>;
   const rules = getUserSettings(project.owner_email).story_rules?.trim() || DEFAULT_STORY_RULES;
   const length = storyLengthSec(Number(project.target_duration_sec) || 300, scenes);
-  return storyVisualState(Array.isArray(rec.files) ? rec.files as Array<Record<string, unknown>> : [], scenes.length, motionSceneTarget(rules, length, scenes.length));
+  return storyVisualState(Array.isArray(rec.files) ? rec.files as Array<Record<string, unknown>> : [], scenes.length, storyClipTarget(parts.motionClips, rules, length, scenes.length), rec.clipLimit === true);
 }
 
 function storyVisualAssetIds(parts: Record<string, unknown>): Set<unknown> {
@@ -8576,6 +8694,7 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
   const current = (parts[part] ?? {}) as Record<string, unknown>;
   const redoing = current.redoAt && !current.approvedAt;
   if (status === "done" && redoing && part !== "script") { sendJson(res, 409, { error: `Phần ${part} đang làm lại mà chưa nộp bản mới — giao qua POST /api/bridge/projects/:id/part-files trước.` }); return; }
+  if (part === "illustrations" && body.clipLimit === true) parts[part] = { ...current, clipLimit: true };
   const visuals = status === "done" && part === "illustrations" ? storyVisualsOf(projectId, parts) : null;
   if (visuals && !visuals.complete) { sendJson(res, 409, { error: `Phần hình chưa đủ: ${visuals.gap}. Nộp bổ sung rồi báo lại.` }); return; }
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
@@ -8720,6 +8839,11 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
       const problems = visualKind === "image" || visualKind === "video"
         ? checkSceneVisual(visualKind, project.aspect_ratio || "16:9", media)
         : ["Phải là ảnh PNG/JPG hoặc video MP4."];
+      if (visualKind === "video" && !problems.length) {
+        const state = storyVisualsOf(projectId, parts);
+        const refused = state && clipSlotProblem(files, sceneNo, state.scenes, state.motionTarget);
+        if (refused) { sendJson(res, 422, { error: refused }); return; }
+      }
       if (problems.length) { sendJson(res, 422, { error: `Cảnh ${sceneNo} chưa đạt: ${problems.join(" ")} Sửa rồi nộp lại.`, problems }); return; }
     }
     const category = `claude-${part}`;
@@ -8777,6 +8901,7 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
   }
 
   // Story: còn thiếu cảnh hoặc thiếu clip chuyển động thì vẫn là Đang làm.
+  if (part === "illustrations" && url.searchParams.get("clipLimit") === "1") prev = { ...prev, clipLimit: true };
   const visuals = part === "illustrations" ? storyVisualsOf(projectId, { ...parts, illustrations: { ...prev, files } }) : null;
   if (visuals && !visuals.complete && (status === "done" || status === "review")) status = "doing";
   const gatedStatus = gatePartDone(parts, part, status);
@@ -8817,13 +8942,17 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
  *  prefix (chat/<threadId>/...) or local storage/chat/<owner>/, then an
  *  assistant message carries the authenticated /api/files link. */
 async function handleBridgeChatFile(req: IncomingMessage, res: ServerResponse, url: URL) {
-  if (!(await requireMuseToken(req, res))) return;
+  if (!(await requireBridgeToken(req, res))) return;
   if (!isSupabaseConfigured()) { chatUpstreamError(res); return; }
-  const threadId = url.searchParams.get("threadId") ?? "";
-  const ownerEmail = url.searchParams.get("ownerEmail") ?? "";
+  const want = { threadId: url.searchParams.get("threadId") ?? "", projectId: url.searchParams.get("projectId") ?? "", general: url.searchParams.get("general") === "1" };
+  const caller = callerOf(req);
+  const ownerEmail = (caller === "Muse" ? getProject(want.projectId)?.owner_email ?? url.searchParams.get("ownerEmail") : getAgent(caller.slice(6))?.owner_email) ?? "";
   const fileName = sanitizeFileName(url.searchParams.get("fileName") ?? "") || "file";
   const note = (url.searchParams.get("note") ?? "").slice(0, 500);
-  if (!threadId || !ownerEmail.includes("@")) { sendJson(res, 400, { error: "Cần threadId và ownerEmail" }); return; }
+  if ((!want.threadId && !want.projectId && !want.general) || !ownerEmail.includes("@")) { sendJson(res, 400, { error: "Cần projectId, hoặc threadId kèm ownerEmail" }); return; }
+  const target = await agentThread(req, res, want).catch(() => { chatUpstreamError(res); return null; });
+  if (!target) return;
+  const threadId = target.id;
   let buffer: Buffer;
   try { buffer = await readRawBody(req, BRIDGE_PART_FILE_MAX_BYTES); }
   catch { sendJson(res, 413, { error: "File quá lớn (tối đa 64MB)" }); return; }
@@ -11384,6 +11513,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           ...(settings.product_rules?.trim() ? {} : { product_rules: DEFAULT_PRODUCT_RULES, product_rules_is_default: true }),
           story_rules: settings.story_rules?.trim() || DEFAULT_STORY_RULES,
           story_rules_default: DEFAULT_STORY_RULES,
+          locked_rules: LOCKED_SCENE_RULES,
         },
       });
       return;
@@ -11527,7 +11657,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
     const agentsMatch = url.pathname.match(/^\/api\/agents(?:\/(agt_[A-Za-z0-9_]+)(?:\/(token))?)?$/);
-    if (agentsMatch && (agentsMatch[1] ? ["POST", "DELETE"] : ["GET", "POST"]).includes(req.method ?? "")) {
+    if (agentsMatch && (agentsMatch[2] ? ["GET", "POST"] : agentsMatch[1] ? ["POST", "DELETE"] : ["GET", "POST"]).includes(req.method ?? "")) {
       await handleAgents(req, res, agentsMatch[1], agentsMatch[2]);
       return;
     }
@@ -11707,6 +11837,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           const clean = cleanVoiceDefault(raw, (id) => VOICE_OPTIONS.some((v) => v.id === id));
           return clean ? JSON.stringify(clean) : undefined;
         })(),
+        ui_look: ["classic", "flat", "glass", "n-line", "n-block", "n-frame", "n-tint", "n-deep", "n-accent"].find((look) => look === (body as { uiLook?: unknown }).uiLook),
         subtitle_plan: (() => { // cấu hình cố định: chỉ đổi khi chủ lưu ở mục Dịch phụ đề
           const raw = (body as { subtitlePlan?: unknown }).subtitlePlan;
           if (!raw || typeof raw !== "object") return undefined;
@@ -12642,6 +12773,29 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    // Everything the export page shows for one project: last video, subtitles, post texts.
+    const exportInfoMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/export-info$/);
+    if (req.method === "GET" && exportInfoMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const project = getUserProject(user.email, exportInfoMatch[1]);
+      if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
+      const parts = readProjectParts(project) as Record<string, unknown>;
+      const partText = (key: string) => String((parts[key] as { text?: unknown } | undefined)?.text ?? "").trim();
+      const own = (key: string) => (typeof parts[key] === "string" ? (parts[key] as string).trim() : "");
+      const lines = projectCues(project.id).map((c) => c.text);
+      const ready = lines.length
+        ? (await Promise.all(Object.keys(SUBTITLE_LANGS).map(async (code) => ((await missingLines(project.id, code, lines)).length ? "" : code)))).filter(Boolean)
+        : [];
+      sendJson(res, 200, {
+        ok: true,
+        video: getLatestVideoOfProject(project.id),
+        subtitles: lines.length ? ["vi", ...ready] : [],
+        post: { title: own("finalTitle") || partText("title"), description: own("description"), hashtags: own("hashtags") || partText("tags") },
+      });
+      return;
+    }
+
     const subtitleFileMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/subtitles$/);
     if (req.method === "GET" && subtitleFileMatch) {
       const user = requireUser(req, res);
@@ -12839,8 +12993,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         sendJson(res, 400, { error: "Timeline is empty — add at least one clip before rendering" });
         return;
       }
+      const body = await readJsonBody(req);
       const job = createRenderJob(project.id);
-      startTimelineRenderJob(project.id, job.id);
+      startTimelineRenderJob(project.id, job.id, (body as { quality?: unknown }).quality);
       sendJson(res, 202, { ok: true, project, job });
       return;
     }

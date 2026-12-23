@@ -20,7 +20,7 @@ import {
   listScenes,
 } from "./storage/db.js";
 
-import { DEFAULT_STORY_RULES, motionSceneTarget } from "./story-visuals.js";
+import { cleanMotionClips, clipRuleText, DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, storyClipTarget } from "./story-visuals.js";
 import { SUBTITLE_LANGS } from "./subtitle-langs.js";
 import { productPhotoOrder } from "./product-photos.js";
 import { targetVoiceWords, voiceWordsPerSec } from "./voice-rate.js";
@@ -115,8 +115,8 @@ function partDeliverable(part: string, projectId: string, aspect: string, mode: 
         part, required: true, method: "POST", endpoint: `/api/bridge/projects/${projectId}/script`,
         what: mode === "affiliate" ? "Kịch bản video sản phẩm chia cảnh" : "Bảng nhịp kịch bản Story: mỗi scene = một nhịp/một tranh",
         format: mode === "affiliate"
-          ? "JSON. Cảnh đầu type \"hook\", cảnh cuối \"outro\", còn lại \"body\". voiceText = lời đọc nguyên văn; visualQuery = mô tả hình của cảnh."
-          : "JSON. Mỗi scene: voiceText = lời kể của nhịp; visualQuery = mô tả tranh (hành động/tư thế/biểu cảm, dùng prompt gốc nhân vật); speaker = nhân vật nói (nếu có).",
+          ? "JSON. Cảnh đầu type \"hook\", cảnh cuối \"outro\", còn lại \"body\". voiceText = lời đọc nguyên văn; visualQuery = mô tả hình của cảnh, ghi rõ nơi chốn và chi tiết nhỏ phải thấy."
+          : "JSON. Mỗi scene: voiceText = lời kể của nhịp; visualQuery = mô tả tranh (hành động/tư thế/biểu cảm, dùng prompt gốc nhân vật, ghi rõ nơi chốn và chi tiết nhỏ phải thấy); speaker = nhân vật nói (nếu có).",
         body: `{ "requestId": "<id lệnh>", "title": "<tiêu đề>", "scenes": [ { "type": "hook|body|outro", "voiceText": "...", "visualQuery": "...", "speaker": "..." } ] }`,
       };
     case "illustrations":
@@ -212,15 +212,18 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
   const product = productId ? getProduct(ownerEmail, productId) : undefined;
   const projectTitle = String(payload.title || payload.projectTitle || project?.title || project?.topic || "");
   const general = GENERAL_RULES.map((text) => ({ source: "Luật chung", text }));
+  // Báo hủy, dịch phụ đề, tìm sản phẩm… không làm hình thì không cần.
+  if (/^(aff_script|story_production|clip_frames|clip_videos|clip_revise|part_approved|part_revise)$/.test(kind)) general.push(...LOCKED_SCENE_RULES.map((text) => ({ source: "Quy tắc khóa, mọi dự án", text })));
+  if (projectId) general.push({ source: "Chat", text: `Cần hỏi hoặc báo chủ về dự án này: POST /api/bridge/reply { "projectId": "${projectId}", "content": "..." }. App tự mở đoạn chat riêng mang tên dự án. Gửi file vào đó: POST /api/bridge/chat-file?projectId=${projectId}&fileName=<tên>. Không bàn dự án này ở đoạn chat khác.` });
   const productRuleList = productRules.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ source: "Bộ quy tắc video sản phẩm (Cài đặt)", text }));
   const storyRules = settings?.story_rules?.trim() || DEFAULT_STORY_RULES;
-  const storyRuleList = storyRules.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ source: "Bộ quy tắc Story (Cài đặt)", text }));
+  const storyRuleList = storyRules.split("\n").map((t) => t.trim()).filter((t) => t && !(cleanMotionClips(parts.motionClips) !== null && /SỐ CẢNH CHUYỂN ĐỘNG/i.test(t))).map((text) => ({ source: "Bộ quy tắc Story (Cài đặt)", text }));
   // Lệnh cũ còn mang chu kỳ chuyển cảnh cố định; giờ theo bộ quy tắc ở trên.
   if (mode === "content") delete payload.transitionRule;
   const storyScenes = mode === "content" && projectId ? listScenes(projectId) : [];
   const storySec = storyLengthSec(durationSec, storyScenes);
-  const motionTarget = mode === "content" ? motionSceneTarget(storyRules, storySec, storyScenes.length) : 0;
-  const visualRule = { source: "Hình theo cảnh", text: `Mỗi cảnh kịch bản nộp ĐÚNG MỘT file mang số cảnh: canh-001.png (tranh) hoặc canh-001.mp4 (clip chuyển động). ${motionTarget ? `Video này cần ít nhất ${motionTarget} clip MP4, cảnh 1 bắt buộc là clip. ` : ""}Nộp lại cùng số cảnh là thay bản cũ. Ảnh mẫu dàn nhân vật đặt tên dan-nhan-vat.png. Không tạo được clip chuyển động: đóng lệnh status failed và ghi rõ, không thay bằng ảnh tĩnh.` };
+  const motionTarget = mode === "content" ? storyClipTarget(parts.motionClips, storyRules, storySec, storyScenes.length) : 0;
+  const visualRule = { source: "Hình theo cảnh", text: `Mỗi cảnh kịch bản nộp ĐÚNG MỘT file mang số cảnh: canh-001.png (tranh) hoặc canh-001.mp4 (clip chuyển động). ${clipRuleText(motionTarget, storyScenes.length)}Nộp lại cùng số cảnh là thay bản cũ. Ảnh mẫu dàn nhân vật đặt tên dan-nhan-vat.png. HẾT LƯỢT tạo video giữa chừng: nộp tranh PNG cho các cảnh clip còn thiếu, rồi báo POST /api/bridge/projects/${projectId}/part-status { "part": "illustrations", "status": "done", "clipLimit": true, "note": "hết lượt video, còn thiếu clip cảnh ..." }. Chỉ báo vậy khi thật sự hết lượt.` };
   const productInputs: Dict = product ? {
     productName: product.product_name, keyPoints: product.key_points, originalUrl: product.original_url,
     imageUrl: product.image_url, priceReference: product.price_reference,
@@ -334,7 +337,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       const rules = [...general, ...productRuleList, ...photoRules,
         { source: "Bộ khóa hình", text: `Dùng CHUNG cho mọi ${name}, không đổi: nhân vật ${lock.character}; trang phục: ${lock.outfit}; bối cảnh + ánh sáng: ${lock.setting}; sản phẩm ${lock.productName} đúng hình dáng, màu, logo như ${photoOrder ? "ảnh chuẩn trong inputs.productPhotos" : "ảnh thật của sản phẩm"}.` },
         ...(slot === "frame" ? [
-          { source: "Khung hình", text: "Làm khung 1 trước rồi dùng chính khung 1 làm ảnh mẫu nhân vật + bối cảnh cho các khung sau (sản phẩm vẫn theo ảnh chuẩn). Mỗi khung là cảnh MỞ ĐẦU của clip cùng số, đúng lời đọc và mô tả hình của clip đó. Không chữ trong ảnh." },
+          { source: "Khung hình", text: "Làm khung 1 trước rồi dùng chính khung 1 làm ảnh mẫu nhân vật + bối cảnh cho các khung sau (sản phẩm vẫn theo ảnh chuẩn). Mỗi khung là cảnh MỞ ĐẦU của clip cùng số, đúng lời đọc và mô tả hình của clip đó. Không chữ trong ảnh, trừ nhãn sản phẩm và chi tiết nhỏ ở quy tắc khóa số 2." },
           { source: "Khung hình", text: "continuesPrevious = true: khung này là điểm KẾT của clip trước (cùng góc máy, hành động đi tiếp). false: đổi góc máy hoặc cảnh, vẫn giữ nguyên bộ khóa hình." },
         ] : [
           { source: "Clip", text: "Tạo mỗi clip TỪ khung hình đã duyệt cùng số (image-to-video, frameAssetId). Không tạo clip chỉ từ chữ. Công cụ không nhận ảnh mở đầu thì đóng lệnh status failed và ghi rõ." },

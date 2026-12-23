@@ -329,6 +329,15 @@ function toAssColour(input: string | undefined, alphaOverride?: number): string 
   return `&H${h2(alpha)}${h2(b)}${h2(g)}${h2(r)}&`;
 }
 
+/** Filter that brings the finished 1080p picture down to a smaller short side
+ *  (720); "" at 1080. Everything is laid out at 1080p, so text and positions
+ *  stay the same in both sizes. */
+export function shrinkFilter(aspect: "16:9" | "9:16" | "1:1", shortSide = 1080): string {
+  if (shortSide >= 1080) return "";
+  const [w, h] = ASPECT_RESOLUTION[aspect].map((v) => Math.round((v * shortSide) / 1080 / 2) * 2);
+  return `scale=${w}:${h}:flags=lanczos`;
+}
+
 export async function muxAudioOntoVideo(
   videoPath: string,
   audioPath: string,
@@ -337,7 +346,9 @@ export async function muxAudioOntoVideo(
   aspect: "16:9" | "9:16" | "1:1" = "9:16",
   subtitleStyle?: SubtitleStyleInput,
   onSec?: (sec: number) => void,
+  shortSide = 1080,
 ): Promise<void> {
+  const shrink = shrinkFilter(aspect, shortSide), after = shrink ? `,${shrink}` : "";
   const args = [
     "-y",
     "-i", videoPath,
@@ -356,7 +367,7 @@ export async function muxAudioOntoVideo(
     // converts SRT text through libass's own auto-styling, discarding any
     // control codes typed into the plain text).
     const escapedSubtitle = resolve(subtitlePath).replace(/\\/g, "/").replace(/:/g, "\\:");
-    args.push("-vf", `ass='${escapedSubtitle}'`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23");
+    args.push("-vf", `ass='${escapedSubtitle}'${after}`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23");
   } else if (subtitlePath) {
     // Plain .srt carries no resolution info, so libass's SRT->ASS conversion
     // falls back to an internal default reference size unless told the real
@@ -390,11 +401,13 @@ export async function muxAudioOntoVideo(
     }
     args.push(
       "-vf",
-      `subtitles='${escapedSubtitle}':original_size=${w}x${h}:force_style='${forceStyle}'`,
+      `subtitles='${escapedSubtitle}':original_size=${w}x${h}:force_style='${forceStyle}'${after}`,
       "-c:v", "libx264",
       "-preset", "veryfast",
       "-crf", "23",
     );
+  } else if (shrink) {
+    args.push("-vf", shrink, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p");
   } else {
     args.push("-c:v", "copy");
   }

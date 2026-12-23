@@ -272,6 +272,8 @@ export interface TemplatePipelineOptions {
   imageMotion?: ImageMotion;
   /** Transition between scenes, see scene-transitions.ts; empty = straight cuts. */
   transition?: string;
+  /** Short side of the finished video: 1080 (default) or 720. */
+  shortSide?: number;
   backgroundAudioPath?: string;
   audioOnly?: boolean;
   burnSubtitles?: boolean;
@@ -747,7 +749,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   await muxAudioOntoVideo(silentVideo, voiceMp3, videoPath, options.burnSubtitles ? karaokeAssPath : undefined, script.aspect, undefined, (sec) => {
     const pct = Math.min(99, Math.round((sec / Math.max(1, totalAudioSec)) * 100));
     if (pct >= shown + 3) { shown = pct; report(`${muxStep} ${pct}%`, 90 + Math.round(pct / 10)); }
-  });
+  }, options.shortSide);
 
   // STEP 8 — done
   log.step(8, TOTAL_STEPS, "Done");
