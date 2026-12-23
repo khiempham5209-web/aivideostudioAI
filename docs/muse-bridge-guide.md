@@ -3,7 +3,9 @@
 Dán toàn bộ nội dung này cho Muse sau mỗi lần reset. Token **không** nằm ở đây — Muse lấy từ Secure Vault (đã lưu từ trước, dùng chung với Chat AI).
 
 ## Kết nối
-- Base URL: `https://aivideostudioaibackend.onrender.com`
+- Base URL: dùng đúng địa chỉ trong lời dặn kết nối của app (Cài đặt ▸ Agent kết nối ▸ Copy lời dặn). Từ 23/12/2026 là cửa trên Supabase, dạng `https://<project>.supabase.co/functions/v1/agent`; các đường dẫn `/api/bridge/...` bên dưới giữ nguyên.
+- Danh sách lệnh chỉ có mã và tên; lấy nội dung một lần bằng `GET /api/bridge/requests/{id}`.
+- Trả lời `202 queued` nghĩa là app đã giữ bài, sẽ xử lý sau: không gửi lại.
 - Mọi lời gọi `/api/bridge/*` gửi header: `Authorization: Bearer <BRIDGE_TOKEN từ Secure Vault>`
 - Token này **giống hệt** token Muse đang dùng cho chat — chat chạy được thì token đúng.
 
@@ -39,7 +41,8 @@ Cứ **~1 phút** một lần:
   - `part` ∈ `script|illustrations|voice|video|thumbnail|title|tags`
 - Giao nội dung chữ: `POST /api/bridge/projects/{projectId}/part-files` JSON `{ part, text }`
   - Tiêu đề/hashtag: `{ part:"title", finalTitle }`, `{ part:"tags", hashtags, description }`
-- Giao file (ảnh, thumbnail, video…): `POST /api/bridge/projects/{projectId}/part-files?part=<part>&fileName=<tên file>&note=...` — body là **bytes thô** của file (tối đa 64 MB/file). Status mặc định `done`.
+- Giao file qua cửa Supabase, 3 bước: `POST /api/bridge/upload-url` lấy `url` và `uploadId`; `PUT` file vào `url` (không kèm token); gọi đường nộp file bên dưới với `&uploaded=<uploadId>`, không kèm file.
+- Giao file qua máy chủ web (đường cũ; ảnh, thumbnail, video…): `POST /api/bridge/projects/{projectId}/part-files?part=<part>&fileName=<tên file>&note=...` — body là **bytes thô** của file (tối đa 64 MB/file). Status mặc định `done`.
 - Hình Story (`illustrations`): mỗi cảnh một file, tên mang số cảnh: `canh-001.png` hoặc `canh-001.mp4` (clip chuyển động). App đo ngay, sai trả 422. Trả lời có `visuals` cho biết còn thiếu cảnh nào, thiếu mấy clip. Chưa đủ thì phần hình vẫn là Đang làm và `/complete` trả 409.
 - Kịch bản theo cảnh: dùng `POST /api/bridge/projects/{projectId}/script` như `aff_script`.
 - Cần file có sẵn của dự án (vd. voice MP3 từ exe):

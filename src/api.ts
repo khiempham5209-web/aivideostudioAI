@@ -16,7 +16,7 @@ import { captionsForAsset } from "./captions.js";
 import { cleanSubtitleMode, matchSubmitted, missingLines, saveTranslations, secondLang, toSrt, translateLines, zipFiles, type Cue, type SubtitleMode } from "./subtitles.js";
 import { isSubtitleLang, langName, readSubtitlePlan, SUBTITLE_LANGS } from "./subtitle-langs.js";
 import { storyCues, storyPieces } from "./story-timeline.js";
-import { autoVideoGaveUp, autoVideoStep, pipelineSceneIds, type AutoVideoState } from "./story-video.js";
+import { autoVideoGaveUp, autoVideoStep, EXE_BUSY_NOTES, pipelineSceneIds, settledPart, type AutoVideoState } from "./story-video.js";
 import { cleanVoiceDefault, readVoiceDefault } from "./voice-default.js";
 import { DEFAULT_VOICE_ID, findVoiceOption, getEffectiveVoiceOptions, VOICE_OPTIONS } from "./tts/voice-catalog.js";
 import { createTtsClient } from "./tts/tts-client.js";
@@ -44,7 +44,7 @@ import { forgetFileTrash, listFileTrash, newFileTrash, saveFileTrash, type FileT
 import { listTrashOwners } from "./storage/db.js";
 import { blockedItemIds, listTrash, moveToTrash, previewTrash, purgeTrash, restoreTrash, sweepTrash, trashContents, visibleQueue, TRASH_DAYS, type TrashTarget } from "./trash.js";
 import { fetchShopeeGallery, deriveShopeeItemId } from "./assets/shopee-gallery.js";
-import { deleteR2Object, downloadR2Buffer, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2UploadUrl, signedR2Url, uploadBufferToR2, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
+import { deleteR2Object, downloadR2Buffer, downloadR2ToFile, isR2Configured, listAllR2Objects, r2Uri, signedR2SlotUrl, signedR2UploadUrl, signedR2Url, uploadBufferToR2, uploadFileToR2, type R2ObjectInfo } from "./cloud/r2-storage.js";
 import {
   computeExpiresAt,
   decideSweepAction,
@@ -117,6 +117,7 @@ import {
   getLatestJobForProject,
   getLatestVideoOfProject,
   cleanupStaleRenderJobs,
+  staleRenderJobIds,
   getProject,
   getStats,
   getPgWriteHealth,
@@ -205,6 +206,7 @@ import {
   readServerTraffic,
   saveServerTraffic,
   listAgents,
+  listAllAgents, knownOwnerEmails, storedAgentHours,
   saveAgent,
   saveAgentToken,
   readAgentToken,
@@ -293,7 +295,7 @@ let webVersionSeen: string | null = null;
 let webStopped = false;
 const WEB_STOPPED_TEXT = "Agent chưa nhận được việc, web chưa mở được. Thường do hết 5 GB băng thông miễn phí của tháng: chờ sang tháng, hoặc vào Render xem phần Billing. App trên máy vẫn dùng bình thường.";
 function noteToOwners(dedupeKey: string, title: string, body: string) {
-  for (const ownerEmail of ALLOWED_EMAILS) {
+  for (const ownerEmail of ALLOWED_EMAILS.length ? ALLOWED_EMAILS : knownOwnerEmails()) { // the desktop app may run without the list
     try { if (createNotification({ ownerEmail, kind: "server_traffic", title, body, linkPage: "storage-manager", dedupeKey })) emitNotificationsChanged(); }
     catch (error) { console.error("Server notice failed:", error instanceof Error ? error.message : String(error)); }
   }
@@ -317,6 +319,7 @@ async function refreshWebVersion() {
 /** Agents hand translations in to the web server, which must know that address. */
 const MIN_WEB_FOR_SUBTITLES = "1.4.23";
 function subtitleOrdersBlocked(): string | null {
+  if (gate.isReady()) return null; // agents do not go through the web server
   if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
   if (webStopped) { void refreshWebVersion(); return `Server web đang bị Render tạm dừng. ${WEB_STOPPED_TEXT}`; }
   if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_SUBTITLES) >= 0) return null;
@@ -324,12 +327,15 @@ function subtitleOrdersBlocked(): string | null {
   return `Agent nộp bản dịch qua web, mà web đang ở bản ${webVersionSeen ?? "chưa rõ"}. Cần phát hành bản ${MIN_WEB_FOR_SUBTITLES} trước.`;
 }
 function newOrdersBlocked(): string | null {
+  if (gate.isReady()) return null; // agents do not go through the web server
   if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
   if (webStopped) { void refreshWebVersion(); return `Server web đang bị Render tạm dừng. ${WEB_STOPPED_TEXT}`; }
   if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_AGENTS) >= 0) return null;
   void refreshWebVersion(); // the web may just have been updated: the next try sees it
   return `Web đang chạy bản ${webVersionSeen ?? "chưa rõ"}, chưa dùng được phần này. Cần cập nhật web lên ${MIN_WEB_FOR_AGENTS} trở lên.`;
 }
+import { createGate, type GateCall } from "./agent-gate.js";
+import { nextVisit, readAgentHours } from "./agent-hours.js";
 import { getDriveAccessToken, ensureDriveFolder, uploadFileToDrive } from "./storage/drive.js";
 
 dotenv.config({ path: ".env.local" });
@@ -1131,6 +1137,9 @@ async function binnedUris(ownerEmail: string): Promise<Map<string, string>> {
 }
 
 const SUPABASE_FREE_QUOTA_BYTES = 500 * 1024 * 1024;
+const SUPABASE_FREE_EGRESS_BYTES = 5 * 1024 ** 3;
+/** Counting reads every message, so it is done at most once an hour. */
+let chatSizeKept: { at: number; data: Record<string, unknown> } | null = null;
 // Per-row overhead estimates beyond the measured text payloads (uuid PK/FK,
 // short text columns, timestamps, Postgres tuple + index overhead).
 // PostgREST exposes no real per-table size, so the stats card shows measured
@@ -1145,6 +1154,8 @@ async function handleSupabaseStorageUsage(req: IncomingMessage, res: ServerRespo
     sendJson(res, 200, { configured: false, bytes: 0, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: 0, messageCount: 0 });
     return;
   }
+  const traffic = await gate.monthBytes().catch(() => null);
+  if (chatSizeKept && Date.now() - chatSizeKept.at < 60 * 60_000) { sendJson(res, 200, { ...chatSizeKept.data, traffic, trafficLimitBytes: SUPABASE_FREE_EGRESS_BYTES }); return; }
   try {
     const threadRows = (await supabaseFetch("chat_threads?select=id,title")) as Array<{ title?: unknown }> | null;
     const threads = Array.isArray(threadRows) ? threadRows : [];
@@ -1163,7 +1174,8 @@ async function handleSupabaseStorageUsage(req: IncomingMessage, res: ServerRespo
       messageCount += page.length;
       if (page.length < PAGE) break;
     }
-    sendJson(res, 200, { configured: true, bytes, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: threads.length, messageCount });
+    chatSizeKept = { at: Date.now(), data: { configured: true, bytes, quotaBytes: SUPABASE_FREE_QUOTA_BYTES, threadCount: threads.length, messageCount } };
+    sendJson(res, 200, { ...chatSizeKept.data, traffic, trafficLimitBytes: SUPABASE_FREE_EGRESS_BYTES });
   } catch (error) {
     // A Supabase hiccup must never break the stats page — report as
     // "not connected" and let the card render its placeholder.
@@ -1578,6 +1590,7 @@ function isSupabaseConfigured() {
   return Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 }
 
+let supabaseBytes = 0; // received since this server started
 async function supabaseFetch(path: string, opts: { method?: string; body?: unknown; prefer?: string } = {}): Promise<unknown> {
   const resp = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     method: opts.method ?? "GET",
@@ -1591,6 +1604,7 @@ async function supabaseFetch(path: string, opts: { method?: string; body?: unkno
     signal: AbortSignal.timeout(15000),
   });
   const text = await resp.text();
+  supabaseBytes += Buffer.byteLength(text) + 500;
   if (!resp.ok) {
     console.error(`[chat] Supabase ${opts.method ?? "GET"} ${path.split("?")[0]} -> ${resp.status}: ${text.slice(0, 500)}`);
     throw new Error(`Supabase request failed (${resp.status})`);
@@ -1673,6 +1687,31 @@ async function handleChatCreateThread(req: IncomingMessage, res: ServerResponse)
   }
 }
 
+type ChatRow = { id?: unknown; status?: unknown; created_at?: unknown };
+const CHAT_COLUMNS = "chat_messages?select=id,thread_id,role,content,status,created_at";
+const chatKept = new Map<string, { rows: ChatRow[]; fullAt: number }>();
+/** A conversation, reading from Supabase only what is new since the last time.
+ *  The last 15 rows are compared every time: a "waiting" row turns into "read". */
+async function threadMessages(threadId: string): Promise<ChatRow[]> {
+  const path = `thread_id=eq.${encodeURIComponent(threadId)}`, kept = chatKept.get(threadId);
+  const asRows = (rows: unknown) => (Array.isArray(rows) ? rows : []) as ChatRow[];
+  if (kept && kept.rows.length && Date.now() - kept.fullAt < 30 * 60_000) {
+    const tail = asRows(await supabaseFetch(`chat_messages?select=id,status&${path}&order=created_at.desc&limit=15`)).reverse();
+    const mark = (rows: ChatRow[]) => rows.map((m) => `${m.id}.${m.status ?? ""}`).join("|");
+    if (mark(tail) === mark(kept.rows.slice(-15))) return kept.rows;
+    const from = kept.rows.at(-15) ?? kept.rows[0], start = kept.rows.indexOf(from);
+    if (start > 0 && tail.some((m) => kept.rows.slice(start).some((k) => k.id === m.id))) {
+      kept.rows = [...kept.rows.slice(0, start), ...asRows(await supabaseFetch(`${CHAT_COLUMNS}&${path}&created_at=gte.${encodeURIComponent(String(from.created_at))}&order=created_at.asc`))];
+      return kept.rows;
+    }
+  }
+  const rows = asRows(await supabaseFetch(`${CHAT_COLUMNS}&${path}&order=created_at.asc`));
+  chatKept.delete(threadId);
+  chatKept.set(threadId, { rows, fullAt: Date.now() });
+  if (chatKept.size > 12) chatKept.delete(chatKept.keys().next().value!);
+  return rows;
+}
+
 async function handleChatListMessages(req: IncomingMessage, res: ServerResponse) {
   const user = requireUser(req, res);
   if (!user) return;
@@ -1686,12 +1725,9 @@ async function handleChatListMessages(req: IncomingMessage, res: ServerResponse)
     return;
   }
   try {
-    const rows = await supabaseFetch(
-      `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc`,
-    );
-    const messages = (Array.isArray(rows) ? rows : []) as Array<{ id?: unknown; status?: unknown }>, last = messages[messages.length - 1];
+    // The open chat asks every 3 s: nothing new, nothing read or sent again.
+    const messages = await threadMessages(threadId), last = messages[messages.length - 1];
     const mark = `${messages.length}.${last?.id ?? ""}.${last?.status ?? ""}`, seen = await agentsSeen(user.email);
-    // The open chat asks every 3 s: nothing new, nothing sent again.
     const same = new URL(req.url ?? "", "http://localhost").searchParams.get("known") === mark;
     sendJson(res, 200, same ? { connected: true, unchanged: true, seen } : { connected: true, messages, seen });
   } catch {
@@ -2158,6 +2194,11 @@ function requestBlocked(req: IncomingMessage, request: { payload_json: string } 
 }
 
 async function requireBridgeToken(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  // Passed on by the door on Supabase, which has checked the token.
+  if (req.headers["x-gate-pass"] === GATE_PASS) {
+    bridgeCallers.set(req, String(req.headers["x-gate-caller"] ?? "Muse"));
+    return true;
+  }
   const bearer = /^bearer\s+(avs_\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
   if (bearer) {
     await mergeForPoll(); // a token made, replaced or removed on another machine
@@ -2395,6 +2436,7 @@ async function handleChatBridgeTokenRegenerate(req: IncomingMessage, res: Server
   const token = randomBytes(32).toString("hex");
   await setSiteSetting(BRIDGE_TOKEN_KEY, token);
   cachedBridgeToken = token;
+  await gate.dropKey("Muse").catch(() => {});
   sendJson(res, 200, { token, source: "settings" as BridgeTokenSource });
 }
 
@@ -3106,6 +3148,57 @@ function jobResponse(projectId: string, jobId: string) {
   };
 }
 
+/** Voice and video jobs running in this very process. */
+const liveJobs = new Set<string>();
+
+/** Rows of this project still "doing" though their job has ended. */
+function stuckParts(project: ProjectRecord, graceMs: number) {
+  const parts = readProjectParts(project);
+  const job = getLatestJobForProject(project.id);
+  if (job && liveJobs.has(job.id) && !["completed", "failed", "cancelled"].includes(job.status)) return [];
+  return (["voice", "video"] as const).flatMap((part) => {
+    const row = (parts[part] ?? {}) as { status?: string; note?: string; updatedAt?: string };
+    if (row.status !== "doing") return [];
+    const settled = settledPart({
+      part, ...row, auto: part === "video" && Boolean(autoVideoOf(parts)), job: job && { status: job.status, error: job.error_message },
+      hasResult: part === "video" ? Boolean(project.output_path && getLatestVideoOfProject(project.id)) : Boolean(newestVoiceover(project.id)),
+      now: Date.now(), graceMs,
+    });
+    return settled ? [{ part, ...settled }] : [];
+  });
+}
+/** The row goes back to what is really there. */
+function settleStuckParts(projectId: string, graceMs = 0) {
+  const project = getProject(projectId);
+  if (!project) return;
+  for (const { part, status, note } of stuckParts(project, graceMs)) {
+    if (status === "todo") {
+      const parts = readProjectParts(project);
+      parts[part] = { ...(parts[part] as object), status, note, updatedAt: new Date().toISOString() };
+      updateProjectParts(projectId, JSON.stringify(parts));
+      emitDesktopDataChanged();
+    } else setProjectPartAuto(projectId, part, status, note);
+    if (part === "video") updateProject(projectId, status === "done" ? { status: "completed", error_message: "" } : status === "todo" ? { status: "draft", error_message: "" } : { status: "failed" });
+    console.log(`[parts] ${projectId} ${part}: doing -> ${status}`);
+  }
+}
+let settling = false;
+/** Desktop only: jobs whose app was closed halfway, and the rows they left behind. */
+async function settleAllStuckParts() {
+  if (DISABLE_WEB_RENDER || settling) return;
+  settling = true;
+  try {
+    const grace = 10 * 60_000, quiet = 30 * 60_000;
+    if (!staleRenderJobIds(quiet, liveJobs).length && !listProjectsWithPartsDoing().some((p) => stuckParts(p, grace).length)) return;
+    // It may be another machine's job, still running or finished: look at the shared copy first.
+    await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects", "render_jobs"] });
+    cleanupStaleRenderJobs(quiet, liveJobs);
+    for (const p of listProjectsWithPartsDoing()) settleStuckParts(p.id, grace);
+  } catch (error) {
+    console.error("Settle stuck parts failed:", error instanceof Error ? error.message : String(error));
+  } finally { settling = false; }
+}
+
 /** Short side of the finished video: what the page asked for, else the owner's
  *  default in Settings. Only 720p and 1080p exist. */
 function exportShortSide(ownerEmail: string, asked?: unknown): number {
@@ -3113,6 +3206,7 @@ function exportShortSide(ownerEmail: string, asked?: unknown): number {
 }
 
 function startRenderJob(projectId: string, jobId: string, folderName?: string, burnSubtitles = false, quality?: unknown) {
+  liveJobs.add(jobId);
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3142,7 +3236,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
     }, 15000);
     try {
       if (isCancelled()) return;
-      setProjectPartAuto(projectId, "video", "doing", "Đang render video");
+      setProjectPartAuto(projectId, "video", "doing", EXE_BUSY_NOTES.render);
       updateProject(projectId, { status: "generating_script", error_message: null });
       updateRenderJob(jobId, {
         status: "running",
@@ -3231,6 +3325,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
       });
       setProjectPartAuto(projectId, "video", "done", "Video đã ghép xong");
     } catch (error) {
+      if (isCancelled()) return; // stopped by the owner: not an error
       const message = error instanceof Error ? error.message : String(error);
       setProjectPartAuto(projectId, "video", "error", `Render video lỗi: ${message}`.slice(0, 300));
       updateProject(projectId, {
@@ -3245,7 +3340,7 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         finished_at: new Date().toISOString(),
       });
     }
-  })();
+  })().finally(() => liveJobs.delete(jobId));
 }
 
 const stabDir = (projectId: string) => resolve(STORAGE_DIR, projectId, "stab");
@@ -3471,6 +3566,7 @@ async function layStoryOnTimeline(res: ServerResponse, project: ProjectRecord, r
 }
 
 function startTimelineRenderJob(projectId: string, jobId: string, quality?: unknown) {
+  liveJobs.add(jobId);
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3478,7 +3574,7 @@ function startTimelineRenderJob(projectId: string, jobId: string, quality?: unkn
     try {
       if (isCancelled()) return;
       forgetAutoVideo(projectId);
-      setProjectPartAuto(projectId, "video", "doing", "Đang ghép/render video từ timeline");
+      setProjectPartAuto(projectId, "video", "doing", EXE_BUSY_NOTES.timeline);
       updateProject(projectId, { status: "rendering", error_message: null });
       updateRenderJob(jobId, {
         status: "running",
@@ -3531,6 +3627,7 @@ function startTimelineRenderJob(projectId: string, jobId: string, quality?: unkn
       });
       setProjectPartAuto(projectId, "video", "done", "Video đã ghép xong");
     } catch (error) {
+      if (isCancelled()) return; // stopped by the owner: not an error
       const message = error instanceof Error ? error.message : String(error);
       setProjectPartAuto(projectId, "video", "error", `Ghép video lỗi: ${message}`.slice(0, 300));
       updateProject(projectId, { status: "failed", error_message: message });
@@ -3542,10 +3639,11 @@ function startTimelineRenderJob(projectId: string, jobId: string, quality?: unkn
         finished_at: new Date().toISOString(),
       });
     }
-  })();
+  })().finally(() => liveJobs.delete(jobId));
 }
 
 function startAudioJob(projectId: string, jobId: string, folderName?: string) {
+  liveJobs.add(jobId);
   void (async () => {
     const project = getProject(projectId);
     if (!project) return;
@@ -3588,7 +3686,7 @@ function startAudioJob(projectId: string, jobId: string, folderName?: string) {
       }
     }, 15000);
     try {
-      setProjectPartAuto(projectId, "voice", "doing", "Đang tạo voice trên exe");
+      setProjectPartAuto(projectId, "voice", "doing", EXE_BUSY_NOTES.voice);
       updateRenderJob(jobId, {
         status: "running",
         current_step: "Preparing edited script",
@@ -3676,6 +3774,7 @@ function startAudioJob(projectId: string, jobId: string, folderName?: string) {
       maybeAutoAssembleAfterVoice(projectId, voiceAsset?.id, jobId);
     } catch (error) {
       clearInterval(watchdog);
+      if (isCancelled()) return; // stopped by the owner: not an error
       const message = error instanceof Error ? error.message : String(error);
       setProjectPartAuto(projectId, "voice", "error", `Tạo voice lỗi: ${message}`.slice(0, 300));
       console.error(`[voice-job ${jobId}] failed: ${message}`);
@@ -3687,7 +3786,7 @@ function startAudioJob(projectId: string, jobId: string, folderName?: string) {
         finished_at: new Date().toISOString(),
       });
     }
-  })();
+  })().finally(() => liveJobs.delete(jobId));
 }
 
 async function handleCreateVideo(req: IncomingMessage, res: ServerResponse) {
@@ -6972,6 +7071,17 @@ async function handleCreateClientNotification(req: IncomingMessage, res: ServerR
   }
 }
 
+type ReplyRow = { thread_id?: unknown; created_at?: unknown };
+let repliesKept: { rows: ReplyRow[]; fullAt: number } | null = null;
+/** The newest 500 agent replies (thread and time only); after the first time only new ones are read. */
+async function newestReplies(): Promise<ReplyRow[]> {
+  const kept = repliesKept && Date.now() - repliesKept.fullAt < 60 * 60_000 ? repliesKept : null, last = kept?.rows[0]?.created_at;
+  const rows = await supabaseFetch(`chat_messages?select=thread_id,created_at&role=eq.assistant${last ? `&created_at=gt.${encodeURIComponent(String(last))}` : ""}&order=created_at.desc&limit=500`);
+  const fresh = (Array.isArray(rows) ? rows : []) as ReplyRow[];
+  repliesKept = { rows: [...fresh, ...(last ? kept!.rows : [])].slice(0, 500), fullAt: kept?.fullAt ?? Date.now() };
+  return repliesKept.rows;
+}
+
 /** Chat AI unread count: assistant (Muse) messages newer than the
  *  per-account+thread read marker. First ever check seeds markers
  *  at the newest assistant message per thread — history from before
@@ -6985,9 +7095,7 @@ async function handleChatUnread(req: IncomingMessage, res: ServerResponse) {
   }
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   try {
-    const rows = await supabaseFetch(
-      "chat_messages?select=thread_id,created_at&role=eq.assistant&order=created_at.desc&limit=500",
-    ) as Array<{ thread_id?: unknown; created_at?: unknown }> | null;
+    const rows = await newestReplies();
     const messages = (Array.isArray(rows) ? rows : [])
       .filter((r) => typeof r.thread_id === "string" && typeof r.created_at === "string")
       .map((r) => ({ threadId: r.thread_id as string, createdAt: r.created_at as string }));
@@ -8018,16 +8126,13 @@ async function handleOpsStats(req: IncomingMessage, res: ServerResponse, url: UR
 
 // Bridge-side (token-guarded, same pattern as /api/bridge/* chat): Muse
 // picks up pending app requests and completes them here.
-async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
-  if (!(await requireBridgeToken(req, res))) return;
-  // Orders filed on the desktop exe are here already: requireBridgeToken pulls
-  // the mirror whenever another machine said it wrote something.
-  // Mẫu lệnh được đóng gói trước khi có id — điền id thật vào chỗ "<id lệnh>".
-  const caller = callerOf(req);
-  const requests = [];
+/** Open orders as the agent gets them. caller = one agent; none = all. */
+function openOrders(caller?: string) {
+  const out: Array<{ row: ReturnType<typeof listPendingClaudeRequests>[number]; payload: Record<string, unknown>; caller: string; project?: ProjectRecord }> = [];
   for (const r of listPendingClaudeRequests()) {
     let payload = safeParseJson(r.payload_json) as Record<string, unknown>;
-    if ((payload.agentId ?? "Muse") !== caller) continue;
+    const worker = String(payload.agentId ?? "Muse");
+    if (caller && worker !== caller) continue;
     // Rules edited after the order was filed still reach the agent.
     if (payload.order) {
       try { payload = buildOrder(r.owner_email, r.kind, payload); }
@@ -8037,23 +8142,116 @@ async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
     const script = project ? readProjectParts(project).script as Record<string, unknown> | undefined : undefined;
     // Someone else writes the script: this order shows up once it is settled.
     if (payload.waitForScript === true && script?.status !== "done" && !script?.approvedAt) continue;
-    if (!payload.pickedAt) {
-      payload.pickedAt = new Date().toISOString();
-      updateClaudeRequestPayload(r.id, payload);
-      clearOrderUnpicked(r.owner_email, r.id, caller);
-    }
-    const order = payload.order as { instruction?: string; inputs?: Record<string, unknown> } | undefined;
-    if (project && r.kind === "story_production" && order?.instruction && (payload.parts as Record<string, unknown> | undefined)?.script !== "Muse") {
-      const scenes = listScenes(project.id).map((s, i) => ({ n: i + 1, voiceText: s.voice_text, visual: s.visual_query ?? undefined }));
-      if (scenes.length) {
-        order.inputs = { ...order.inputs, script: scenes };
-        order.instruction += `\n\n6) KỊCH BẢN ĐÃ CHỐT (giữ nguyên văn, làm bám theo):\n${scenes.map((s) => `  Cảnh ${s.n}: ${s.voiceText}${s.visual ? ` [hình: ${s.visual}]` : ""}`).join("\n")}`;
-      }
-    }
-    requests.push({ ...r, payload_json: JSON.stringify(payload).split("<id lệnh>").join(r.id) });
+    out.push({ row: r, payload, caller: worker, project });
   }
-  sendJson(res, 200, { ok: true, agent: agentName(caller), requests });
+  return out;
 }
+/** The order row with the settled script added; the order id goes where the template says "<id lệnh>". */
+function orderForAgent({ row, payload, project }: ReturnType<typeof openOrders>[number]) {
+  const full = structuredClone(payload), order = full.order as { instruction?: string; inputs?: Record<string, unknown> } | undefined;
+  if (project && row.kind === "story_production" && order?.instruction && (full.parts as Record<string, unknown> | undefined)?.script !== "Muse") {
+    const scenes = listScenes(project.id).map((s, i) => ({ n: i + 1, voiceText: s.voice_text, visual: s.visual_query ?? undefined }));
+    if (scenes.length) {
+      order.inputs = { ...order.inputs, script: scenes };
+      order.instruction += `\n\n6) KỊCH BẢN ĐÃ CHỐT (giữ nguyên văn, làm bám theo):\n${scenes.map((s) => `  Cảnh ${s.n}: ${s.voiceText}${s.visual ? ` [hình: ${s.visual}]` : ""}`).join("\n")}`;
+    }
+  }
+  return { ...row, payload_json: JSON.stringify(full).split("<id lệnh>").join(row.id) };
+}
+function markPicked({ row, payload, caller }: ReturnType<typeof openOrders>[number]) {
+  if (payload.pickedAt) return;
+  payload.pickedAt = new Date().toISOString();
+  updateClaudeRequestPayload(row.id, payload);
+  clearOrderUnpicked(row.owner_email, row.id, caller);
+}
+async function handleBridgeRequests(req: IncomingMessage, res: ServerResponse) {
+  if (!(await requireBridgeToken(req, res))) return;
+  // Orders filed on the desktop exe are here already: requireBridgeToken pulls
+  // the mirror whenever another machine said it wrote something.
+  const caller = callerOf(req), orders = openOrders(caller);
+  orders.forEach(markPicked);
+  sendJson(res, 200, { ok: true, agent: agentName(caller), requests: orders.map(orderForAgent) });
+}
+/** POST /api/bridge/requests/:id/picked: the agent took the order from the door on Supabase. */
+async function handleBridgePicked(req: IncomingMessage, res: ServerResponse, requestId: string) {
+  if (!(await requireBridgeToken(req, res))) return;
+  const order = openOrders(callerOf(req)).find((o) => o.row.id === requestId);
+  if (order) markPicked(order);
+  sendJson(res, 200, { ok: true });
+}
+
+/* ===== Cửa nhận lệnh trên Supabase (chủ chốt 2026-12-23) =====
+ * Agent lấy lệnh và nộp bài ở Supabase, file gửi thẳng R2; app trên máy nhận
+ * và xử lý bằng đúng các địa chỉ /api/bridge đang có. Không cần Render. */
+const GATE_PASS = randomBytes(24).toString("hex");
+const GATE_URL = `${SUPABASE_URL}/functions/v1/agent`;
+const agentServerUrl = () => gate.isReady() ? GATE_URL : PRODUCTION_BACKEND_URL;
+const FILE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", pdf: "application/pdf", zip: "application/zip", txt: "text/plain", srt: "text/plain" };
+async function passToBridge(call: GateCall, slot: { key: string } | null): Promise<{ status: number; body: string }> {
+  const url = new URL(call.path, `http://127.0.0.1:${PORT}`);
+  if (!url.pathname.startsWith("/api/bridge/")) return { status: 404, body: JSON.stringify({ error: "Không có địa chỉ này." }) };
+  let body: string | Buffer | undefined = call.method === "GET" ? undefined : call.body ?? "", type = "application/json";
+  if (slot) {
+    try { body = await downloadR2Buffer(r2Uri(slot.key)); }
+    catch { return { status: 409, body: JSON.stringify({ error: "Chưa thấy file ở chỗ gửi. PUT file vào url trước rồi gọi lại." }) }; }
+    url.searchParams.delete("uploaded");
+    type = FILE_TYPES[(/\.(\w+)$/.exec(url.searchParams.get("fileName") ?? "")?.[1] ?? "").toLowerCase()] ?? "application/octet-stream";
+  }
+  const res = await fetch(url, {
+    method: call.method, body: body as BodyInit | undefined, signal: AbortSignal.timeout(10 * 60_000),
+    headers: { "Content-Type": type, "x-gate-pass": GATE_PASS, "x-gate-caller": call.caller },
+  });
+  return { status: res.status, body: await res.text() };
+}
+/** Orders of the refused call's project get the reason, and the owner a notice. */
+function gateRefused(call: GateCall, message: string): string[] {
+  const projectId = /\/projects\/([^/?]+)/.exec(call.path)?.[1], requestId = /\/requests\/([^/?]+)/.exec(call.path)?.[1];
+  const orders = listPendingClaudeRequests().filter((r) => r.id === requestId || (projectId && (safeParseJson(r.payload_json) as Record<string, unknown>)?.projectId === projectId));
+  for (const r of orders.slice(0, 1)) {
+    createNotification({
+      ownerEmail: r.owner_email, kind: "agent_refused", title: noticeTitle(agentName(call.caller), "Nộp bài", "Bị từ chối"),
+      body: noticeBody((projectId ? getProject(projectId)?.title : "") || "Lệnh", message.slice(0, 300)), linkPage: "project", linkId: projectId ?? "", dedupeKey: `gate:${call.id}`,
+    });
+    emitNotificationsChanged();
+  }
+  return orders.map((r) => r.id);
+}
+const GATE_FAST_MS = 3_000, GATE_SLOW_MS = Number(process.env.GATE_SLOW_MS) || 10_000;
+/** Warn before Supabase's free 5 GB a month is used up. */
+async function supabaseTrafficTick() {
+  const bytes = await gate.monthBytes().catch(() => null) ?? 0, level = trafficLevel(bytes); // same 5 GB as Render
+  if (level) noteToOwners(`supabase-traffic-${level}:${trafficDay().slice(0, 7)}`, `Supabase đã dùng ${level}% băng thông tháng này`,
+    `${(bytes / 1024 ** 3).toFixed(1)} / 5 GB miễn phí. Hết 5 GB thì chat và việc giao agent dừng tới tháng sau.`);
+}
+const gate = createGate({
+  db: supabaseFetch,
+  probe: async () => {
+    if (!isSupabaseConfigured() || !isR2Configured()) return false;
+    const res = await fetch(`${GATE_URL}/api/bridge/signal`, { signal: AbortSignal.timeout(10_000) });
+    return res.ok && ((await res.json()) as { gate?: number }).gate === 1;
+  },
+  worker: !IS_PRODUCTION && !DISABLE_WEB_RENDER,
+  device: process.env.DEVICE_NAME || (IS_PRODUCTION ? "web" : os.hostname()),
+  keys: async () => {
+    const { token } = await resolveBridgeToken();
+    return [
+      ...(token ? [{ caller: "Muse", name: "Muse", hash: hashToken(token), guide: agentGuide("Muse"), updatedAt: null }] : []),
+      ...listAllAgents().filter((a) => a.status === "active")
+        .map((a) => ({ caller: `agent:${a.id}`, name: a.name, hash: a.token_hash, guide: agentGuide(a.name), updatedAt: a.updated_at })),
+    ];
+  },
+  removed: () => listAllAgents().filter((a) => a.status !== "active").map((a) => `agent:${a.id}`),
+  orders: () => openOrders().map((o) => {
+    const row = orderForAgent(o);
+    return { id: row.id, caller: o.caller, kind: row.kind, title: o.project?.title || o.project?.topic || "", createdAt: row.created_at, updatedAt: row.updated_at, body: JSON.stringify(row) };
+  }),
+  closedAt: (id) => { const r = getClaudeRequest(id); return r && r.status !== "pending" ? r.updated_at : null; },
+  signSlot: (key) => signedR2SlotUrl(key, 7 * 86_400),
+  dispatch: passToBridge,
+  dropFile: (key) => deleteR2Object(r2Uri(key)),
+  refused: gateRefused,
+  bytesReceived: () => supabaseBytes,
+});
 
 /* ===== Lệnh không ai nhận (chủ chốt 2026-12-18) =====
  * Agent lấy lệnh ở GET /api/bridge/requests thì lệnh được ghi pickedAt. Quá
@@ -8063,6 +8261,15 @@ const MIN_WEB_MARKS_PICKUP = "1.4.15";
 const serverStartedAt = Date.now();
 
 async function webAgentsSeen(): Promise<AgentsSeen | null> {
+  const there = await gate.lastSeen().catch(() => null), web = there && webStopped ? null : await renderAgentsSeen();
+  if (!there) return web;
+  const iso = (at?: string | null) => at ? new Date(at).toISOString() : null;
+  const newer = (a?: string | null, b?: string | null) => ((a ?? "") > (b ?? "") ? a : b) ?? null;
+  const agents: Record<string, string | null> = { ...web?.agents };
+  for (const [caller, at] of there) if (caller.startsWith("agent:")) agents[caller.slice(6)] = newer(iso(at), agents[caller.slice(6)]);
+  return { muse: newer(iso(there.get("Muse")), web?.muse), agents };
+}
+async function renderAgentsSeen(): Promise<AgentsSeen | null> {
   if (IS_PRODUCTION || !process.env.DEVICE_SYNC_TOKEN) return null;
   try {
     const resp = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/agents-seen`, { headers: { Authorization: `Bearer ${process.env.DEVICE_SYNC_TOKEN}` }, signal: AbortSignal.timeout(5_000) });
@@ -8126,7 +8333,7 @@ async function checkUnpickedOrders() {
       const quiet = last ? Math.round((Date.now() - last) / 60_000) : null;
       const state = quiet === null ? `${name} chưa kết nối lần nào gần đây.` : quiet <= 2 ? `${name} có kết nối nhưng không vào lấy việc.` : `${name} im lặng ${quiet < 120 ? `${quiet} phút` : `${Math.round(quiet / 60)} giờ`}.`;
       notifyOrderUnpicked(request, worker, noticeTitle(name, sentenceCase(ORDER_KIND_LABELS[request.kind] || request.kind), "Chưa nhận việc"),
-        `${title ? `${title}\n` : ""}Đã chờ ${Math.max(1, Math.round((Date.now() - since) / 60_000))} phút. ${state}`);
+        `${title ? `${title}\n` : ""}Đã chờ ${Math.max(1, Math.round((Date.now() - since) / 60_000))} phút. ${state}${quiet !== null && quiet <= 2 ? "" : restHint()}`);
       emitDesktopDataChanged();
     }
   } catch (error) {
@@ -8182,22 +8389,46 @@ async function handleReassignRequest(req: IncomingMessage, res: ServerResponse, 
   sendJson(res, 200, { ok: true, from: agentName(from), to: agentName(to) });
 }
 
+/** One set of visiting hours for every agent; saved in Cài đặt ▸ Agent kết nối. */
+function agentHours() {
+  return readAgentHours(storedAgentHours());
+}
+/** Agents rest outside their sessions: say when the next visit is and how to start now. */
+const restHint = () => gate.isReady() ? ` Giờ hẹn kế tiếp: ${nextVisit(agentHours())}. Cần ngay thì nhắn "bắt đầu" bên trang của agent.` : "";
 /** What the owner pastes to a new agent. The token is never part of it. */
 function agentGuide(name: string): string {
+  const door = gate.isReady(), hours = agentHours();
   return [
     `Bạn là "${name}", agent làm việc cho app AI Video Studio.`,
     "",
-    `Server: ${PRODUCTION_BACKEND_URL}`,
-    "Token: chủ đưa riêng, bắt đầu bằng avs_. Cất trong kho bảo mật của bạn, không in ra chat.",
+    `Server: ${agentServerUrl()}`,
+    door ? "Địa chỉ này thay cho mọi địa chỉ server cũ (onrender.com). Mọi địa chỉ /api/bridge/... ghi ở đây và trong lệnh đều nối sau Server ở trên." : "",
+    name === "Muse" ? "Token: dùng đúng token đang có trong kho bảo mật của bạn, không in ra chat." : "Token: chủ đưa riêng, bắt đầu bằng avs_. Cất trong kho bảo mật của bạn, không in ra chat.",
     "Mọi lời gọi gửi header: Authorization: Bearer <token>",
     "",
     "1. Thử kết nối: GET /api/bridge/hello → phải trả về đúng tên của bạn.",
-    "2. Lập một tác vụ tự chạy lặp mỗi 1 phút để làm bước 3 và 7. Nếu bạn không gọi được địa chỉ web hoặc không tự chạy lặp được thì báo chủ NGAY, đừng nhận việc.",
+    ...(door ? [
+      "2. PHIÊN LÀM VIỆC. Ngoài phiên thì không gọi gì cả.",
+      `   a. Đặt một lịch lặp hằng ngày, không hết hạn, vào lúc ${hours.times.join(", ")} (múi giờ ${hours.tz}). Đây là lịch duy nhất: bỏ mọi lịch cũ hỏi theo phút hoặc theo giây.`,
+      "   b. Đến giờ hẹn, hoặc ngay khi chủ nhắn \"bắt đầu\": làm bước 3 và bước 7 một lần.",
+      "   c. Bước 3 trả về session: \"work\" = vào phiên: vừa làm lệnh vừa lặp bước 3 và 7 mỗi 20 giây. session: \"end\" = hết lệnh: trả lời nốt tin mới rồi dừng vòng lặp, chờ giờ hẹn sau.",
+      "   d. Bạn không gọi được địa chỉ web hoặc không đặt được lịch này thì báo chủ NGAY, ghi rõ giới hạn của bạn.",
+    ] : ["2. Lập một tác vụ tự chạy lặp mỗi 1 phút để làm bước 3 và 7. Nếu bạn không gọi được địa chỉ web hoặc không tự chạy lặp được thì báo chủ NGAY, đừng nhận việc."]),
     "",
     "NHẬN VIỆC",
-    "3. GET /api/bridge/requests → các lệnh đang chờ, chỉ gồm việc giao cho bạn.",
-    "4. Với mỗi lệnh: đọc payload_json.order.instruction và làm ĐÚNG như vậy. Lệnh đã ghi đủ việc, quy tắc, dữ liệu và chỗ nộp.",
-    "5. Nộp file/nội dung vào đúng địa chỉ ghi trong lệnh. App báo 409 hoặc 422 thì đọc lỗi, sửa rồi nộp lại.",
+    ...(door ? [
+      "3. GET /api/bridge/requests → danh sách lệnh đang chờ của bạn (chỉ có id, loại, tên dự án). Có problem nghĩa là bài nộp trước bị từ chối: đọc lý do rồi sửa.",
+      "4. Lệnh nào chưa làm: GET /api/bridge/requests/<id> lấy nội dung, mỗi lệnh chỉ lấy một lần. Đọc request.payload_json.order.instruction và làm ĐÚNG như vậy. Lệnh đã ghi đủ việc, quy tắc, dữ liệu và chỗ nộp.",
+      "5. Nộp chữ (JSON): gọi thẳng địa chỉ ghi trong lệnh. Nộp FILE (ảnh, video, âm thanh, kể cả file gửi trong chat) làm 3 bước:",
+      "   a. POST /api/bridge/upload-url → { uploadId, url }.",
+      "   b. PUT file vào url đó, body là file, KHÔNG gửi header Authorization.",
+      "   c. Gọi đúng địa chỉ nộp ghi trong lệnh, thêm uploaded=<uploadId> vào phần sau dấu ?, body để trống. Mỗi uploadId dùng cho một file.",
+      "   App báo 409 hoặc 422 thì đọc lỗi, sửa rồi nộp lại. Trả về 202 queued: true nghĩa là đã nhận, app xử lý sau; không gửi lại.",
+    ] : [
+      "3. GET /api/bridge/requests → các lệnh đang chờ, chỉ gồm việc giao cho bạn.",
+      "4. Với mỗi lệnh: đọc payload_json.order.instruction và làm ĐÚNG như vậy. Lệnh đã ghi đủ việc, quy tắc, dữ liệu và chỗ nộp.",
+      "5. Nộp file/nội dung vào đúng địa chỉ ghi trong lệnh. App báo 409 hoặc 422 thì đọc lỗi, sửa rồi nộp lại.",
+    ]),
     "6. Đóng lệnh: POST /api/bridge/requests/<id>/complete { \"status\": \"done\" hoặc \"failed\", \"resultNote\": \"...\" }.",
     "",
     "CHAT VỚI CHỦ",
@@ -8207,13 +8438,13 @@ function agentGuide(name: string): string {
     "   Tin có ảnh/file của chủ thì kèm files: [{ name, url, expiresAt }]. Tải bằng url (không cần token, hạn 24 giờ; hết hạn thì đọc lại history để lấy url mới). deleted: true = chủ đã xóa file.",
     "",
     "Không làm việc ngoài lệnh: chat chỉ để hỏi đáp, việc sản xuất chỉ nhận ở bước 3. Không làm được thì đóng lệnh failed và ghi rõ lý do.",
-  ].join("\n");
+  ].filter((line, i, all) => line || all[i - 1]).join("\n");
 }
 
 async function handleBridgeHello(req: IncomingMessage, res: ServerResponse) {
   if (!(await requireBridgeToken(req, res))) return;
   const name = agentName(callerOf(req));
-  sendJson(res, 200, { ok: true, agent: name, guide: callerOf(req) === "Muse" ? undefined : agentGuide(name) });
+  sendJson(res, 200, { ok: true, agent: name, guide: agentGuide(name) });
 }
 
 /** GET/POST /api/agents, POST /api/agents/:id/token, DELETE /api/agents/:id.
@@ -8227,7 +8458,7 @@ async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?:
   // Agents call the web server, so it knows best when each was last seen.
   const seen = await agentsSeen(user.email, !seenOnly);
   const view = (a: AgentRecord) => ({ value: `agent:${a.id}`, id: a.id, name: a.name, hint: a.token_hint, status: a.status, lastSeenAt: seen?.agents?.[a.id] ?? a.last_seen_at, createdAt: a.created_at });
-  const list = () => ({ ok: true, serverUrl: PRODUCTION_BACKEND_URL, blocked: newOrdersBlocked(), museLastSeenAt: seen?.muse ?? museLastSeenAt, seenKnown: Boolean(seen), agents: listAgents(user.email).map(view) });
+  const list = () => ({ ok: true, serverUrl: agentServerUrl(), door: gate.isReady(), museGuide: agentGuide("Muse"), hours: agentHours(), restHint: restHint().trim(), blocked: newOrdersBlocked(), museLastSeenAt: seen?.muse ?? museLastSeenAt, seenKnown: Boolean(seen), agents: listAgents(user.email).map(view) });
   if (req.method === "GET" && !agentId) { sendJson(res, 200, list()); return; }
   const existing = agentId ? getAgent(agentId) : undefined;
   if (agentId && (!existing || existing.owner_email !== user.email || existing.status !== "active")) { sendJson(res, 404, { error: "Không tìm thấy agent này." }); return; }
@@ -8238,6 +8469,7 @@ async function handleAgents(req: IncomingMessage, res: ServerResponse, agentId?:
   }
   if (req.method === "DELETE" && existing) {
     saveAgentToken(existing.id, "");
+    await gate.dropKey(`agent:${existing.id}`).catch(() => {});
     for (const r of listPendingClaudeRequests()) {
       if ((safeParseJson(r.payload_json) as Record<string, unknown>).agentId === `agent:${existing.id}`) updateClaudeRequest(r.id, { status: "failed", result_note: "Agent này đã bị xóa — chọn agent khác rồi giao lại." });
     }
@@ -8412,7 +8644,7 @@ setInterval(() => {
   try {
     if (listProjectsWithPartsDoing().filter(settleDeliveredParts).length) emitDesktopDataChanged();
     for (const p of listProjectsOfUnmadeProducts()) markProductMade(p.id);
-    void autoJoinStories();
+    void settleAllStuckParts().then(autoJoinStories);
     void autoTranslateStories().catch((error) => console.error("Auto translate failed:", error instanceof Error ? error.message : String(error)));
   }
   catch (error) { console.error("Settle parts failed:", error instanceof Error ? error.message : String(error)); }
@@ -11715,6 +11947,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
 
+    const bridgePickedMatch = url.pathname.match(/^\/api\/bridge\/requests\/([^/]+)\/picked$/);
+    if (req.method === "POST" && bridgePickedMatch) {
+      await handleBridgePicked(req, res, bridgePickedMatch[1]);
+      return;
+    }
+
     const bridgeCompleteMatch = url.pathname.match(/^\/api\/bridge\/requests\/([^/]+)\/complete$/);
     if (req.method === "POST" && bridgeCompleteMatch) {
       await handleBridgeCompleteRequest(req, res, bridgeCompleteMatch[1]);
@@ -11892,6 +12130,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           const plan = readSubtitlePlan(JSON.stringify(raw));
           const before = readSubtitlePlan(getUserSettings(user.email).subtitle_plan);
           return JSON.stringify({ ...plan, savedAt: before.savedAt && before.auto === plan.auto ? before.savedAt : new Date().toISOString() });
+        })(),
+        agent_hours: (() => { // cấu hình cố định: chỉ đổi khi chủ sửa giờ hẹn của agent
+          const raw = (body as { agentHours?: unknown }).agentHours;
+          return raw && typeof raw === "object" ? JSON.stringify(readAgentHours(JSON.stringify(raw))) : undefined;
         })(),
         client_prefs: (() => {
           const raw = (body as { clientPrefs?: unknown }).clientPrefs;
@@ -13396,6 +13638,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         status: "failed",
         error_message: "Render cancelled",
       });
+      settleStuckParts(job.project_id);
       sendJson(res, 200, jobResponse(job.project_id, job.id));
       return;
     }
@@ -13537,6 +13780,8 @@ createServer((req, res) => {
     setInterval(() => void serverTrafficTick(), 60_000).unref();
     process.once("SIGTERM", () => { void serverTrafficTick(true).finally(() => process.exit(0)); });
   }
+  if (isSupabaseConfigured()) void gate.probe().then(() => gate.start(GATE_FAST_MS, GATE_SLOW_MS), () => {});
+  setInterval(() => void supabaseTrafficTick(), 60 * 60_000).unref();
   startDesktopEventsConsumer();
   startChannelAutoFetchScheduler();
   // Desktop instances only (no-op on production / when the file is

@@ -3928,9 +3928,11 @@
                 <input id="bridgeTokenInput" type="text" readonly style="flex:1;min-width:0;font-family:monospace;" />
                 <button class="btn" id="bridgeTokenCopyButton" type="button">Copy</button>
               </div>
+              <div id="museGuideBox" style="display:none;margin-top:8px;"><label>Lời dặn kết nối — gửi nguyên văn cho Muse</label><textarea id="museGuideText" readonly rows="8" style="width:100%;font-size:12px;"></textarea><button class="btn" id="museGuideCopyButton" type="button" style="margin-top:6px;">Copy lời dặn</button></div>
             </div>
             <p class="tiny" id="bridgeTokenEnvNote" style="display:none;margin-top:6px;">Token đang được cố định bằng cấu hình server — không thay đổi khi app chạy lại bản mới.</p>
           </div>
+          <div id="agentHoursBox" style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;margin-top:8px;"><strong>Giờ agent ghé nhận việc</strong><p class="tiny" style="margin-top:4px;">Đến giờ agent ghé một lần: có lệnh thì làm, hết lệnh thì nghỉ. Cần ngay thì nhắn "bắt đầu" bên trang của agent. Đổi giờ xong phải copy lại lời dặn gửi agent.</p><div id="agentHoursRow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;"></div></div>
           <div id="agentList"></div>
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;"><input id="agentNameInput" maxlength="40" placeholder="Tên agent, ví dụ: Claude, Muse (tk 2), Gemini" style="flex:1;min-width:200px;" /><button class="btn primary" id="agentAddButton" type="button">＋ Thêm agent</button></div>
           </div>
@@ -5964,9 +5966,9 @@
                 card("Cloudflare R2 (file)", "Free 10 GB",
                   r2 && r2.configured ? `<p class="tiny">Đã dùng <b>${r2Fmt(r2.totalBytes)}</b> / ${r2Fmt(r2.freeTierBytes)} (${r2.percentUsed}%) · ${r2.objectCount} file</p>${bar(r2.totalBytes, r2.freeTierBytes)}` : `<p class="tiny">Chưa cấu hình / chưa quét.</p>`,
                   "Đo thật bằng quét R2. Chi tiết dọn dẹp ở mục dưới.") +
-                card("Supabase (Chat AI)", "Free 500 MB",
-                  sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}` : `<p class="tiny">Chưa kết nối.</p>`,
-                  "Ước lượng từ nội dung chat, không phải số chính thức của Supabase.") +
+                card("Supabase (chat, lệnh agent)", "Free 500 MB, truyền 5 GB",
+                  sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}${sb.traffic === null || sb.traffic === undefined ? "" : `<p class="tiny">Truyền ra tháng này: <b>${r2Fmt(sb.traffic)}</b> / ${r2Fmt(sb.trafficLimitBytes)}</p>${bar(sb.traffic, sb.trafficLimitBytes)}`}` : `<p class="tiny">Chưa kết nối.</p>`,
+                  "App tự đo, không phải số chính thức của Supabase.") +
                 card("Render (server web)", srv.render.plan || "Free",
                   traffic + (!(srv.render.configured && typeof srv.render.deploysToday === "number") ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.render.error || "Server chưa trả số đo Render (có thể đang deploy bản mới) — bấm Làm mới sau ít phút.")}</p>` :
                   `<p class="tiny">Service: <b>${r2Esc(srv.render.serviceName || "—")}</b>${srv.render.suspended ? " · ⚠️ " + r2Esc(srv.render.suspended) : " · đang chạy"} · ${srv.render.serviceCount ?? 0} service</p><p class="tiny">Deploy hôm nay: <b>${srv.render.deploysToday ?? 0}</b> · tháng này: <b>${srv.render.deploysThisMonth ?? 0}</b>${srv.render.latestDeployAt ? ` · gần nhất ${new Date(srv.render.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.render.latestDeployStatus || "?")})` : ""}</p>${srv.render.deployError ? `<p class="tiny" style="color:#ef4444;">⚠️ Không đọc được deploy: ${r2Esc(srv.render.deployError)}</p>` : ""}`),
@@ -6121,7 +6123,10 @@
             const input = $("#bridgeTokenInput");
             if (input) input.value = bridgeTokenValue;
             if (box) box.style.display = "";
+            const guide = (await api("/api/agents?seen=1").catch(() => null))?.museGuide;
+            if (guide) { $("#museGuideText").value = guide; $("#museGuideBox").style.display = ""; }
           });
+          $("#museGuideCopyButton").addEventListener("click", async () => { await navigator.clipboard.writeText($("#museGuideText").value); toast("Đã copy lời dặn. Dán cho Muse."); });
         }
         const museHead = $("#museTokenHead");
         if (museHead && !museHead.dataset.bound) {
@@ -6215,7 +6220,7 @@
           const seen = agentSeenText(chatAiLastSeen(), Boolean(chatAiState.seen))[0];
           const why = !chatAiState.seen ? "App chưa hỏi được máy chủ."
             : seen === "Đang kết nối" ? `${who} vẫn kết nối nhưng chưa lấy tin này.`
-            : seen === "Chưa kết nối" ? `${who} chưa kết nối.` : `${who} đã ${seen.toLowerCase()}. Mở ${who} kiểm tra phần tự đọc tin.`;
+            : seen === "Chưa kết nối" ? `${who} chưa kết nối.` : `${who} đã ${seen.toLowerCase()}. ${state.agentsRestHint || `Mở ${who} kiểm tra phần tự đọc tin.`}`;
           return { text: `⚠️ ${who} chưa đọc tin sau ${ago}. ${why}`, warn: true };
         }
 
@@ -16333,7 +16338,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadAgents(seenOnly = false) {
         const d = await api(`/api/agents${seenOnly ? "?seen=1" : ""}`);
         state.agents = d.agents || [];
-        state.agentsBlocked = d.blocked || null; state.agentsSeenKnown = d.seenKnown;
+        state.agentsBlocked = d.blocked || null; state.agentsSeenKnown = d.seenKnown; state.agentHours = d.hours; state.agentsRestHint = d.restHint || "";
         const musePill = $("#museSeenPill");
         if (musePill) {
           const [seen, color] = agentSeenText(d.museLastSeenAt, d.seenKnown);
@@ -16431,9 +16436,32 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (pill) [pill.textContent, pill.style.background] = agentSeenText(a.lastSeenAt, state.agentsSeenKnown);
         });
       }
+      function renderAgentHours() {
+        const row = $("#agentHoursRow"), hours = state.agentHours;
+        if (!row || !hours) return;
+        row.innerHTML = hours.times.map((t) => `<span class="pill" style="display:inline-flex;gap:6px;align-items:center;">${t}${hours.times.length > 1 ? `<button type="button" data-hour-drop="${t}" title="Bỏ giờ này" aria-label="Bỏ ${t}" style="border:0;background:none;color:inherit;cursor:pointer;padding:0;">✕</button>` : ""}</span>`).join("")
+          + `<input type="time" id="agentHourInput" aria-label="Giờ mới" style="width:auto;" /><button class="btn" type="button" id="agentHourAdd">＋ Thêm giờ</button><span class="tiny">Giờ ${escapeHtml(hours.tz)}</span>`;
+        const save = async (times) => {
+          try {
+            await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentHours: { times, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } }) });
+            const data = await loadAgents(true);
+            renderAgentHours();
+            if (data?.museGuide) $("#museGuideText").value = data.museGuide;
+            agentReveal = null; renderAgentList();
+            toast("Đã lưu giờ. Copy lại lời dặn gửi cho agent.");
+          } catch (err) { showError(err); }
+        };
+        row.querySelectorAll("[data-hour-drop]").forEach((b) => b.addEventListener("click", () => save(hours.times.filter((t) => t !== b.dataset.hourDrop))));
+        $("#agentHourAdd").addEventListener("click", () => {
+          const t = $("#agentHourInput").value;
+          if (!t) { toast("Chọn giờ trước."); return; }
+          if (hours.times.length >= 8) { toast("Tối đa 8 giờ mỗi ngày."); return; }
+          save([...hours.times, t]);
+        });
+      }
       function bindAgentSettings() {
         agentReveal = null;
-        loadAgents().then(renderAgentList).catch(() => {});
+        loadAgents().then(() => { renderAgentList(); renderAgentHours(); }).catch(() => {});
         if (!bindAgentSettings.timer) bindAgentSettings.timer = setInterval(() => refreshAgentSeen().catch(() => {}), 20000);
         const add = $("#agentAddButton");
         if (!add || add.dataset.bound) return;

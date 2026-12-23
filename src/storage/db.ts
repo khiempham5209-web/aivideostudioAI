@@ -224,6 +224,7 @@ export interface UserSettingsRecord {
   voice_default: string | null;
   /** JSON {langs, worker, auto, savedAt}: see subtitle-langs.ts. */
   subtitle_plan: string | null;
+  agent_hours: string | null;
   /** Kiểu nền: classic | flat | glass | n-line … n-accent; trống = classic. */
   ui_look: string | null;
   /** Map "api:HH:MM"|"bot:HH:MM" -> "YYYY-MM-DD" đã chạy, chống trùng
@@ -584,6 +585,7 @@ db.exec(`
     channel_links TEXT,
     voice_default TEXT,
     subtitle_plan TEXT,
+    agent_hours TEXT,
     ui_look TEXT,
     channel_auto_runs TEXT,
     product_rules TEXT,
@@ -1053,6 +1055,7 @@ for (const statement of [
   "ALTER TABLE user_settings ADD COLUMN channel_links TEXT",
   "ALTER TABLE user_settings ADD COLUMN voice_default TEXT",
   "ALTER TABLE user_settings ADD COLUMN subtitle_plan TEXT",
+  "ALTER TABLE user_settings ADD COLUMN agent_hours TEXT",
   "ALTER TABLE user_settings ADD COLUMN ui_look TEXT",
   "ALTER TABLE user_settings ADD COLUMN channel_auto_runs TEXT",
 ]) {
@@ -1451,6 +1454,7 @@ async function initPostgresMirror() {
         channel_links TEXT,
     voice_default TEXT,
     subtitle_plan TEXT,
+    agent_hours TEXT,
     ui_look TEXT,
         channel_auto_runs TEXT,
         product_rules TEXT,
@@ -1877,6 +1881,7 @@ async function initPostgresMirror() {
     { label: "user_settings.channel_links", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_links TEXT` },
     { label: "user_settings.voice_default", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS voice_default TEXT` },
     { label: "user_settings.subtitle_plan", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS subtitle_plan TEXT` },
+    { label: "user_settings.agent_hours", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS agent_hours TEXT` },
     { label: "user_settings.ui_look", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS ui_look TEXT` },
     { label: "user_settings.channel_auto_runs", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS channel_auto_runs TEXT` },
     { label: "user_settings.field_stamps_json", sql: `ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS field_stamps_json TEXT` },
@@ -4364,6 +4369,18 @@ export function listAgents(ownerEmail: string): AgentRecord[] {
   return db.prepare("SELECT * FROM agents WHERE owner_email = ? ORDER BY created_at").all(ownerEmail) as AgentRecord[];
 }
 
+/** Accounts used on this machine. */
+export function knownOwnerEmails(): string[] {
+  return (db.prepare("SELECT email FROM user_settings ORDER BY updated_at DESC").all() as Array<{ email: string }>).map((r) => r.email);
+}
+export function storedAgentHours(): string | null {
+  const row = db.prepare("SELECT agent_hours FROM user_settings WHERE agent_hours IS NOT NULL ORDER BY updated_at DESC LIMIT 1").get() as { agent_hours: string } | undefined;
+  return row?.agent_hours ?? null;
+}
+export function listAllAgents(): AgentRecord[] {
+  return db.prepare("SELECT * FROM agents ORDER BY created_at").all() as unknown as AgentRecord[];
+}
+
 export function getAgent(agentId: string): AgentRecord | undefined {
   return db.prepare("SELECT * FROM agents WHERE id = ?").get(agentId) as AgentRecord | undefined;
 }
@@ -4754,13 +4771,10 @@ export function getLatestVideoOfProject(projectId: string): { path: string; at: 
  * with 409s. Mark stale ones failed so the owner can simply retry.
  * Age-guarded so a job genuinely running on another instance (exe vs
  * web sharing the mirror) is never touched while it still reports. */
-export function cleanupStaleRenderJobs(maxAgeMs = 10 * 60 * 1000): number {
-  const cutoff = new Date(Date.now() - maxAgeMs).toISOString();
-  const stale = db
-    .prepare("SELECT id FROM render_jobs WHERE status IN ('queued','running') AND updated_at < ?")
-    .all(cutoff) as Array<{ id: string }>;
-  for (const row of stale) {
-    updateRenderJob(row.id, {
+export function cleanupStaleRenderJobs(maxAgeMs = 10 * 60 * 1000, alive?: ReadonlySet<string>): number {
+  const stale = staleRenderJobIds(maxAgeMs, alive);
+  for (const id of stale) {
+    updateRenderJob(id, {
       status: "failed",
       current_step: "Failed",
       error_message: "Job bị treo từ phiên trước (app đóng giữa chừng) — đã tự dọn, bấm tạo lại.",
@@ -4768,6 +4782,13 @@ export function cleanupStaleRenderJobs(maxAgeMs = 10 * 60 * 1000): number {
     });
   }
   return stale.length;
+}
+
+/** Jobs not heard from for `maxAgeMs`, except those in `alive`. */
+export function staleRenderJobIds(maxAgeMs: number, alive?: ReadonlySet<string>): string[] {
+  const cutoff = new Date(Date.now() - maxAgeMs).toISOString();
+  const rows = db.prepare("SELECT id FROM render_jobs WHERE status IN ('queued','running') AND updated_at < ?").all(cutoff) as Array<{ id: string }>;
+  return rows.map((row) => row.id).filter((id) => !alive?.has(id));
 }
 
 export function getRenderJob(jobId: string): RenderJobRecord | undefined {
@@ -6173,7 +6194,7 @@ const SETTINGS_FIELD_GROUPS = {
   fixedAccount: [
     "storage_quota_bytes", "credits", "default_language", "default_ratio", "default_quality",
     "theme", "ui_scale", "storage_mode", "save_root", "nav_config", "nav_visible_count",
-    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links", "voice_default", "subtitle_plan", "ui_look",
+    "speech_normalize", "notif_sound", "product_rules", "story_rules", "theme_colors", "client_prefs", "channel_links", "voice_default", "subtitle_plan", "agent_hours", "ui_look",
   ],
   transient: ["client_saved_at", "channel_auto_last_run", "channel_auto_runs"],
 } as const;
@@ -6267,7 +6288,7 @@ export function getUserSettings(email: string): UserSettingsRecord {
 
 export function updateUserSettings(
   email: string,
-  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links" | "voice_default" | "subtitle_plan" | "ui_look">>,
+  data: Partial<Pick<UserSettingsRecord, "storage_quota_bytes" | "credits" | "default_language" | "default_ratio" | "default_quality" | "theme" | "ui_scale" | "storage_mode" | "save_root" | "nav_config" | "nav_visible_count" | "client_saved_at" | "speech_normalize" | "notif_sound" | "channel_auto_fetch" | "channel_auto_time" | "channel_auto_last_run" | "channel_auto_config" | "channel_auto_runs" | "product_rules" | "story_rules" | "theme_colors" | "client_prefs" | "channel_links" | "voice_default" | "subtitle_plan" | "agent_hours" | "ui_look">>,
 ): UserSettingsRecord {
   const current = getUserSettings(email);
   const stamps = parseFieldStamps(current as unknown as Record<string, unknown>);
@@ -6280,7 +6301,7 @@ export function updateUserSettings(
   }
   db.prepare(`
     UPDATE user_settings
-    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, voice_default = ?, subtitle_plan = ?, ui_look = ?, field_stamps_json = ?, updated_at = ?
+    SET storage_quota_bytes = ?, credits = ?, default_language = ?, default_ratio = ?, default_quality = ?, theme = ?, ui_scale = ?, storage_mode = ?, save_root = ?, nav_config = ?, nav_visible_count = ?, client_saved_at = ?, speech_normalize = ?, notif_sound = ?, channel_auto_fetch = ?, channel_auto_time = ?, channel_auto_last_run = ?, channel_auto_config = ?, channel_auto_runs = ?, product_rules = ?, story_rules = ?, theme_colors = ?, client_prefs = ?, channel_links = ?, voice_default = ?, subtitle_plan = ?, agent_hours = ?, ui_look = ?, field_stamps_json = ?, updated_at = ?
     WHERE email = ?
   `).run(
     data.storage_quota_bytes ?? current.storage_quota_bytes,
@@ -6309,6 +6330,7 @@ export function updateUserSettings(
     data.channel_links === undefined ? (current.channel_links ?? null) : data.channel_links,
     data.voice_default === undefined ? (current.voice_default ?? null) : data.voice_default,
     data.subtitle_plan === undefined ? (current.subtitle_plan ?? null) : data.subtitle_plan,
+    data.agent_hours === undefined ? (current.agent_hours ?? null) : data.agent_hours,
     data.ui_look ?? current.ui_look ?? null,
     JSON.stringify(stamps),
     nowIso(),

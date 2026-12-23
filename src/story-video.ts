@@ -46,3 +46,27 @@ export function autoVideoStep(x: {
   if (x.missingVoices > 0) return x.auto?.voiceFixedFor === x.voiceId ? "wait" : "voice";
   return "render";
 }
+
+/** Notes the exe writes on a row while its own job runs; a row an agent works on never carries them. */
+export const EXE_BUSY_NOTES = { render: "Đang render video", timeline: "Đang ghép/render video từ timeline", voice: "Đang tạo voice trên exe" };
+const busyNotes: string[] = Object.values(EXE_BUSY_NOTES);
+
+/** A row still saying "doing" after its job ended (stopped, or the app closed
+ *  halfway): what it should say. null = leave it alone. */
+export function settledPart(x: {
+  part: "voice" | "video"; status?: string; note?: string; updatedAt?: string; auto?: boolean;
+  job?: { status: string; error?: string | null }; hasResult: boolean; now: number; graceMs: number;
+}): { status: "todo" | "done" | "error"; note: string } | null {
+  if (x.status !== "doing" || !busyNotes.includes(x.note ?? "")) return null;
+  if (x.job && !["completed", "failed", "cancelled"].includes(x.job.status)) return null;
+  if (x.now - Date.parse(x.updatedAt ?? "") < x.graceMs) return null;
+  // A join cut off halfway is picked up again by autoJoinStories.
+  if (x.auto && x.job?.status === "failed") return null;
+  const what = x.part === "video" ? "video" : "voice";
+  if (x.job?.status === "completed" && x.hasResult) return { status: "done", note: x.part === "video" ? "Video đã ghép xong" : "Voice xong" };
+  const failed = x.job?.status === "failed";
+  if (x.hasResult) return { status: "done", note: `Lần làm sau ${failed ? "bị ngắt" : "đã dừng"}, vẫn giữ ${what} trước đó` };
+  return failed
+    ? { status: "error", note: `Chưa có ${what}: ${x.job?.error || "bị ngắt giữa chừng, bấm tạo lại"}`.slice(0, 300) }
+    : { status: "todo", note: `Đã dừng, chưa có ${what}` };
+}
