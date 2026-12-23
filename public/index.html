@@ -5941,16 +5941,26 @@
             const card = (title, plan, body, note) => `<div class="panel"><div class="panel-body field-stack"><label>${title}</label><p class="tiny">Gói: <b>${plan}</b></p>${body}<p class="tiny">${note}</p></div></div>`;
             const bar = (used, limit) => { const pct = limit ? Math.min(100, used / limit * 100) : 0; return `<div style="height:8px;border-radius:6px;background:rgba(127,127,127,.25);overflow:hidden;"><div style="height:100%;width:${pct}%;background:${pct > 90 ? "#ef4444" : pct > 70 ? "#f59e0b" : "#10b981"};"></div></div>`; };
             try {
-              const [srv, r2, sb] = await Promise.all([
+              const [srv, r2, sb, sync] = await Promise.all([
                 api("/api/storage/servers"),
                 api("/api/storage/usage").catch(() => null),
                 api("/api/storage/supabase").catch(() => null),
+                api("/api/storage/sync-log?device=all&table=all&page=1&pageSize=50").catch(() => null),
               ]);
+              // Số Neon tính cho mọi máy; chưa có thì cộng số đo trên đường truyền. Log riêng của máy này không đủ để báo.
+              const nDay = sync?.today?.day || "", nWire = (sync?.wire?.daily || []).filter((w) => w.day < nDay), nOff = sync?.neonOfficial;
+              const nUsed = nOff && Date.now() - Date.parse(nOff.fetchedAt) < 36 * 3600e3 ? nOff.dataTransferBytes : (sync?.wire?.daily || []).filter((w) => w.day.startsWith(nDay.slice(0, 7))).reduce((a, w) => a + w.rxBytes, 0);
+              const nWeek = nWire.slice(-7), nPace = nWeek.length ? nWeek.reduce((a, w) => a + w.rxBytes, 0) / nWeek.length * 30 : 0;
               const resetTxt = srv.neon.resetAt ? new Date(srv.neon.resetAt).toLocaleDateString("vi-VN") : "—";
+              const rt = srv.renderTraffic || {}, sent = rt.month;
+              const KINDS = { files: "File agent nộp", agent: "Agent nhận việc", web: "Mở app trên web", shop: "Trang bán hàng", app: "App trên máy", neon: "Ghi vào Neon" };
+              const traffic = (rt.stopped ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ Render đang tạm dừng server web. Agent chưa nhận được việc, web chưa mở được.</p>` : "")
+                + (sent?.since ? `<p class="tiny">Băng thông tháng này: <b>${r2Fmt(sent.bytes)}</b> / ${r2Fmt(rt.limitBytes)}</p>${bar(sent.bytes, rt.limitBytes)}<p class="tiny">${Object.entries(sent.kinds).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${KINDS[k] || r2Esc(k)}: ${r2Fmt(v)}`).join(" · ")}</p><p class="tiny">App tự đếm từ ${new Date(sent.since).toLocaleDateString("vi-VN", { timeZone: "UTC" })}. Số chính thức xem ở Render ▸ Metrics.</p>`
+                  : `<p class="tiny">Băng thông miễn phí: ${r2Fmt(rt.limitBytes || 0)}/tháng. Chưa có số đếm trong tháng này.</p>`);
               mount.innerHTML =
                 card("Neon (dữ liệu app)", srv.neon.plan,
-                  `<p class="tiny">Truyền dữ liệu tháng này (đo từ log app): <b>${r2Fmt(srv.neon.sync.month.approxBytes)}</b> / ${r2Fmt(srv.neon.transferLimitBytes)} · ${srv.neon.sync.month.merges} lần đồng bộ</p>${bar(srv.neon.sync.month.approxBytes, srv.neon.transferLimitBytes)}<p class="tiny">Hôm nay: ${r2Fmt(srv.neon.sync.today.approxBytes)} · ${srv.neon.sync.today.merges} lần · Reset hạn mức: ${resetTxt}</p>`,
-                  srv.neon.note) +
+                  `<p class="tiny">Truyền dữ liệu tháng này, mọi máy: <b>${r2Fmt(nUsed)}</b> / ${r2Fmt(srv.neon.transferLimitBytes)}</p>${bar(nUsed, srv.neon.transferLimitBytes)}<p class="tiny"${nPace > SDASH_TARGET ? ' style="color:#ef4444;font-weight:600;"' : ""}>${nPace > SDASH_TARGET ? "⚠️ " : ""}Nhịp 7 ngày qua: khoảng ${r2Fmt(nPace)}/tháng, hạn mức từ 1/1/2027 là ${r2Fmt(SDASH_TARGET)}.</p><p class="tiny">Reset hạn mức: ${resetTxt}</p>`,
+                  nOff ? "Số Neon tính. Xem từng ngày ở Log lịch sử truyền ▸ Dashboard." : "Đo trên đường truyền của các máy. Số chính thức xem tại Neon Console.") +
                 card("Cloudflare R2 (file)", "Free 10 GB",
                   r2 && r2.configured ? `<p class="tiny">Đã dùng <b>${r2Fmt(r2.totalBytes)}</b> / ${r2Fmt(r2.freeTierBytes)} (${r2.percentUsed}%) · ${r2.objectCount} file</p>${bar(r2.totalBytes, r2.freeTierBytes)}` : `<p class="tiny">Chưa cấu hình / chưa quét.</p>`,
                   "Đo thật bằng quét R2. Chi tiết dọn dẹp ở mục dưới.") +
@@ -5958,8 +5968,8 @@
                   sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}` : `<p class="tiny">Chưa kết nối.</p>`,
                   "Ước lượng từ nội dung chat, không phải số chính thức của Supabase.") +
                 card("Render (server web)", srv.render.plan || "Free",
-                  !(srv.render.configured && typeof srv.render.deploysToday === "number") ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.render.error || "Server chưa trả số đo Render (có thể đang deploy bản mới) — bấm Làm mới sau ít phút.")}</p>` :
-                  `<p class="tiny">Service: <b>${r2Esc(srv.render.serviceName || "—")}</b>${srv.render.suspended ? " · ⚠️ " + r2Esc(srv.render.suspended) : " · đang chạy"} · ${srv.render.serviceCount ?? 0} service</p><p class="tiny">Deploy hôm nay: <b>${srv.render.deploysToday ?? 0}</b> · tháng này: <b>${srv.render.deploysThisMonth ?? 0}</b>${srv.render.latestDeployAt ? ` · gần nhất ${new Date(srv.render.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.render.latestDeployStatus || "?")})` : ""}</p>${srv.render.deployError ? `<p class="tiny" style="color:#ef4444;">⚠️ Không đọc được deploy: ${r2Esc(srv.render.deployError)}</p>` : ""}`,
+                  traffic + (!(srv.render.configured && typeof srv.render.deploysToday === "number") ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.render.error || "Server chưa trả số đo Render (có thể đang deploy bản mới) — bấm Làm mới sau ít phút.")}</p>` :
+                  `<p class="tiny">Service: <b>${r2Esc(srv.render.serviceName || "—")}</b>${srv.render.suspended ? " · ⚠️ " + r2Esc(srv.render.suspended) : " · đang chạy"} · ${srv.render.serviceCount ?? 0} service</p><p class="tiny">Deploy hôm nay: <b>${srv.render.deploysToday ?? 0}</b> · tháng này: <b>${srv.render.deploysThisMonth ?? 0}</b>${srv.render.latestDeployAt ? ` · gần nhất ${new Date(srv.render.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.render.latestDeployStatus || "?")})` : ""}</p>${srv.render.deployError ? `<p class="tiny" style="color:#ef4444;">⚠️ Không đọc được deploy: ${r2Esc(srv.render.deployError)}</p>` : ""}`),
                   srv.render.configured && typeof srv.render.deploysToday === "number" ? String(srv.render.note || "").replace(/Chưa nối API đo[^.]*\.?/g, "").trim() : "512MB RAM, ngủ khi không dùng, 750 giờ instance/tháng.") +
                 card("Vercel (trang web)", srv.vercel.plan || "Hobby (Free)",
                   !(srv.vercel.configured && typeof srv.vercel.deploymentsToday === "number") ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.vercel.error || "Server chưa trả số đo Vercel (có thể đang deploy bản mới) — bấm Làm mới sau ít phút.")}</p>` :
@@ -6601,8 +6611,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (!chatAiState.live || !chatAiState.threadId) return;
           chatAiSendHeartbeat();
           try {
-            const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(chatAiState.threadId)}`);
-            const msgs = Array.isArray(data.messages) ? data.messages : [];
+            const have = chatAiState.messages, end = have[have.length - 1];
+            const data = await api(`/api/chat/messages?threadId=${encodeURIComponent(chatAiState.threadId)}&known=${encodeURIComponent(`${have.length}.${end?.id ?? ""}.${end?.status ?? ""}`)}`);
+            const msgs = data.unchanged ? have : Array.isArray(data.messages) ? data.messages : [];
             if (data.seen !== undefined) chatAiState.seen = data.seen;
             const lastKnown = chatAiState.messages[chatAiState.messages.length - 1];
             const lastNew = msgs[msgs.length - 1];

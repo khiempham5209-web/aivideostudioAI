@@ -1,4 +1,5 @@
 import { SUBTITLE_LANGS, subtitleKey } from "../subtitle-langs.js";
+import { addTraffic, putBackTraffic, takeTraffic, trafficDay } from "../server-traffic.js";
 import { mkdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
@@ -1190,6 +1191,7 @@ const wireMem = { day: "", rx: 0, tx: 0, conns: 0 };
 function wireAdd(rx: number, tx: number, conns = 0) {
   const day = localDayKey();
   if (wireMem.day && wireMem.day !== day) wireFlushLocal();
+  addTraffic("neon", tx, conns);
   wireMem.day = day; wireMem.rx += rx; wireMem.tx += tx; wireMem.conns += conns;
 }
 pgPool?.on("connect", (client) => {
@@ -1882,6 +1884,7 @@ async function initPostgresMirror() {
     { label: "sync_log_detail", sql: `CREATE TABLE IF NOT EXISTS sync_log_detail (at TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', tables_json TEXT NOT NULL, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1, warning TEXT, PRIMARY KEY(at, device_id))` },
     { label: "sync_daily_summary", sql: `CREATE TABLE IF NOT EXISTS sync_daily_summary (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', merges INTEGER NOT NULL DEFAULT 0, total_rows BIGINT NOT NULL DEFAULT 0, approx_bytes BIGINT NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id, account_email))` },
     { label: "sync_wire_daily", sql: `CREATE TABLE IF NOT EXISTS sync_wire_daily (day TEXT NOT NULL, device_id TEXT NOT NULL, device_label TEXT NOT NULL, rx_bytes BIGINT NOT NULL DEFAULT 0, tx_bytes BIGINT NOT NULL DEFAULT 0, connections INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, device_id))` },
+    { label: "server_traffic_daily", sql: `CREATE TABLE IF NOT EXISTS server_traffic_daily (day TEXT NOT NULL, kind TEXT NOT NULL, bytes BIGINT NOT NULL DEFAULT 0, hits BIGINT NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day, kind))` },
     { label: "neon_usage_snapshot", sql: `CREATE TABLE IF NOT EXISTS neon_usage_snapshot (id TEXT PRIMARY KEY, data_transfer_bytes BIGINT NOT NULL DEFAULT 0, written_data_bytes BIGINT NOT NULL DEFAULT 0, period_start TEXT, period_end TEXT, fetched_at TEXT NOT NULL, device_label TEXT NOT NULL DEFAULT '')` },
     { label: "render_jobs.drive_file_id", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_file_id TEXT` },
     { label: "render_jobs.drive_link", sql: `ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS drive_link TEXT` },
@@ -2494,6 +2497,34 @@ export function syncTransferSummary() {
 }
 
 /** Hạn mức truyền dữ liệu Neon theo tháng (giờ VN): 5 GB tới hết 12/2026, từ 01/2027 còn 500 MB. */
+let trafficSavedAt = Date.now();
+/** Web server only. Goes along while Neon is awake anyway, else twice an hour. */
+export async function saveServerTraffic(force = false): Promise<boolean> {
+  if (!pgPool || (!force && Date.now() - trafficSavedAt < (neonIsAwake() ? 5 : 30) * 60_000)) return false;
+  const rows = takeTraffic();
+  if (!rows.length) return false;
+  trafficSavedAt = Date.now();
+  try {
+    await pgPool.query(`INSERT INTO server_traffic_daily (day, kind, bytes, hits, updated_at) SELECT day, kind, bytes, hits, $5::text FROM unnest($1::text[], $2::text[], $3::bigint[], $4::bigint[]) AS t(day, kind, bytes, hits)
+      ON CONFLICT (day, kind) DO UPDATE SET bytes = server_traffic_daily.bytes + EXCLUDED.bytes, hits = server_traffic_daily.hits + EXCLUDED.hits, updated_at = EXCLUDED.updated_at`,
+      [rows.map((r) => r.day), rows.map((r) => r.kind), rows.map((r) => r.bytes), rows.map((r) => r.hits), new Date().toISOString()]);
+    return true;
+  } catch (error) {
+    putBackTraffic(rows);
+    console.warn("server traffic not saved:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+/** This month's bytes per kind, straight from Neon: works while the web server is stopped. */
+export async function readServerTraffic(): Promise<{ since: string | null; bytes: number; kinds: Record<string, number> } | null> {
+  if (!pgPool) return null;
+  try {
+    const month = trafficDay().slice(0, 7);
+    const rows = (await pgPool.query("SELECT kind, SUM(bytes) AS bytes, MIN(day) AS since FROM server_traffic_daily WHERE day >= $1 GROUP BY kind", [`${month}-01`])).rows as Array<{ kind: string; bytes: string; since: string }>;
+    const kinds = Object.fromEntries(rows.map((r) => [r.kind, Number(r.bytes)]));
+    return { since: rows.map((r) => r.since).sort()[0] ?? null, bytes: Object.values(kinds).reduce((a, b) => a + b, 0), kinds };
+  } catch { return null; }
+}
 export function neonTransferLimitBytes(day: string): number { return day >= "2027-01-01" ? 500 * 1024 ** 2 : 5 * 1024 ** 3; }
 // ===== Neon API (official project usage), key kept on this machine only =====
 type NeonApiConfig = { apiKey: string; projectId: string; source: "env" | "local" };

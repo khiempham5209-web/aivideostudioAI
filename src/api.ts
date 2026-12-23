@@ -37,6 +37,8 @@ import pLimit from "p-limit";
 import { getDurationSec } from "./assets/audio-tools.js";
 import { generateOmniVideo, downloadVeoVideoFromUri } from "./video-gen/veo-client.js";
 import { fetchMedia } from "./assets/image-fetcher.js";
+import { gzipSync } from "node:zlib";
+import { addTraffic, RENDER_FREE_BYTES, trafficDay, trafficKindOf, trafficLevel } from "./server-traffic.js";
 import { CHAT_MAX_FILES, deleteChatFiles, fileLine, listChatFiles, saveChatFile, withAgentFiles } from "./chat-files.js";
 import { forgetFileTrash, listFileTrash, newFileTrash, saveFileTrash, type FileTrash } from "./file-trash.js";
 import { listTrashOwners } from "./storage/db.js";
@@ -200,6 +202,8 @@ import {
   setRemoteReportsLive,
   getActiveAgentByTokenHash,
   getAgent,
+  readServerTraffic,
+  saveServerTraffic,
   listAgents,
   saveAgent,
   saveAgentToken,
@@ -285,9 +289,27 @@ function assertAgentUsable(ownerEmail: string, value: unknown): string | null {
  * chia clip, lệnh loại mới sẽ rơi nhầm vào tay Muse — nên exe chặn lại. */
 const MIN_WEB_FOR_AGENTS = "1.4.12";
 let webVersionSeen: string | null = null;
+/** Render answers for a server it has stopped (monthly free bandwidth used up, or stopped by hand). */
+let webStopped = false;
+const WEB_STOPPED_TEXT = "Agent chưa nhận được việc, web chưa mở được. Thường do hết 5 GB băng thông miễn phí của tháng: chờ sang tháng, hoặc vào Render xem phần Billing. App trên máy vẫn dùng bình thường.";
+function noteToOwners(dedupeKey: string, title: string, body: string) {
+  for (const ownerEmail of ALLOWED_EMAILS) {
+    try { if (createNotification({ ownerEmail, kind: "server_traffic", title, body, linkPage: "storage-manager", dedupeKey })) emitNotificationsChanged(); }
+    catch (error) { console.error("Server notice failed:", error instanceof Error ? error.message : String(error)); }
+  }
+}
+/** Web server: save what was sent and warn before Render stops the server. */
+async function serverTrafficTick(force = false) {
+  if (!(await saveServerTraffic(force))) return;
+  const month = await readServerTraffic(), level = trafficLevel(month?.bytes ?? 0);
+  if (level && month) noteToOwners(`render-traffic-${level}:${trafficDay().slice(0, 7)}`, `Server web đã dùng ${level}% băng thông tháng này`,
+    `${(month.bytes / 1024 ** 3).toFixed(1)} / 5 GB miễn phí. Hết 5 GB thì Render tạm dừng server tới tháng sau: agent không nhận việc, web không mở được.`);
+}
 async function refreshWebVersion() {
   try {
     const res = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/version`, { signal: AbortSignal.timeout(8000) });
+    webStopped = res.status === 503 && /^suspend/.test(res.headers.get("x-render-routing") ?? "");
+    if (webStopped) noteToOwners(`render-stopped:${trafficDay().slice(0, 7)}`, "Server web đang bị Render tạm dừng", WEB_STOPPED_TEXT);
     if (res.ok) webVersionSeen = String(((await res.json()) as { version?: string }).version ?? "") || webVersionSeen;
   } catch { /* offline: keep what was last seen */ }
 }
@@ -296,12 +318,14 @@ async function refreshWebVersion() {
 const MIN_WEB_FOR_SUBTITLES = "1.4.23";
 function subtitleOrdersBlocked(): string | null {
   if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
+  if (webStopped) { void refreshWebVersion(); return `Server web đang bị Render tạm dừng. ${WEB_STOPPED_TEXT}`; }
   if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_SUBTITLES) >= 0) return null;
   void refreshWebVersion();
   return `Agent nộp bản dịch qua web, mà web đang ở bản ${webVersionSeen ?? "chưa rõ"}. Cần phát hành bản ${MIN_WEB_FOR_SUBTITLES} trước.`;
 }
 function newOrdersBlocked(): string | null {
   if (IS_PRODUCTION || DISABLE_WEB_RENDER || !process.env.DATABASE_URL) return null;
+  if (webStopped) { void refreshWebVersion(); return `Server web đang bị Render tạm dừng. ${WEB_STOPPED_TEXT}`; }
   if (webVersionSeen && compareVersions(webVersionSeen, MIN_WEB_FOR_AGENTS) >= 0) return null;
   void refreshWebVersion(); // the web may just have been updated: the next try sees it
   return `Web đang chạy bản ${webVersionSeen ?? "chưa rõ"}, chưa dùng được phần này. Cần cập nhật web lên ${MIN_WEB_FOR_AGENTS} trở lên.`;
@@ -536,11 +560,15 @@ function isValidOAuthState(state: string): boolean {
   return decodeOAuthState(state) !== null;
 }
 
+/** The web server pays for every byte it sends; on this PC packing gains nothing. */
+const wantsGzip = (res: ServerResponse) => IS_PRODUCTION && /\bgzip\b/.test(String(res.req?.headers["accept-encoding"] ?? ""));
 function sendJson(res: ServerResponse, statusCode: number, data: unknown) {
-  const body = JSON.stringify(data, null, 2);
+  const text = IS_PRODUCTION ? JSON.stringify(data) : JSON.stringify(data, null, 2);
+  const pack = text.length > 1024 && wantsGzip(res), body = pack ? gzipSync(text) : Buffer.from(text);
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(body),
+    "Content-Length": body.length,
+    ...(pack ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } : {}),
   });
   res.end(body);
 }
@@ -787,6 +815,8 @@ function humanBytes(bytes: number) {
   return `${value >= 10 || unit === 0 ? value.toFixed(0) : value.toFixed(2)} ${units[unit]}`;
 }
 
+/** Page files, packed once per version of the file. */
+const packedFiles = new Map<string, { stamp: string; body: Buffer }>();
 async function sendStatic(res: ServerResponse, pathname: string) {
   const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
   if (relativePath.includes("..")) {
@@ -796,11 +826,20 @@ async function sendStatic(res: ServerResponse, pathname: string) {
 
   try {
     const filePath = resolve(PUBLIC_DIR, relativePath);
+    const info = await stat(filePath), stamp = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
+    const type = contentType(filePath);
+    // The browser asks each time, and gets the file again only when it has changed.
+    const headers = { "Content-Type": type, ETag: `W/${stamp}`, "Cache-Control": "no-cache", Vary: "Accept-Encoding" };
+    if (String(res.req?.headers["if-none-match"] ?? "").includes(stamp)) { res.writeHead(304, headers); res.end(); return; }
+    if (wantsGzip(res) && /text|javascript|json|svg/.test(type)) {
+      let packed = packedFiles.get(filePath);
+      if (packed?.stamp !== stamp) packedFiles.set(filePath, packed = { stamp, body: gzipSync(await readFile(filePath)) });
+      res.writeHead(200, { ...headers, "Content-Encoding": "gzip", "Content-Length": packed.body.length });
+      res.end(packed.body);
+      return;
+    }
     const body = await readFile(filePath);
-    res.writeHead(200, {
-      "Content-Type": contentType(filePath),
-      "Content-Length": body.length,
-    });
+    res.writeHead(200, { ...headers, "Content-Length": body.length });
     res.end(body);
   } catch {
     sendJson(res, 404, { error: "Not found" });
@@ -1257,6 +1296,7 @@ async function handleServersUsage(req: IncomingMessage, res: ServerResponse) {
     }
   }
   sendJson(res, 200, {
+    renderTraffic: { limitBytes: RENDER_FREE_BYTES, stopped: webStopped, month: await readServerTraffic() },
     neon: { plan: "Free", source: "measured-sync-log", transferLimitBytes: neonTransferLimitBytes(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date())), computeLimitCuHours: 100, storageLimitBytes: 512 * 1024 ** 2, resetAt: reset, sync: syncTransferSummary(), log: listSyncTransferLog(100), note: "Dung lượng truyền đo từ log đồng bộ của chính app (ước lượng theo dữ liệu kéo về); số chính thức xem tại Neon Console." },
     render: usage.render,
     vercel: usage.vercel,
@@ -1649,7 +1689,11 @@ async function handleChatListMessages(req: IncomingMessage, res: ServerResponse)
     const rows = await supabaseFetch(
       `chat_messages?select=id,thread_id,role,content,status,created_at&thread_id=eq.${encodeURIComponent(threadId)}&order=created_at.asc`,
     );
-    sendJson(res, 200, { connected: true, messages: Array.isArray(rows) ? rows : [], seen: await agentsSeen(user.email) });
+    const messages = (Array.isArray(rows) ? rows : []) as Array<{ id?: unknown; status?: unknown }>, last = messages[messages.length - 1];
+    const mark = `${messages.length}.${last?.id ?? ""}.${last?.status ?? ""}`, seen = await agentsSeen(user.email);
+    // The open chat asks every 3 s: nothing new, nothing sent again.
+    const same = new URL(req.url ?? "", "http://localhost").searchParams.get("known") === mark;
+    sendJson(res, 200, same ? { connected: true, unchanged: true, seen } : { connected: true, messages, seen });
   } catch {
     chatUpstreamError(res);
   }
@@ -10805,6 +10849,10 @@ async function handleDesktopRefreshData(req: IncomingMessage, res: ServerRespons
 async function handleRequest(req: IncomingMessage, res: ServerResponse) {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    if (IS_PRODUCTION) {
+      const socket = req.socket, before = socket.bytesWritten;
+      res.once("close", () => addTraffic(trafficKindOf(url.pathname, url.hostname.toLowerCase()), socket.bytesWritten - before));
+    }
 
     // Public legal pages (no auth): TikTok app review requires
     // verified Terms/Privacy URLs; app footer links here too.
@@ -13485,6 +13533,10 @@ createServer((req, res) => {
   }
   // Desktop instances only (no-op on production): hold the push line to
   // the web backend so Muse's results flow back in on their own.
+  if (IS_PRODUCTION) {
+    setInterval(() => void serverTrafficTick(), 60_000).unref();
+    process.once("SIGTERM", () => { void serverTrafficTick(true).finally(() => process.exit(0)); });
+  }
   startDesktopEventsConsumer();
   startChannelAutoFetchScheduler();
   // Desktop instances only (no-op on production / when the file is

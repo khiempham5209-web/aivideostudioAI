@@ -1,9 +1,10 @@
 import { createReadStream } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { addTraffic } from "../server-traffic.js";
 
 function configured() {
   return Boolean(
@@ -48,6 +49,7 @@ export async function uploadFileToR2(localPath: string, key: string, contentType
     Body: createReadStream(localPath),
     ContentType: contentType,
   }));
+  addTraffic("files", (await stat(localPath).catch(() => null))?.size ?? 0);
   return r2Uri(key);
 }
 
@@ -59,6 +61,7 @@ export async function uploadBufferToR2(buffer: Buffer, key: string, contentType 
     Body: buffer,
     ContentType: contentType,
   }));
+  addTraffic("files", buffer.length);
   return r2Uri(key);
 }
 
