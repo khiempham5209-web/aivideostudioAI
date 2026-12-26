@@ -446,13 +446,19 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
     case "subtitle_translate": {
       const langs = (Array.isArray(payload.langs) ? payload.langs : []) as string[];
       const lines = (Array.isArray(payload.lines) ? payload.lines : []) as string[];
+      const voice = payload.purpose === "voice", topic = voice ? "Dịch lời đọc" : "Dịch phụ đề";
       const names = langs.map((l) => `${SUBTITLE_LANGS[l]?.vi ?? l} (${l})`).join(", ");
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
-        task: { title: `Dịch phụ đề sang ${langs.length} thứ tiếng`, projectId: projectId || null, projectTitle, doOnly: [`Dịch ${lines.length} câu phụ đề sang: ${names}`], doNot: ["Không sửa kịch bản, voice, hình hay video", "Không gộp, bỏ hoặc thêm câu"] },
+        task: { title: `${topic} sang ${langs.length} thứ tiếng`, projectId: projectId || null, projectTitle, doOnly: [voice ? `Dịch lời đọc của ${lines.length} cảnh sang: ${names}` : `Dịch ${lines.length} câu phụ đề sang: ${names}`], doNot: ["Không sửa kịch bản, voice, hình hay video", "Không gộp, bỏ hoặc thêm câu"] },
         rules: [...GENERAL_RULES.filter((t) => !t.includes("part-status")).map((text) => ({ source: "Luật chung", text })),
-          { source: "Dịch phụ đề", text: "Đọc hết inputs.lines trước khi dịch: đây là lời kể liền mạch, một câu nói có thể nằm trên nhiều dòng. Dịch sát nghĩa, tự nhiên như người bản xứ kể chuyện, không dịch từng chữ." },
-          { source: "Dịch phụ đề", text: "Mỗi dòng i cho ra ĐÚNG một dòng dịch cùng số i, mang phần nghĩa của dòng đó. Ngắn gọn để kịp đọc (khoảng 42 ký tự với chữ Latin, 20 ký tự với Trung/Nhật/Hàn)." },
+          ...(voice ? [
+            { source: topic, text: "Đọc hết inputs.lines trước khi dịch: đây là một câu chuyện liền mạch, mỗi dòng là lời đọc của một cảnh. Bản dịch sẽ được máy ĐỌC THÀNH TIẾNG, nên viết như người bản xứ kể chuyện, dễ nghe, không dịch từng chữ." },
+            { source: topic, text: "Mỗi dòng i cho ra ĐÚNG một dòng dịch cùng số i, đủ ý của cảnh đó, dài gần bằng bản gốc. Không thêm ngoặc, ký hiệu hay chú thích vì máy sẽ đọc cả." },
+          ] : [
+            { source: topic, text: "Đọc hết inputs.lines trước khi dịch: đây là lời kể liền mạch, một câu nói có thể nằm trên nhiều dòng. Dịch sát nghĩa, tự nhiên như người bản xứ kể chuyện, không dịch từng chữ." },
+            { source: topic, text: "Mỗi dòng i cho ra ĐÚNG một dòng dịch cùng số i, mang phần nghĩa của dòng đó. Ngắn gọn để kịp đọc (khoảng 42 ký tự với chữ Latin, 20 ký tự với Trung/Nhật/Hàn)." },
+          ]),
           { source: "Dịch phụ đề", text: "Tên người, tên riêng dùng thống nhất trong cả bài. Xưng hô hợp quan hệ nhân vật. Không thêm chú thích, không để sót tiếng Việt." },
           { source: "Dịch phụ đề", text: "Tự dịch bằng khả năng ngôn ngữ của bạn, không gọi dịch vụ trả phí." },
           { source: "Dịch phụ đề", text: "Không làm được thì đóng lệnh status \"failed\" kèm resultNote ghi rõ lý do." }],

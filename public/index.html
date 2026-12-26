@@ -3735,7 +3735,18 @@
       .sp-acts .sp-menu { grid-column: 5; justify-self: center; }
       .sp-ask { display: flex; gap: 6px; margin-top: 8px; }
       .sp-paused, .sp-paused.sp-st { color: var(--muted); } .sp-bar.off i { background: var(--muted); }
-      .sp-log { margin-top: 14px; }
+      .sp-log, .sp-langs { margin-top: 14px; }
+      .sp-langs .sp-row { cursor: default; }
+      :is(#storyProjectList, #affProjectList) .sp-langs .sp-row > .btn { grid-column: 4; justify-self: center; min-width: 62px; padding-inline: 10px; white-space: nowrap; }
+      .sp-langs .sp-menu { grid-column: 5; justify-self: center; }
+      .lang-lines { display: grid; gap: 10px; max-height: 58vh; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; }
+      .lang-lines > div { display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1.15fr); gap: 10px; align-items: start; }
+      .lang-lines b { color: var(--muted); font-weight: 500; text-align: right; padding-top: 7px; }
+      .lang-lines p { margin: 0; padding-top: 7px; overflow-wrap: anywhere; }
+      .lang-lines textarea { display: block; width: 100%; min-height: 38px; padding: 7px 10px; font-size: 1em; line-height: 1.45; field-sizing: content; }
+      .lang-voice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .lang-voice select { flex: 1; min-width: 180px; }
+      @media (max-width: 640px) { .lang-lines > div { grid-template-columns: 24px minmax(0, 1fr); } .lang-lines textarea { grid-column: 2; font-size: 16px; } }
       .sp-log .sp-title { display: flex; justify-content: space-between; gap: 12px; padding-right: 16px; }
       .sp-log .sp-title b { margin: 0 10px 0 4px; }
       .sp-log :is(.sp-title span, time, i) { font-variant-numeric: tabular-nums; }
@@ -3793,6 +3804,7 @@
       .sp-form .join-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: end; }
       .sp-form .join-row label { display: grid; gap: 4px; min-width: 0; }
       .sp-form .join-row select { width: 100%; font-weight: 400; }
+      #storyProjectList .sp-form .join-row label .btn { display: block; width: 100%; text-align: left; min-height: 36px; height: 36px; padding: 4px 10px; font-size: 1em; font-weight: 400; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
       .sp-form .join-row > [data-translation-row] { grid-column: 1 / -1; justify-content: flex-start; }
       .sp-form .job-work { font-size: 1em; }
       .sp-form .job-work :is(col, th, td):first-child { display: none; }
@@ -16283,6 +16295,131 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         } catch (err) { showError(err); }
         btn.disabled = false;
       }
+      // ===== Voice tiếng khác (chủ chốt 2026-12-27): mỗi tiếng một video riêng, chung tranh =====
+      // Cùng danh sách với VOICE_LANGS trong src/voice-langs.ts; tiếng không có ở đây thì khóa.
+      const VOICE_LANGS = ["en", "ja", "ko", "es", "pt", "fr", "de", "id", "hi", "ru"];
+      const FOREIGN_VOICES = ["F", "M"].flatMap((g) => [1, 2, 3, 4, 5].map((n) => [`${g}${n}`, `${g === "F" ? "Nữ" : "Nam"} ${n}`]));
+      const voiceLangsOf = (parts) => (parts.voiceLangs?.langs || []).filter((l) => VOICE_LANGS.includes(l));
+      const voiceLangsText = (parts) => { const list = voiceLangsOf(parts); return list.length ? `Việt + ${list.map((l) => SUBTITLE_LANGS[l]).join(", ")}` : "Chỉ tiếng Việt"; };
+      const voiceLangSeen = {}; // project -> { at, data }, giữ khi danh sách tự vẽ lại
+      const LANG_VIEW = { wait: ["todo", "Chờ"], translate: ["todo", "Chưa dịch"], review: ["review", "Chờ duyệt"], queue: ["todo", "Chờ làm"], doing: ["doing", "Đang làm"], done: ["done", "Xong"], old: ["review", "Đã cũ"], error: ["error", "Lỗi"], stopped: ["paused", "Đã dừng"] };
+      function voiceLangsHtml(info) {
+        return voiceLangsOf(info.parts).length ? `<section class="panel sp-langs"><div class="sp-title"><h3>Video tiếng khác</h3></div><div data-lang-box="${info.project.id}">${voiceLangRowsHtml(info.project.id, voiceLangsOf(info.parts))}</div></section>` : "";
+      }
+      function voiceLangRowsHtml(pid, langs) {
+        const data = voiceLangSeen[pid]?.data;
+        return langs.map((code) => {
+          const l = data?.langs.find((x) => x.code === code);
+          const name = `Tiếng ${SUBTITLE_LANGS[code]}`;
+          if (!l) return `<div class="sp-row">${spIcon("voice")}<div><b>${name}</b><p>Đang xem…</p></div></div>`;
+          const asked = l.status === "translate" && l.asked;
+          const [look, word] = asked ? ["doing", "Đang dịch"] : LANG_VIEW[l.status], pct = l.status === "doing" ? l.progress : null;
+          const who = subtitleWorkerName(l.who), url = `/api/projects/${pid}/voice-langs/${code}?file=`;
+          const note = asked ? `${who} ${l.picked ? "đang dịch" : "chưa nhận việc"}. ${l.note}` : l.status === "review" ? "Xem bản dịch, sửa nếu cần rồi duyệt để máy đọc" : l.status === "done" ? `${durationLabel(l.done.sec)} · ${formatDateTime(l.done.at)}${l.done.here ? "" : " · file nằm ở máy khác"}` : l.note;
+          const act = (does, text, main = "", tip = "") => `<button class="btn ${main}" type="button" data-lang-do="${does}" data-lang="${code}" title="${tip}">${text}</button>`;
+          const main = l.status === "translate" && !l.asked ? act("order", "Giao dịch", "primary", `Giao ${escapeHtml(who)} dịch lời đọc`)
+            : l.status === "review" ? act("words", "Xem", "primary", "Xem và duyệt bản dịch")
+            : l.status === "doing" || l.status === "queue" ? act("stop", "Dừng", "", "Phần đã làm vẫn giữ")
+            : l.status === "done" && l.done.here ? act("watch", "Xem", "", "Xem video")
+            : l.status === "stopped" ? act("redo", "Làm tiếp", "primary") : ["error", "old"].includes(l.status) && l.words ? act("redo", "Làm lại", "primary") : "";
+          const item = (does, icon, text) => `<button type="button" data-lang-do="${does}" data-lang="${code}">${spIcon(icon)}${text}</button>`;
+          const file = (kind, text) => `<a href="${url}${kind}&download=1">${spIcon("down")}${text}</a>`;
+          const menu = [l.done?.here ? item("watch", "video", l.status === "done" ? "Xem video" : "Xem bản đã có") + file("video", "Tải video") + file("srt", "Tải phụ đề") + item("folder", "list", "Mở thư mục") : "",
+            l.words && l.status !== "doing" ? item("words", "script", "Xem, sửa lời") : "", l.words && l.status === "done" ? item("redo", "redo", "Làm lại video") : ""].join("");
+          return `<div class="sp-row">${spIcon("voice")}<div><b>${name}</b><p>${escapeHtml(note || "")}</p>${pct == null ? "" : `<span class="sp-bar"><i style="width:${pct}%"></i></span>`}</div>
+            <span class="sp-st sp-${look}">${spIcon(look)}${word}${pct == null ? "" : ` ${pct}%`}</span>${main}${menu ? `<details class="sp-menu"><summary class="btn icon" aria-label="Thao tác khác của ${name}" title="Thao tác khác">${spIcon("more")}</summary><div>${menu}</div></details>` : ""}</div>`;
+        }).join("");
+      }
+      async function drawVoiceLangs(box, force) {
+        const pid = box.dataset.langBox, seen = voiceLangSeen[pid];
+        const paint = () => {
+          if (!box.isConnected || box.querySelector(".sp-menu[open]")) return;
+          const project = (productionUi.content?.projects || []).find((p) => p.id === pid);
+          if (project) box.innerHTML = voiceLangRowsHtml(pid, voiceLangsOf(parseProjectParts(project)));
+        };
+        if (!box.dataset.bound) {
+          box.dataset.bound = "1";
+          box.addEventListener("click", async (e) => {
+            const btn = e.target.closest("[data-lang-do]");
+            if (!btn) return;
+            const does = btn.dataset.langDo, lang = btn.dataset.lang;
+            box.querySelectorAll(".sp-menu[open]").forEach((m) => { m.open = false; });
+            if (does === "watch") return watchVoiceLang(pid, lang);
+            if (does === "words") return openVoiceLangWords(pid, lang).catch(showError);
+            btn.disabled = true;
+            try { await voiceLangDo(pid, lang, { action: does }); } catch (err) { showError(err); }
+            btn.disabled = false;
+          });
+        }
+        if (!force && seen && Date.now() - seen.at < 3000) { // vừa hỏi xong: hỏi lại sau, kẻo lỡ tin mới về
+          clearTimeout(seen.later);
+          seen.later = setTimeout(() => { const now = document.querySelector(`[data-lang-box="${pid}"]`); if (now) drawVoiceLangs(now, true); }, 3000);
+          return;
+        }
+        voiceLangSeen[pid] = { at: Date.now(), data: seen?.data };
+        try { voiceLangSeen[pid].data = await api(`/api/projects/${pid}/voice-langs`); paint(); } catch { /* giữ cái đang hiện */ }
+      }
+      async function voiceLangDo(pid, lang, body) {
+        const data = await api(`/api/projects/${pid}/voice-langs/${lang}`, { method: "POST", body: JSON.stringify(body) });
+        voiceLangSeen[pid] = { at: Date.now(), data };
+        document.querySelectorAll(`[data-lang-box="${pid}"]`).forEach((box) => drawVoiceLangs(box, true));
+      }
+      // Đang dịch, chờ hoặc đang làm thì tự cập nhật; còn lại chờ danh sách vẽ lại.
+      window.setInterval(() => {
+        const box = document.hidden ? null : document.querySelector("#story-projects.active [data-lang-box]");
+        if (box && (voiceLangSeen[box.dataset.langBox]?.data?.langs || []).some((l) => ["doing", "queue"].includes(l.status))) drawVoiceLangs(box, true);
+      }, 4000);
+      function watchVoiceLang(pid, lang) {
+        const { box, form } = openBox(`<strong style="font-size:17px;">Video tiếng ${SUBTITLE_LANGS[lang]}</strong><video controls autoplay style="width:100%;max-height:66vh;background:#000;border-radius:8px;" src="/api/projects/${pid}/voice-langs/${lang}?file=video"></video><div style="display:flex;justify-content:flex-end;"><button class="btn" type="button" data-close>Đóng</button></div>`, 900);
+        form.style.width = "min(900px, 94vw)"; box.tabIndex = -1; box.focus();
+      }
+      async function openVoiceLangWords(pid, lang) {
+        const { lines } = await api(`/api/projects/${pid}/voice-langs/${lang}`), now = voiceLangSeen[pid]?.data?.langs.find((l) => l.code === lang);
+        const { box, form, close } = openBox(`<strong style="font-size:17px;">Lời đọc tiếng ${SUBTITLE_LANGS[lang]}</strong>
+          <p class="tiny" style="margin:0;">Sửa thẳng ở cột phải. Duyệt xong máy đọc voice rồi ghép video riêng, bản tiếng Việt giữ nguyên.</p>
+          <div class="lang-lines">${lines.map((l) => `<div><b>${l.i}</b><p>${escapeHtml(l.from)}</p><textarea rows="1" lang="${lang}" data-line="${l.i}" aria-label="Cảnh ${l.i}">${escapeHtml(l.to)}</textarea></div>`).join("")}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;"><button class="btn" type="button" data-close>Hủy</button><button class="btn" type="button" data-save-words>Chỉ lưu</button><button class="btn primary" type="submit">${now?.status === "review" ? "Duyệt và làm video" : "Lưu và làm video"}</button></div>`, 1040);
+        form.style.width = "min(1040px, 94vw)";
+        const send = async (action) => {
+          const changed = [...form.querySelectorAll("[data-line]")].map((el) => ({ i: Number(el.dataset.line), to: el.value })).filter((l) => l.to.trim() !== lines[l.i - 1].to);
+          const empty = changed.find((l) => !l.to.trim());
+          if (empty) { toast(`Cảnh ${empty.i} đang để trống lời.`); return; }
+          const buttons = [...form.querySelectorAll("button")];
+          buttons.forEach((b) => { b.disabled = true; });
+          try { await voiceLangDo(pid, lang, { action, lines: changed }); close(); toast(action === "save" ? "Đã lưu lời." : "Đã duyệt. Máy đọc voice và ghép khi tới lượt."); }
+          catch (err) { showError(err); buttons.forEach((b) => { b.disabled = false; }); }
+        };
+        form.querySelector("[data-save-words]").addEventListener("click", () => send("save"));
+        form.addEventListener("submit", (e) => { e.preventDefault(); send("approve"); });
+      }
+      /** Ô Ngôn ngữ voice trong Setup video: chọn tiếng và giọng, lưu ngay. */
+      function openVoiceLangs(pid, kind) {
+        const project = (productionUi[kind]?.projects || []).find((p) => p.id === pid), parts = parseProjectParts(project), picked = voiceLangsOf(parts), voice = parts.voiceLangs?.voice || "";
+        const { form, close } = openBox(`<strong style="font-size:17px;">Ngôn ngữ voice</strong>
+          <p class="tiny" style="margin:0;">Mỗi tiếng ra một video riêng, dùng lại tranh. Bản tiếng Việt luôn có và giữ nguyên.</p>
+          <div class="sub-langs">${Object.entries(SUBTITLE_LANGS).map(([code, name]) => { const can = VOICE_LANGS.includes(code); return `<label ${can ? "" : 'style="opacity:.5;cursor:not-allowed;" title="Máy này chưa tạo được voice tiếng này"'}><input type="checkbox" name="lang" value="${code}" ${picked.includes(code) ? "checked" : ""} ${can ? "" : "disabled"} />${name}${can ? "" : " 🔒"}</label>`; }).join("")}</div>
+          <p class="tiny" style="margin:0;">🔒 Trung và Thái: chưa tạo được trên máy này.</p>
+          <div><label>Giọng đọc</label><div class="lang-voice"><select name="voice"><option value="">Tự chọn, nam hay nữ theo giọng tiếng Việt</option>${FOREIGN_VOICES.map(([v, l]) => `<option value="${v}" ${v === voice ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn" type="button" data-hear title="Nghe mẫu tiếng Anh">Nghe thử</button></div></div>
+          <p class="tiny" style="margin:0;">Người dịch: <b>${escapeHtml(subtitleWorkerName(subtitlePlan().worker))}</b>, đổi ở nút Chọn tiếng của mục Dịch phụ đề. Dịch xong app chờ bạn duyệt lời rồi mới đọc.</p>
+          <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" type="button" data-close>Hủy</button><button class="btn primary" type="submit">Lưu</button></div>`);
+        let sound = null;
+        const hear = form.querySelector("[data-hear]"), quiet = () => { sound?.pause(); sound = null; };
+        const sync = () => { hear.disabled = !form.elements.voice.value; quiet(); };
+        sync();
+        form.elements.voice.addEventListener("change", sync);
+        form.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) quiet(); });
+        hear.addEventListener("click", () => { quiet(); sound = new Audio(`/assets/voice-langs/${form.elements.voice.value}.mp3`); sound.play().catch(showError); });
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault(); quiet();
+          try {
+            const { project: saved } = await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ voiceLangs: { langs: [...form.querySelectorAll("[name=lang]:checked")].map((x) => x.value), voice: form.elements.voice.value } }) });
+            [...state.projects, ...Object.values(productionUi).flatMap((ui) => ui.projects || [])].forEach((p) => { if (p.id === pid) p.parts_json = saved.parts_json; });
+            delete voiceLangSeen[pid];
+            close(); toast("Đã lưu ngôn ngữ voice.");
+            paintProductionList(kind);
+          } catch (err) { showError(err); }
+        });
+      }
       const translationSeen = {}; // project -> { at, data }, kept while the list redraws itself
       function translationRowHtml(pid) {
         const plan = subtitlePlan(), data = translationSeen[pid]?.data;
@@ -16515,7 +16652,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           + (names.length ? "" : line("Muốn làm lại một phần", ["Bấm Đóng, rồi bấm ⋯ ở hàng đó và chọn Làm lại"]));
       }
       /** Phụ đề, chuyển cảnh, khung hình, dịch: nằm trong mục 1, chỉ hiện khi bảng mở. Đổi là lưu ngay. */
-      const joinRowHtml = (project, parts) => `<div class="sub-row join-row"><label title="Chữ in thẳng vào hình khi app trên máy tính xuất video. Đổi xong cần xuất lại video."><span>Phụ đề</span><select data-subtitle-mode="${project.id}">${subtitleModeOptions(parts.subtitleMode)}</select></label><label title="${SCENE_TRANSITION_TIP}"><span>Chuyển cảnh</span><select data-story-transition="${project.id}">${sceneTransitionOptions(transitionOf(project))}</select></label><label title="Tranh có tự di chuyển trong lúc đọc hay không. Clip chuyển động của agent không bị ảnh hưởng."><span>Khung hình</span><select data-image-motion="${project.id}">${motionOptions(parts.imageMotion)}</select></label><div class="sub-row" data-translation-row="${project.id}"></div></div>`;
+      const joinRowHtml = (project, parts) => `<div class="sub-row join-row"><label title="Chữ in thẳng vào hình khi app trên máy tính xuất video. Đổi xong cần xuất lại video."><span>Phụ đề</span><select data-subtitle-mode="${project.id}">${subtitleModeOptions(parts.subtitleMode)}</select></label><label title="${SCENE_TRANSITION_TIP}"><span>Chuyển cảnh</span><select data-story-transition="${project.id}">${sceneTransitionOptions(transitionOf(project))}</select></label><label title="Tranh có tự di chuyển trong lúc đọc hay không. Clip chuyển động của agent không bị ảnh hưởng."><span>Khung hình</span><select data-image-motion="${project.id}">${motionOptions(parts.imageMotion)}</select></label><label title="Thêm video đọc bằng tiếng khác, dùng lại tranh. Bản tiếng Việt giữ nguyên."><span>Ngôn ngữ voice</span><button class="btn" type="button" data-voice-langs-setup="${project.id}">${escapeHtml(voiceLangsText(parts))}</button></label><div class="sub-row" data-translation-row="${project.id}"></div></div>`;
       function jobSettingsHtml(kind, project, parts) {
         const pid = project.id;
         const aff = kind === "affiliate";
@@ -18185,7 +18322,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const link = webUrl(product?.original_url);
         const work = open ? jobSettingsHtml(kind, project, parts) : `<div class="sp-two">
             <div style="min-width:0;"><section class="panel" data-part-list><div class="sp-title jobs"><h3>Các phần việc</h3><em>${counted.filter((r) => r.status === "done").length}/${counted.length} xong</em><span class="sp-setup"><button class="btn" type="button" data-job-edit="${pid}">${spIcon("setup")}Setup video</button>${jobSettingsHtml(kind, project, parts)}</span>${storyRunHtml(info, rows, status)}</div>
-              ${rows.map((r) => storyRowHtml(r, info)).join("")}</section>${storyLogHtml(info, rows)}</div>
+              ${rows.map((r) => storyRowHtml(r, info)).join("")}</section>${aff ? "" : voiceLangsHtml(info)}${storyLogHtml(info, rows)}</div>
             ${aff ? affSideHtml(info, rows, status) : storySideHtml(info, rows, status)}</div>`;
         return `<div class="sp-head"><div><h2>${escapeHtml(project.title || project.topic || "Dự án")}${projectCopyTag(project)}</h2><p>${projectAspect(project)} · ${durationLabel(projectDurationSec(project))}${project.sceneCount ? ` · ${project.sceneCount} cảnh` : ""} · tạo ${projectCreatedCell(project)}</p>${aff ? `<p>${product ? `Sản phẩm: ${escapeHtml(product.product_name)} · ${link ? webLink(link, "Mở link gốc sản phẩm") : "chưa có link gốc"}` : "Dự án chưa gắn sản phẩm trong kho"}</p>${project.error_message ? `<p class="bad">${escapeHtml(project.error_message)}</p>` : ""}` : ""}</div>
             <button class="btn" type="button" data-open-project="${pid}">${spIcon("video")}Mở trong Edit</button>
@@ -18396,6 +18533,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         box.querySelectorAll("[data-story-transition]").forEach((el) => el.addEventListener("change", () => saveSceneTransition(el, el.dataset.storyTransition, REJOIN)));
         box.querySelectorAll("[data-image-motion]").forEach((el) => el.addEventListener("change", () => saveImageMotion(el, el.dataset.imageMotion)));
         box.querySelectorAll("[data-translation-row]").forEach((row) => drawTranslationRow(row));
+        box.querySelectorAll("[data-voice-langs-setup]").forEach((btn) => btn.addEventListener("click", () => openVoiceLangs(btn.dataset.voiceLangsSetup, kind)));
+        box.querySelectorAll("[data-lang-box]").forEach((el) => drawVoiceLangs(el));
         // Nút "🎙️ Tạo voice" trên thẻ dự án: áp dụng đúng dự án này rồi
         // nhảy thẳng sang màn Giọng đọc AI — khỏi tự chuyển màn + chọn lại.
         box.querySelectorAll("[data-delete-project]").forEach((btn) => btn.addEventListener("click", () => openDeleteBox({ projectId: btn.dataset.deleteProject }).catch(showError)));

@@ -111,6 +111,8 @@ export interface KaraokeLine {
   words: KaraokeWord[];
   /** The same line in another language, shown under it. */
   second?: string;
+  /** What stands between two words; "" for Japanese. */
+  glue?: string;
 }
 
 function formatAssTime(seconds: number): string {
@@ -160,7 +162,7 @@ export function buildKaraokeAss(lines: KaraokeLine[], aspect: "16:9" | "9:16" | 
   const events = lines.map((line) => {
     const text = line.words
       .map((word) => `{\\k${Math.max(1, Math.round(word.durationSec * 100))}}${escapeAssText(word.text)}`)
-      .join(" ") + (line.second ? `\\N{\\k0\\1c&HFFFFFF&\\fs${Math.round(fontSize * 0.86)}}${escapeAssText(line.second)}` : "");
+      .join(line.glue ?? " ") + (line.second ? `\\N{\\k0\\1c&HFFFFFF&\\fs${Math.round(fontSize * 0.86)}}${escapeAssText(line.second)}` : "");
     return `Dialogue: 0,${formatAssTime(line.start)},${formatAssTime(line.end)},Caption,,0,0,0,,${text}`;
   }).join("\n");
 

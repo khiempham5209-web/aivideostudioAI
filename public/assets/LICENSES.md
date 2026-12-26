@@ -39,6 +39,10 @@ whoosh, error, success and click (the old files stay for old projects).
 with the Z-Image Turbo model (Apache 2.0); `chi-pha-mau` tinted with FLUX.2 Klein 4B
 (Apache 2.0). No outside artwork.
 
+## Voice samples of 2026-12-27
+`voice-langs/*.mp3`: one English sentence per voice for "Nghe thử". **Self-generated**
+machine voices, made on the owner's PC with Supertonic (model under OpenRAIL-M).
+
 ## Adding more later
 - Any new Twemoji file: same CC-BY 4.0 terms, no extra step needed.
 - A different source (Kenney.nl SFX/music, Pixabay, OpenMoji, GIPHY/Tenor):

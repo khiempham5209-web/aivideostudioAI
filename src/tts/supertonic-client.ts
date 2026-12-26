@@ -6,6 +6,8 @@ import { FFMPEG_BIN, PIPER_PYTHON } from "../utils/binaries.js";
 export interface SupertonicOpts {
   /** One of Supertonic's built-in voice styles: M1-M5, F1-F5. */
   voiceName: string;
+  /** Language of the text, "vi" when left out. */
+  lang?: string;
 }
 
 function run(command: string, args: string[], stdin?: string): Promise<void> {
@@ -24,15 +26,17 @@ function run(command: string, args: string[], stdin?: string): Promise<void> {
 
 export class SupertonicClient {
   private voiceName: string;
+  private lang: string;
 
   constructor(options: SupertonicOpts) {
     this.voiceName = options.voiceName;
+    this.lang = options.lang ?? "vi";
   }
 
   async generate(text: string, audioOutPath: string, srtOutPath?: string): Promise<void> {
     const wavPath = `${audioOutPath}.supertonic.wav`;
     const scriptPath = resolve("scripts", "supertonic-synth.py");
-    await run(PIPER_PYTHON, [scriptPath, this.voiceName, wavPath], text);
+    await run(PIPER_PYTHON, [scriptPath, this.voiceName, wavPath, this.lang], text);
     await run(FFMPEG_BIN, ["-y", "-i", wavPath, "-codec:a", "libmp3lame", "-qscale:a", "4", audioOutPath]);
     await rm(wavPath, { force: true });
 

@@ -16,9 +16,10 @@ import { composeTemplate } from "./render/template-composer.js";
 import { renderProjectTimeline } from "./render/timeline-renderer.js";
 import { captionsForAsset } from "./captions.js";
 import { cleanSubtitleMode, matchSubmitted, missingLines, saveTranslations, secondLang, toSrt, translateLines, zipFiles, type Cue, type SubtitleMode } from "./subtitles.js";
+import { foreignVoice, isVoiceLang, langFolder, langLabel, langStatus, mergeVoiceLangs, readVoiceLangs, secondForeignVoice, voiceStore, wantsRun, wordsKey, type LangRun } from "./voice-langs.js";
 import { isSubtitleLang, langName, readSubtitlePlan, SUBTITLE_LANGS } from "./subtitle-langs.js";
 import { storyCues, storyPieces } from "./story-timeline.js";
-import { autoVideoGaveUp, autoVideoStep, EXE_BUSY_NOTES, pipelineSceneIds, settledPart, type AutoVideoState } from "./story-video.js";
+import { AUTO_VIDEO_MAX_CUT_OFF, autoVideoGaveUp, autoVideoStep, EXE_BUSY_NOTES, pipelineSceneIds, settledPart, type AutoVideoState } from "./story-video.js";
 import { cleanVoiceDefault, readVoiceDefault } from "./voice-default.js";
 import { DEFAULT_VOICE_ID, findVoiceOption, getEffectiveVoiceOptions, VOICE_OPTIONS } from "./tts/voice-catalog.js";
 import { createTtsClient } from "./tts/tts-client.js";
@@ -146,6 +147,7 @@ import {
   listProjectsWithPartsDoing,
   listStoriesForExeVideo,
   hasActiveRenderJob,
+  listStoriesWithVoiceLangs,
   listProjectsOfUnmadeProducts,
   splitClip,
   updateClip,
@@ -3212,6 +3214,50 @@ function exportShortSide(ownerEmail: string, asked?: unknown): number {
   return (asked === "720p" || asked === "1080p" ? asked : getUserSettings(ownerEmail).default_quality) === "720p" ? 720 : 1080;
 }
 
+/** Pictures, sounds and look of a project's video, whatever language is read over it. */
+async function videoInputs(projectId: string) {
+  const project = getProject(projectId);
+  if (!project) throw new Error("Project not found");
+  const isStory = project.mode !== "affiliate";
+  const renderParts = readProjectParts(project);
+  if (isStory) linkStoryVisuals(projectId, renderParts);
+  const sceneVisualIds = storyVisualAssetIds(renderParts);
+  const assets = listAssets(projectId);
+  const scenes = listScenes(projectId);
+  const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
+  const footageEntries = await Promise.all(
+    scenes
+      .map(async (scene, index) => {
+        const asset = assets.find((item) => item.id === scene.source_asset_id && (item.type === "video" || item.type === "image"));
+        if (!asset) return null;
+        const sceneId = sceneIds[index];
+        const path = await localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name);
+        return [sceneId, { path, startSec: scene.source_start, endSec: scene.source_end }];
+      })
+  );
+  const footagePlan = Object.fromEntries(
+    footageEntries.filter(Boolean) as Array<[string, { path: string; startSec: number | null; endSec: number | null }]>,
+  );
+  const hasVideoAssets = assets.some((asset) => asset.type === "video" && !sceneVisualIds.has(asset.id) && !asset.file_name.startsWith(ACTED_PREFIX));
+  const acting = isStory ? sceneActing(renderParts, scenes.map((s, i) => ({ id: sceneIds[i], assetId: s.source_asset_id }))) : {};
+  const backgroundAudio = assets.find((asset) => asset.type === "audio" && !asset.file_name.startsWith("voiceover-") && !/[\\/]assets[\\/]sfx[\\/]/.test(asset.file_path));
+  const backgroundAudioPath = backgroundAudio
+    ? await localFileForRender(project.owner_email, projectId, backgroundAudio.file_path, backgroundAudio.file_name)
+    : undefined;
+  return {
+    subtitleMode: cleanSubtitleMode(renderParts.subtitleMode), sceneIds, scenes,
+    inputs: {
+      footageDir: hasVideoAssets ? resolve(STORAGE_DIR, projectId, "source") : undefined,
+      footagePlan,
+      varyCamera: isStory,
+      acting,
+      imageMotion: cleanImageMotion(renderParts.imageMotion),
+      transition: isStory ? storyTransition(renderParts.sceneTransition) : cleanTransition(renderParts.sceneTransition),
+      backgroundAudioPath,
+    },
+  };
+}
+
 function startRenderJob(projectId: string, jobId: string, folderName?: string, burnSubtitles = false, quality?: unknown) {
   liveJobs.add(jobId);
   void (async () => {
@@ -3266,42 +3312,10 @@ function startRenderJob(projectId: string, jobId: string, folderName?: string, b
         script_path: resolve(generated.scriptPath),
       });
 
-      const isStory = project.mode !== "affiliate";
-      const renderParts = readProjectParts(getProject(projectId) ?? project);
-      if (isStory) linkStoryVisuals(projectId, renderParts);
-      const subtitleMode = cleanSubtitleMode(renderParts.subtitleMode);
-      const sceneVisualIds = storyVisualAssetIds(renderParts);
-      const assets = listAssets(projectId);
-      const scenes = listScenes(projectId);
-      const sceneIds = pipelineSceneIds(scenes.map((s) => s.scene_key));
-      const footageEntries = await Promise.all(
-        scenes
-          .map(async (scene, index) => {
-            const asset = assets.find((item) => item.id === scene.source_asset_id && (item.type === "video" || item.type === "image"));
-            if (!asset) return null;
-            const sceneId = sceneIds[index];
-            const path = await localFileForRender(project.owner_email, projectId, asset.file_path, asset.file_name);
-            return [sceneId, { path, startSec: scene.source_start, endSec: scene.source_end }];
-          })
-      );
-      const footagePlan = Object.fromEntries(
-        footageEntries.filter(Boolean) as Array<[string, { path: string; startSec: number | null; endSec: number | null }]>,
-      );
-      const hasVideoAssets = assets.some((asset) => asset.type === "video" && !sceneVisualIds.has(asset.id) && !asset.file_name.startsWith(ACTED_PREFIX));
-      const acting = isStory ? sceneActing(renderParts, scenes.map((s, i) => ({ id: sceneIds[i], assetId: s.source_asset_id }))) : {};
-      const backgroundAudio = assets.find((asset) => asset.type === "audio" && !asset.file_name.startsWith("voiceover-") && !/[\\/]assets[\\/]sfx[\\/]/.test(asset.file_path));
-      const backgroundAudioPath = backgroundAudio
-        ? await localFileForRender(project.owner_email, projectId, backgroundAudio.file_path, backgroundAudio.file_name)
-        : undefined;
+      const { subtitleMode, sceneIds, inputs } = await videoInputs(projectId);
       const pipelineResult = await runTemplatePipeline(generated.scriptPath, {
-        footageDir: hasVideoAssets ? resolve(STORAGE_DIR, projectId, "source") : undefined,
-        footagePlan,
-        varyCamera: isStory,
-        acting,
+        ...inputs,
         stopped: isCancelled,
-        imageMotion: cleanImageMotion(renderParts.imageMotion),
-        transition: isStory ? storyTransition(renderParts.sceneTransition) : cleanTransition(renderParts.sceneTransition),
-        backgroundAudioPath,
         burnSubtitles: burnSubtitles && subtitleMode !== "none",
         shortSide: exportShortSide(project.owner_email, quality),
         translate: translatorFor(project, subtitleMode),
@@ -3416,24 +3430,26 @@ function translatorFor(project: ProjectRecord, mode: SubtitleMode): ((lines: str
   return (lines) => translateLines(project.id, lang, lines, { gemini: worker === "gemini", name: agentName(worker) });
 }
 
-const subtitleOrders = (project: ProjectRecord) => listClaudeRequests(project.owner_email, "subtitle_translate")
-  .map((request) => ({ request, payload: safeParseJson(request.payload_json) as { projectId?: string; langs?: string[]; lines?: string[]; pickedAt?: string; agentId?: string; textKey?: string } }))
-  .filter((o) => o.payload.projectId === project.id);
+/** voice = orders for the words another voice will read, kept apart from the subtitle ones. */
+const subtitleOrders = (project: ProjectRecord, voice = false) => listClaudeRequests(project.owner_email, "subtitle_translate")
+  .map((request) => ({ request, payload: safeParseJson(request.payload_json) as { projectId?: string; langs?: string[]; lines?: string[]; pickedAt?: string; agentId?: string; textKey?: string; purpose?: string } }))
+  .filter((o) => o.payload.projectId === project.id && (o.payload.purpose === "voice") === voice);
 
 /** Hands the lines nobody translated yet to the chosen agent. null = nothing left to do. */
-async function orderTranslations(project: ProjectRecord, worker: string, langs: string[], cues: Cue[]) {
+async function orderTranslations(project: ProjectRecord, worker: string, langs: string[], cues: Array<{ text: string }>, voice = false) {
+  const store = voice ? voiceStore(project.id) : project.id;
   const all = [...new Set(cues.map((c) => c.text.replace(/\s+/g, " ").trim()).filter(Boolean))];
   const missing = new Set<string>(), owed: string[] = [];
   for (const lang of langs) {
-    const left = await missingLines(project.id, lang, all);
+    const left = await missingLines(store, lang, all);
     if (left.length) owed.push(lang);
     for (const line of left) missing.add(line);
   }
   if (!owed.length) return null;
-  for (const { request } of subtitleOrders(project)) if (request.status === "pending") updateClaudeRequest(request.id, { status: "failed", result_note: "Đã thay bằng lệnh dịch mới." });
+  for (const { request } of subtitleOrders(project, voice)) if (request.status === "pending") updateClaudeRequest(request.id, { status: "failed", result_note: "Đã thay bằng lệnh dịch mới." });
   const request = createClaudeRequest({
     ownerEmail: project.owner_email, kind: "subtitle_translate",
-    payload: { ...agentIdOf(worker), projectId: project.id, projectTitle: project.title || project.topic || "", langs: owed, lines: all.filter((l) => missing.has(l)), textKey: createHash("sha1").update(all.join("|")).digest("hex").slice(0, 16) },
+    payload: { ...agentIdOf(worker), ...(voice ? { purpose: "voice" } : {}), projectId: project.id, projectTitle: project.title || project.topic || "", langs: owed, lines: all.filter((l) => missing.has(l)), textKey: createHash("sha1").update(all.join("|")).digest("hex").slice(0, 16) },
   });
   emitDesktopDataChanged();
   return request;
@@ -3476,7 +3492,8 @@ async function handleBridgeSubtitles(req: IncomingMessage, res: ServerResponse, 
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
   const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
   const request = typeof body.requestId === "string" ? getClaudeRequest(body.requestId) : undefined;
-  const payload = safeParseJson(request?.payload_json ?? "{}") as { projectId?: string; langs?: string[]; lines?: string[] };
+  const payload = safeParseJson(request?.payload_json ?? "{}") as { projectId?: string; langs?: string[]; lines?: string[]; purpose?: string };
+  const store = payload.purpose === "voice" ? voiceStore(projectId) : projectId;
   if (!request || request.kind !== "subtitle_translate" || payload.projectId !== projectId) { sendJson(res, 400, { error: "Cần requestId của lệnh subtitle_translate thuộc dự án này." }); return; }
   const notMine = requestBlocked(req, request);
   if (notMine) { sendJson(res, 403, { error: notMine }); return; }
@@ -3484,24 +3501,24 @@ async function handleBridgeSubtitles(req: IncomingMessage, res: ServerResponse, 
   const project = getProject(projectId), lang = body.lang, lines = payload.lines ?? [], langs = payload.langs ?? [];
   if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
   if (!isSubtitleLang(lang) || !langs.includes(lang)) { sendJson(res, 400, { error: `lang phải là một trong: ${langs.join(", ")}` }); return; }
-  const { pairs, untranslated } = matchSubmitted(lines, body.lines);
+  const { pairs, untranslated } = matchSubmitted(lines, body.lines, payload.purpose === "voice" ? 3000 : undefined);
   if (!pairs.length) { sendJson(res, 422, { error: untranslated ? "Các dòng gửi lên vẫn là tiếng Việt, chưa dịch." : "Không có dòng nào khớp. lines phải là [{ \"i\": số dòng, \"text\": \"bản dịch\" }] theo số trong order.inputs.lines." }); return; }
-  await saveTranslations(projectId, lang, pairs);
+  await saveTranslations(store, lang, pairs);
   const left = await subtitleGap(payload);
   if (!left && request.status === "pending") {
     updateClaudeRequest(request.id, { status: "done", result_note: `Đã dịch ${lines.length} câu sang ${langs.map(langName).join(", ")}` });
     emitNotificationsChanged();
   }
   emitDesktopDataChanged();
-  const missing = await missingLines(projectId, lang, lines);
+  const missing = await missingLines(store, lang, lines);
   sendJson(res, 200, { ok: true, saved: pairs.length, missing: missing.slice(0, 50).map((l) => lines.indexOf(l) + 1), missingCount: missing.length, closed: !left, ...(left ? { remaining: left } : {}) });
 }
 
 /** What an order still lacks, in words; null = everything is in. */
-async function subtitleGap(payload: { projectId?: string; langs?: string[]; lines?: string[] }): Promise<string | null> {
+async function subtitleGap(payload: { projectId?: string; langs?: string[]; lines?: string[]; purpose?: string }): Promise<string | null> {
   const gaps: string[] = [];
   for (const lang of payload.langs ?? []) {
-    const left = (await missingLines(payload.projectId ?? "", lang, payload.lines ?? [])).length;
+    const left = (await missingLines(payload.purpose === "voice" ? voiceStore(payload.projectId ?? "") : payload.projectId ?? "", lang, payload.lines ?? [])).length;
     if (left) gaps.push(`${lang}: còn ${left} dòng`);
   }
   return gaps.length ? gaps.join("; ") : null;
@@ -4614,12 +4631,252 @@ function forgetAutoVideo(projectId: string) {
   if (project && autoVideoOf(readProjectParts(project))) setAutoVideo(projectId, undefined);
 }
 
+/* ===== Voice in other languages (owner 2026-12-27) =====
+ * One separate video per language on the pictures of the Vietnamese one:
+ * words translated -> owner approves them -> this PC reads and joins. */
+interface LangJob { projectId: string; lang: string; step: string; progress: number; stopped: boolean }
+let langJob: LangJob | null = null;
+
+function setLangRun(projectId: string, lang: string, change: (run: LangRun) => LangRun) {
+  const project = getProject(projectId);
+  if (!project) return;
+  const parts = readProjectParts(project), plan = readVoiceLangs(parts);
+  parts.voiceLangs = { ...plan, runs: { ...plan.runs, [lang]: change(plan.runs[lang] ?? {}) } };
+  updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+}
+const partStatus = (parts: Record<string, unknown>, key: string) => (parts[key] as { status?: string } | undefined)?.status;
+/** Why the words cannot be translated yet: they are final once the voice is made. */
+const wordsNotReady = (project: ProjectRecord, parts: Record<string, unknown>) =>
+  partStatus(parts, "voice") !== "done" || !newestVoiceover(project.id) ? "Chờ voice tiếng Việt xong rồi mới dịch" : null;
+/** Why this PC cannot start on an approved language yet. */
+function langBlocked(project: ProjectRecord, parts: Record<string, unknown>): string | null {
+  if (DISABLE_WEB_RENDER) return "Chỉ app trên máy tính làm được";
+  if (pausedParts(parts).length) return "Dự án đang tạm dừng";
+  if (storyVisualsOf(project.id, parts)?.missing.length !== 0) return "Chờ đủ hình từng cảnh";
+  if (sanitizeWorkConfig(parts.workConfig, project.mode).video !== "off" && partStatus(parts, "video") !== "done") return "Chờ bản tiếng Việt xong";
+  const voice = newestVoiceover(project.id);
+  if (!voice?.local_path || !existsSync(voice.local_path)) return "Chỉ chạy trên máy đã tạo voice tiếng Việt";
+  return null;
+}
+/** Same key = the finished video still shows what the project holds now. */
+function langVideoKey(project: ProjectRecord, parts: Record<string, unknown>, words: string, voices: string[]): string {
+  const music = listAssets(project.id).find((a) => a.type === "audio" && !a.file_name.startsWith("voiceover-"))?.id ?? "";
+  return createHash("sha1").update(JSON.stringify([words, voices, [...storyVisualAssetIds(parts)].map(String).sort(), parts.motionMode ?? "", parts.imageMotion ?? "", parts.sceneTransition ?? "", cleanSubtitleMode(parts.subtitleMode) === "none", project.aspect_ratio, music])).digest("hex").slice(0, 16);
+}
+function langVoices(project: ProjectRecord, picked: string): string[] {
+  const first = foreignVoice(picked, findVoiceOption(project.voice_id).gender);
+  return project.voice_2_id ? [first, secondForeignVoice(first, findVoiceOption(project.voice_2_id).gender)] : [first];
+}
+
+/** Asked once per set of words, so a refused or failed order is not sent again by itself. */
+const voiceWordsAsked = new Set<string>();
+async function orderVoiceWords(project: ProjectRecord, langs: string[], again = false): Promise<string | null> {
+  const { worker } = readSubtitlePlan(getUserSettings(project.owner_email).subtitle_plan);
+  const scenes = listScenes(project.id).map((s) => ({ text: s.voice_text }));
+  const key = `${project.id}|${worker}|${langs.join()}|${wordsKey(scenes.map((s) => s.text))}`;
+  if (!again && voiceWordsAsked.has(key)) return null;
+  if (worker !== "gemini") {
+    const blocked = assertAgentUsable(project.owner_email, worker) ?? subtitleOrdersBlocked();
+    if (blocked) return blocked;
+  }
+  voiceWordsAsked.add(key);
+  if (worker === "gemini") {
+    for (const lang of langs) await translateLines(voiceStore(project.id), lang, scenes.map((s) => s.text), { gemini: true, name: "Gemini", voice: true });
+    emitDesktopDataChanged();
+    return null;
+  }
+  const last = subtitleOrders(project, true)[0];
+  const sameWords = last && langs.every((l) => last.payload.langs?.includes(l)) && scenes.every((s) => !s.text.trim() || last.payload.lines?.includes(s.text.replace(/\s+/g, " ").trim()));
+  if (!again && sameWords) return null; // asked before this start
+  await orderTranslations(project, worker, langs, scenes, true);
+  return null;
+}
+
+let langsChecking = false;
+/** Has missing words translated, then makes one approved language at a time, never next to another job. */
+async function runVoiceLangs() {
+  if (DISABLE_WEB_RENDER || langsChecking) return;
+  langsChecking = true;
+  try {
+    for (const project of listStoriesWithVoiceLangs()) {
+      const parts = readProjectParts(project), plan = readVoiceLangs(parts);
+      if (wordsNotReady(project, parts)) continue;
+      const voice = newestVoiceover(project.id);
+      const mine = Boolean(voice?.local_path && existsSync(voice.local_path)); // one machine asks and makes
+      const fresh = plan.langs.filter((lang) => !plan.runs[lang]?.approved && !plan.runs[lang]?.done);
+      if (mine && fresh.length && !pausedParts(parts).length) await orderVoiceWords(project, fresh).catch((error) => console.error("[voice-langs]", project.id, error instanceof Error ? error.message : String(error)));
+      if (langJob || hasActiveRenderJob() || langBlocked(project, parts)) continue;
+      for (const lang of plan.langs) {
+        const run = plan.runs[lang] ?? {};
+        if (!wantsRun(run)) continue;
+        if (run.state === "doing" && (run.tries ?? 0) >= AUTO_VIDEO_MAX_CUT_OFF) {
+          setLangRun(project.id, lang, (r) => ({ ...r, state: "error", note: "Bị ngắt nhiều lần vì app hoặc máy tắt giữa chừng. Bấm Làm lại, phần đã xong vẫn được giữ." }));
+          continue;
+        }
+        const texts = listScenes(project.id).map((s) => s.voice_text);
+        if ((await missingLines(voiceStore(project.id), lang, texts)).length) continue;
+        const words = await translateLines(voiceStore(project.id), lang, texts, { gemini: false, name: "" });
+        if (run.approved !== wordsKey(words) || langJob || hasActiveRenderJob()) continue;
+        void makeLangVideo(project.id, lang, words);
+        break;
+      }
+    }
+  } catch (error) {
+    console.error("Voice languages failed:", error instanceof Error ? error.message : String(error));
+  } finally { langsChecking = false; }
+}
+
+async function makeLangVideo(projectId: string, lang: string, words: string[]) {
+  const job: LangJob = langJob = { projectId, lang, step: "Chuẩn bị", progress: 0, stopped: false };
+  const now = () => new Date().toISOString();
+  setLangRun(projectId, lang, (run) => ({ ...run, state: "doing", note: "", at: now(), tries: (run.tries ?? 0) + 1 }));
+  try {
+    const project = getProject(projectId);
+    if (!project) return;
+    const title = project.title || project.topic || "Dự án";
+    const made = await writeProjectScriptFromScenes(projectId, langFolder(lang, projectId));
+    const parts = readProjectParts(project), voices = langVoices(project, readVoiceLangs(parts).voice);
+    const key = langVideoKey(project, parts, wordsKey(words), voices);
+    const script = JSON.parse(await readFile(made.scriptPath, "utf8")) as { voice: unknown; voice2: unknown; scenes: Array<{ id: string; voiceText: string }> };
+    if (script.scenes.length !== words.length) throw new Error("Kịch bản vừa đổi. Xem lại bản dịch rồi duyệt lại.");
+    const sourceText = Object.fromEntries(script.scenes.map((s) => [s.id, s.voiceText]));
+    script.scenes.forEach((s, i) => { s.voiceText = words[i]; });
+    script.voice = { provider: "supertonic", name: voices[0], speed: 1, pitch: 0, volume: 100 };
+    script.voice2 = voices[1] ? { provider: "supertonic", name: voices[1], speed: 1 } : null;
+    await writeFile(made.scriptPath, JSON.stringify(script, null, 2), "utf8");
+    const { subtitleMode, inputs } = await videoInputs(projectId);
+    // Stopped by the owner, or the project was put in the trash meanwhile.
+    const stopped = () => job.stopped || !getUserProject(project.owner_email, projectId);
+    await runTemplatePipeline(made.scriptPath, {
+      ...inputs, lang, sourceText, stopped,
+      burnSubtitles: subtitleMode !== "none",
+      shortSide: exportShortSide(project.owner_email, undefined),
+      onProgress: (step, progress) => { job.step = step; job.progress = Math.max(job.progress, Math.min(99, Math.round(progress))); },
+    });
+    if (stopped()) throw new Error("Đã dừng");
+    const video = resultPaths(made.outputDir).video, sec = await getDurationSec(video);
+    const root = getUserSettings(project.owner_email).save_root?.trim();
+    if (root) { // next to the Vietnamese one in the owner's own folder
+      const dir = resolve(root, sanitizeFileName(project.owner_email.replace("@", "_at_")), projectId);
+      await mkdir(dir, { recursive: true });
+      await copyFile(video, join(dir, `video-${lang}.mp4`)).catch((error) => console.error("[voice-langs] copy:", error));
+      await copyFile(resultPaths(made.outputDir).subtitle, join(dir, `subtitle-${lang}.srt`)).catch(() => undefined);
+    }
+    setLangRun(projectId, lang, ({ approved }) => ({ approved, done: { key, at: now(), sec: Math.round(sec), path: video } }));
+    createNotification({
+      ownerEmail: project.owner_email, kind: "auto_assemble", title: noticeTitle("Exe", `Video ${langName(lang)}`, "Đã xong"),
+      body: noticeBody(title, "Bản tiếng Việt giữ nguyên."), linkPage: "project", linkId: projectId, dedupeKey: `voice-lang:${projectId}:${lang}:${now()}`,
+    });
+    emitNotificationsChanged();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!job.stopped) console.error(`[voice-langs] ${projectId} ${lang}:`, message);
+    setLangRun(projectId, lang, (run) => ({ ...run, state: job.stopped ? "stopped" : "error", note: job.stopped ? "" : friendlyJobError(message) ?? "", at: now() }));
+  } finally {
+    langJob = null;
+    emitDesktopDataChanged();
+    setTimeout(() => void runVoiceLangs(), 1000);
+  }
+}
+
+/** /api/projects/:id/voice-langs            GET  = every chosen language and where it stands
+ *  /api/projects/:id/voice-langs/:lang      GET  = its words scene by scene (?file=video|srt = the file)
+ *                                           POST { action: approve | save | order | redo | stop | folder } */
+async function handleVoiceLangs(req: IncomingMessage, res: ServerResponse, project: ProjectRecord, lang: string | undefined, query: URLSearchParams) {
+  const store = voiceStore(project.id);
+  const read = () => {
+    const now = getProject(project.id) ?? project, parts = readProjectParts(now);
+    return { now, parts, plan: readVoiceLangs(parts), texts: listScenes(project.id).map((s) => s.voice_text) };
+  };
+  const wordsOf = async (code: string, texts: string[]) => {
+    const missing = (await missingLines(store, code, texts)).length;
+    return { missing, words: missing ? "" : wordsKey(await translateLines(store, code, texts, { gemini: false, name: "" })) };
+  };
+  const state = async () => {
+    const { now, parts, plan, texts } = read();
+    const wait = texts.length ? wordsNotReady(now, parts) : "Chưa có kịch bản", block = langBlocked(now, parts), order = subtitleOrders(now, true)[0];
+    const total = new Set(texts.map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean)).size;
+    const { worker } = readSubtitlePlan(getUserSettings(now.owner_email).subtitle_plan);
+    return {
+      ok: true, voice: plan.voice, worker,
+      langs: await Promise.all(plan.langs.map(async (code) => {
+        const run = plan.runs[code] ?? {}, live = langJob?.projectId === now.id && langJob.lang === code ? langJob : null;
+        const { missing, words } = texts.length ? await wordsOf(code, texts) : { missing: 1, words: "" };
+        const status = langStatus({ ready: !wait, missing, words, key: langVideoKey(now, parts, words, langVoices(now, plan.voice)), run, live: Boolean(live) });
+        const ordered = order?.payload.langs?.includes(code) ? order : null;
+        const note = live ? live.step : status === "wait" ? wait : status === "queue" ? block ?? "Chờ tới lượt" : status === "error" ? run.note : status === "stopped" ? "Đã dừng, phần làm dở vẫn giữ"
+          : status === "old" ? "Lời, tranh hoặc cài đặt đã đổi sau khi làm bản này" : status === "translate" ? (ordered?.request.status === "failed" ? ordered.request.result_note || "Chưa dịch được" : ordered ? `Đã dịch ${total - missing}/${total} cảnh` : "Chưa giao dịch") : "";
+        return { code, status, note, progress: live?.progress ?? null, words: total > 0 && !missing, asked: ordered?.request.status === "pending", picked: Boolean(ordered?.payload.pickedAt), who: ordered?.payload.agentId ?? worker, done: run.done ? { at: run.done.at, sec: run.done.sec, here: existsSync(run.done.path) } : null };
+      })),
+    };
+  };
+  if (!lang) { sendJson(res, 200, await state()); return; }
+  if (!isVoiceLang(lang)) { sendJson(res, 400, { error: "Máy này chưa tạo được voice tiếng đó." }); return; }
+  const { plan, texts, parts } = read(), run = plan.runs[lang] ?? {};
+  if (req.method === "GET" || req.method === "HEAD") {
+    const file = query.get("file");
+    if (file) {
+      const path = run.done?.path, base = resolve("output", langFolder(lang, project.id));
+      if (!path || dirname(resolve(path)) !== base || !existsSync(path)) { sendJson(res, 404, { error: "Video này nằm trên máy đã làm ra nó, máy này không có." }); return; }
+      const name = `${sanitizeFileName(project.title || "video")} (${langLabel(lang)})`;
+      await sendFileByPath(req, res, file === "srt" ? resultPaths(base).subtitle : path, req.method === "HEAD", [base], query.get("download") === "1" ? `${name}.${file === "srt" ? "srt" : "mp4"}` : undefined);
+      return;
+    }
+    const missing = new Set(await missingLines(store, lang, texts));
+    const known = texts.filter((t) => !missing.has(t.replace(/\s+/g, " ").trim()));
+    const done = await translateLines(store, lang, known, { gemini: false, name: "" });
+    const to = new Map(known.map((t, i) => [t, done[i]]));
+    sendJson(res, 200, { ok: true, lines: texts.map((from, i) => ({ i: i + 1, from, to: to.get(from) ?? "" })) });
+    return;
+  }
+  if (req.method !== "POST") { sendJson(res, 405, { error: "Method not allowed" }); return; }
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>, action = body.action;
+  if (!plan.langs.includes(lang)) { sendJson(res, 400, { error: "Tiếng này chưa được chọn cho dự án." }); return; }
+  if (DISABLE_WEB_RENDER && action !== "save") { sendJson(res, 409, { error: "Phần này chỉ làm được trên app máy tính." }); return; }
+  if (action === "stop") {
+    if (langJob?.projectId === project.id && langJob.lang === lang) langJob.stopped = true;
+    else setLangRun(project.id, lang, (r) => ({ ...r, state: "stopped" }));
+  } else if (action === "folder") {
+    const base = resolve("output", langFolder(lang, project.id));
+    if (!existsSync(base)) { sendJson(res, 404, { error: "Máy này không có thư mục của bản đó." }); return; }
+    spawn("explorer.exe", [base], { detached: true, stdio: "ignore" }).unref();
+  } else if (action === "order") {
+    const why = wordsNotReady(project, parts);
+    if (why) { sendJson(res, 409, { error: why }); return; }
+    try {
+      const blocked = await orderVoiceWords(project, [lang], true);
+      if (blocked) { sendJson(res, 409, { error: blocked }); return; }
+    } catch (error) { sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) }); return; }
+  } else if (action === "save" || action === "approve" || action === "redo") {
+    if (langJob?.projectId === project.id && langJob.lang === lang) { sendJson(res, 409, { error: "Tiếng này đang làm. Bấm Dừng trước rồi sửa." }); return; }
+    if (Array.isArray(body.lines)) {
+      const pairs = (body.lines as Array<{ i?: unknown; to?: unknown }>).flatMap((l) => {
+        const from = texts[Number(l?.i) - 1], to = typeof l?.to === "string" ? l.to.trim().slice(0, 3000) : "";
+        return from?.trim() && to ? [{ from, to }] : [];
+      });
+      if (pairs.length) await saveTranslations(store, lang, pairs);
+    }
+    if (action !== "save") {
+      const { missing, words } = await wordsOf(lang, texts);
+      if (missing) { sendJson(res, 409, { error: `Còn ${missing} cảnh chưa có bản dịch.` }); return; }
+      if (action === "redo" && run.approved !== words) { sendJson(res, 409, { error: "Lời đã đổi, xem và duyệt bản dịch trước." }); return; }
+      const asKey = langVideoKey(project, parts, words, langVoices(project, plan.voice));
+      // The very same words approved again: the finished video is still right.
+      if (action === "approve" && run.done?.key === asKey) setLangRun(project.id, lang, ({ done }) => ({ approved: words, done }));
+      else setLangRun(project.id, lang, ({ done }) => ({ approved: words, ...(done ? { done } : {}), state: "want" }));
+    }
+  } else { sendJson(res, 400, { error: "Không rõ việc cần làm." }); return; }
+  await runVoiceLangs();
+  sendJson(res, 200, await state());
+}
+
 let autoStoryChecking = false;
 /** Story, "Ghép video: Exe": once the voice is made and every scene has its
  *  picture or clip, the exe holding the scene voices joins them by itself.
  *  One project at a time, never next to another voice/video job. */
 async function autoJoinStories() {
-  if (DISABLE_WEB_RENDER || autoStoryChecking || hasActiveRenderJob()) return;
+  if (DISABLE_WEB_RENDER || autoStoryChecking || langJob || hasActiveRenderJob()) return;
   autoStoryChecking = true;
   try {
     for (const listed of listStoriesForExeVideo()) {
@@ -8002,6 +8259,10 @@ async function handleUpdateProjectParts(req: IncomingMessage, res: ServerRespons
   if (typeof body.motionMode === "string") current.motionMode = cleanMotionMode(body.motionMode);
   if (typeof body.imageMotion === "string") current.imageMotion = cleanImageMotion(body.imageMotion);
   if (typeof body.subtitleMode === "string") current.subtitleMode = cleanSubtitleMode(body.subtitleMode);
+  if (body.voiceLangs && typeof body.voiceLangs === "object" && project.mode !== "affiliate") {
+    current.voiceLangs = mergeVoiceLangs(current, body.voiceLangs);
+    setTimeout(() => void runVoiceLangs(), 0);
+  }
   if (typeof body.sceneTransition === "string") current.sceneTransition = cleanTransition(body.sceneTransition);
   if (body.characterConfig && typeof body.characterConfig === "object") {
     const cc = body.characterConfig as Record<string, unknown>;
@@ -8860,7 +9121,7 @@ setInterval(() => {
   try {
     if (listProjectsWithPartsDoing().filter(settleDeliveredParts).length) emitDesktopDataChanged();
     for (const p of listProjectsOfUnmadeProducts()) markProductMade(p.id);
-    void settleAllStuckParts().then(autoJoinStories);
+    void settleAllStuckParts().then(autoJoinStories).then(runVoiceLangs);
     void autoTranslateStories().catch((error) => console.error("Auto translate failed:", error instanceof Error ? error.message : String(error)));
   }
   catch (error) { console.error("Settle parts failed:", error instanceof Error ? error.message : String(error)); }
@@ -13301,6 +13562,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const project = getUserProject(user.email, translationsMatch[1]);
       if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
       await handleProjectTranslations(req, res, project);
+      return;
+    }
+
+    const voiceLangMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/voice-langs(?:\/([A-Za-z-]+))?$/);
+    if (voiceLangMatch) {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const project = getUserProject(user.email, voiceLangMatch[1]);
+      if (!project || project.mode === "affiliate") { sendJson(res, 404, { error: "Project not found" }); return; }
+      await handleVoiceLangs(req, res, project, voiceLangMatch[2], url.searchParams);
       return;
     }
 

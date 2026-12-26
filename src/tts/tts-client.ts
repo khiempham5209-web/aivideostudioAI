@@ -17,12 +17,15 @@ export interface TtsSelection {
   provider?: TtsProvider;
   voiceName?: string;
   speed?: number;
+  /** Set for a voice in another language: Supertonic reads it, without the Vietnamese pronunciation rules. */
+  lang?: string;
   /** Apply the shared pronunciation layer (abbreviations/English respell).
    *  Defaults to on; the owner's Settings toggle passes false to skip it. */
   normalizeSpeech?: boolean;
 }
 
 export function createTtsClient(cfg: Config, selection: TtsSelection = {}): TtsClient {
+  if (selection.lang && selection.lang !== "vi") return new SupertonicClient({ voiceName: selection.voiceName ?? "F1", lang: selection.lang });
   const provider = selection.provider ?? cfg.ttsProvider;
   let client: TtsClient;
   if (provider === "edge") {

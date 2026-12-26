@@ -47,16 +47,21 @@ export async function fillTranslations(lines: string[], known: Record<string, st
   return lines.map((l) => known[keyOf(l)] ?? "");
 }
 
+const voicePrompt = (lang: string) => `You translate the narration of a Vietnamese story into natural spoken ${SUBTITLE_LANGS[lang].en}, to be read aloud by one voice.
+Each numbered item is one scene; read them all first, they are one continuous story. Write what a native storyteller would say, about as long as the original. Keep names of people and places and keep them the same everywhere.
+Never merge, skip or add items, no notes.
+Answer with JSON only: an array with one object per item, {"i": item number, "en": "the translated item"}.`;
+
 const prompt = (lang: string) => `You translate Vietnamese video subtitles into natural, simple ${SUBTITLE_LANGS[lang].en} for YouTube.
 The lines are consecutive pieces of one narration; one sentence may run over several lines. Translate so that it also reads naturally when the lines are read in order, and each line carries what its Vietnamese line says.
 Keep names of people and places. Keep each line short. Never merge, skip or add lines.
 Answer with JSON only: an array with one object per line, {"i": line number, "en": "the translated line"}.`;
 
-async function askGemini(lang: string, group: string[]): Promise<Array<string | undefined>> {
+async function askGemini(lang: string, group: string[], voice = false): Promise<Array<string | undefined>> {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const result = await ai.models.generateContent({
     model: DEFAULT_MODEL,
-    contents: [{ role: "user", parts: [{ text: `${prompt(lang)}\n\n${group.map((l, i) => `${i + 1}. ${l.replace(/\s+/g, " ").trim()}`).join("\n")}` }] }],
+    contents: [{ role: "user", parts: [{ text: `${(voice ? voicePrompt : prompt)(lang)}\n\n${group.map((l, i) => `${i + 1}. ${l.replace(/\s+/g, " ").trim()}`).join("\n")}` }] }],
     config: { maxOutputTokens: 32768, temperature: 0.2, responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
   });
   let rows: unknown;
@@ -96,7 +101,7 @@ export async function saveTranslations(projectId: string, lang: string, pairs: A
 
 /** These lines in `lang`, in the same order. Lines nobody translated yet go to
  *  Gemini only when the owner chose it; an agent's work is waited for instead. */
-export async function translateLines(projectId: string, lang: string, lines: string[], worker: { gemini: boolean; name: string }): Promise<string[]> {
+export async function translateLines(projectId: string, lang: string, lines: string[], worker: { gemini: boolean; name: string; voice?: boolean }): Promise<string[]> {
   const key = subtitleKey(projectId, lang);
   return inTurn(key, async () => {
     const known = await readKnown(key);
@@ -105,7 +110,7 @@ export async function translateLines(projectId: string, lang: string, lines: str
     if (missing && !worker.gemini) throw new Error(`Còn ${missing} câu ${langName(lang)} chưa dịch. Bấm "Giao dịch" ở mục Dịch phụ đề và chờ ${worker.name} làm xong.`);
     if (missing && !process.env.GEMINI_API_KEY) throw new Error("Chưa có khóa Gemini để dịch phụ đề. Dán khóa trong Cài đặt, hoặc chọn agent dịch.");
     try {
-      return await fillTranslations(lines, known, (group) => askGemini(lang, group));
+      return await fillTranslations(lines, known, (group) => askGemini(lang, group, worker.voice));
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       if (/429|RESOURCE_EXHAUSTED|quota/i.test(text)) throw new Error("Khóa Gemini hôm nay đã hết lượt dịch miễn phí. Thử lại ngày mai, phần đã dịch vẫn được giữ.");
@@ -118,11 +123,11 @@ export async function translateLines(projectId: string, lang: string, lines: str
 }
 
 /** What an agent posted, matched to the numbered lines of its order. */
-export function matchSubmitted(orderLines: string[], sent: unknown): { pairs: Array<{ from: string; to: string }>; untranslated: number } {
+export function matchSubmitted(orderLines: string[], sent: unknown, maxChars = 400): { pairs: Array<{ from: string; to: string }>; untranslated: number } {
   const pairs: Array<{ from: string; to: string }> = [];
   let untranslated = 0;
   for (const row of Array.isArray(sent) ? sent as Array<{ i?: unknown; text?: unknown }> : []) {
-    const from = orderLines[Number(row?.i) - 1], to = typeof row?.text === "string" ? row.text.replace(/\s+/g, " ").trim().slice(0, 400) : "";
+    const from = orderLines[Number(row?.i) - 1], to = typeof row?.text === "string" ? row.text.replace(/\s+/g, " ").trim().slice(0, maxChars) : "";
     if (!from || !to) continue;
     // The Vietnamese line sent back as it was, unless it is only a name or a number.
     if (to === from && /[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i.test(from) && from.split(" ").length > 3) { untranslated++; continue; }

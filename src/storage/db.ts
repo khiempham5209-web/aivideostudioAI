@@ -1,4 +1,5 @@
 import { SUBTITLE_LANGS, subtitleKey } from "../subtitle-langs.js";
+import { voiceStore } from "../voice-langs.js";
 import { withWorkLog } from "../work-log.js";
 import { addTraffic, putBackTraffic, takeTraffic, trafficDay } from "../server-traffic.js";
 import { mkdirSync } from "node:fs";
@@ -4770,6 +4771,11 @@ export function listStoriesForExeVideo(): ProjectRecord[] {
   return db.prepare(`SELECT * FROM projects WHERE ${NOT_TRASHED} AND mode <> 'affiliate' AND parts_json LIKE '%"video":"exe"%' AND parts_json LIKE '%"illustrations":{%'`).all() as ProjectRecord[];
 }
 
+/** Story projects that also want videos in other languages. */
+export function listStoriesWithVoiceLangs(): ProjectRecord[] {
+  return db.prepare(`SELECT * FROM projects WHERE ${NOT_TRASHED} AND mode <> 'affiliate' AND parts_json LIKE '%"voiceLangs":{"langs":["%'`).all() as ProjectRecord[];
+}
+
 export function hasActiveRenderJob(): boolean {
   return Boolean(db.prepare("SELECT 1 FROM render_jobs WHERE status IN ('queued','running') LIMIT 1").get());
 }
@@ -5614,7 +5620,7 @@ export function deleteProject(projectId: string): AssetRecord[] {
   mirrorDelete("assets", { project_id: projectId });
   mirrorDelete("render_jobs", { project_id: projectId });
   mirrorDelete("projects", { id: projectId });
-  for (const lang of Object.keys(SUBTITLE_LANGS)) void deleteSiteSetting(subtitleKey(projectId, lang)).catch(() => {});
+  for (const lang of Object.keys(SUBTITLE_LANGS)) for (const store of [projectId, voiceStore(projectId)]) void deleteSiteSetting(subtitleKey(store, lang)).catch(() => {});
   return assets;
 }
 

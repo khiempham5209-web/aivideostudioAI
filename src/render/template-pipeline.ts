@@ -21,6 +21,7 @@ import { movesFor, type ImageMotion, cutFootageToDuration, fitClipToDuration, im
 import { fetchPexelsMedia, isPexelsConfigured, deriveVisualQueriesBatch } from "../assets/pexels-client.js";
 import { fetchPixabayMedia, isPixabayConfigured } from "../assets/pixabay-client.js";
 import { log } from "../utils/logger.js";
+import { foreignSpeech, japaneseLines } from "../voice-langs.js";
 import { makeActedClips, type ActingJob, type SceneActing } from "../scene-acting.js";
 
 const TOTAL_STEPS = 8;
@@ -81,13 +82,14 @@ interface SceneSubtitleChunk {
  *  estimate, but it tracks natural speech pacing far better than parking
  *  the entire sentence on screen for the whole scene, and gives the karaoke
  *  burn-in a per-word timing to sweep through. */
-export function chunkSceneSubtitle(text: string, sceneStart: number, sceneDurationSec: number): SceneSubtitleChunk[] {
+export function chunkSceneSubtitle(text: string, sceneStart: number, sceneDurationSec: number, lang = "vi"): SceneSubtitleChunk[] {
   const words = srtText(text).split(" ").filter(Boolean);
   if (words.length === 0 || sceneDurationSec <= 0) return [];
-  const chunkWordLists: string[][] = [];
+  const glue = lang === "ja" ? "" : " ";
+  const chunkWordLists: string[][] = lang === "ja" ? japaneseLines(text) : [];
   let current: string[] = [];
   let currentChars = 0;
-  for (const word of words) {
+  for (const word of lang === "ja" ? [] : words) {
     const wouldBeChars = currentChars + (current.length ? 1 : 0) + word.length;
     if (current.length && (wouldBeChars > SUBTITLE_CHUNK_MAX_CHARS || current.length >= SUBTITLE_CHUNK_MAX_WORDS)) {
       chunkWordLists.push(current);
@@ -100,7 +102,7 @@ export function chunkSceneSubtitle(text: string, sceneStart: number, sceneDurati
   }
   if (current.length) chunkWordLists.push(current);
 
-  const chunkChars = chunkWordLists.map((ws) => ws.join(" ").length);
+  const chunkChars = chunkWordLists.map((ws) => ws.join(glue).length);
   const totalChars = chunkChars.reduce((sum, c) => sum + c, 0) || 1;
   let cursor = sceneStart;
   return chunkWordLists.map((ws, i) => {
@@ -118,7 +120,7 @@ export function chunkSceneSubtitle(text: string, sceneStart: number, sceneDurati
       return { text: w, start: wStart, end: wEnd };
     });
 
-    return { text: ws.join(" "), start: chunkStart, end: chunkEnd, words };
+    return { text: ws.join(glue), start: chunkStart, end: chunkEnd, words };
   });
 }
 
@@ -277,6 +279,11 @@ export interface TemplatePipelineOptions {
   shortSide?: number;
   backgroundAudioPath?: string;
   audioOnly?: boolean;
+  /** The script is in this language, read by Supertonic. "vi" when left out. */
+  lang?: string;
+  /** Vietnamese words of each scene when `lang` is another one: sounds and camera
+   *  moves follow them, so every language gets the same ones. */
+  sourceText?: Record<string, string>;
   burnSubtitles?: boolean;
   /** Second subtitle line under each Vietnamese one; gets every line in order. */
   translate?: (lines: string[]) => Promise<string[]>;
@@ -316,7 +323,10 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
 
   // STEP 3 — TTS per scene (idempotent)
   log.step(3, TOTAL_STEPS, "TTS each scene");
+  const lang = options.lang ?? "vi", foreign = lang !== "vi";
+  const sourceOf = (scene: { id: string; voiceText: string }) => options.sourceText?.[scene.id] ?? scene.voiceText;
   const ttsClient = createTtsClient(cfg, {
+    lang,
     provider: effectiveTtsProvider,
     voiceName: script.voice.name,
     speed: script.voice.speed,
@@ -326,6 +336,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   // case every scene is speaker "A" and only ttsClient above is used.
   const ttsClient2 = script.voice2
     ? createTtsClient(cfg, {
+        lang,
         provider: script.voice2.provider ?? cfg.ttsProvider,
         voiceName: script.voice2.name,
         speed: script.voice2.speed,
@@ -362,7 +373,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   // they're applied via post-processing (applyVoiceAdjustments), so a scene
   // reused from a prior run with different pitch/volume settings would
   // silently keep the OLD pitch/volume forever otherwise.
-  const voiceSignature = `${effectiveTtsProvider}:chunked-v6:${script.voice.name}:${script.voice.speed}:${script.voice.pitch}:${script.voice.volume}${voice2Signature}`;
+  const voiceSignature = `${effectiveTtsProvider}:chunked-v6:${script.voice.name}:${script.voice.speed}:${script.voice.pitch}:${script.voice.volume}${voice2Signature}${foreign ? `:${lang}` : ""}`;
   const voiceSignaturePath = join(voiceDir, ".voice-signature");
   const previousSignature = existsSync(voiceSignaturePath) ? await readFile(voiceSignaturePath, "utf8") : null;
   if (previousSignature !== voiceSignature) {
@@ -404,8 +415,8 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
           reportTts();
           return { id: scene.id, path: out, durationSec: dur };
         }
-        let preparedText = textForTts(scene.voiceText);
-        if (!/\p{L}/u.test(preparedText)) {
+        let preparedText = foreign ? foreignSpeech(scene.voiceText) : textForTts(scene.voiceText);
+        if (!(foreign ? /[\p{L}\p{N}]/u : /\p{L}/u).test(preparedText)) {
           // No actual letters left after normalization (digits are already
           // spelled out by textForTts, so this only catches things like a
           // standalone "…"). A scene that's just an ellipsis is usually the
@@ -414,7 +425,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
           // through 37") — meant to be read aloud as part of that sequence,
           // not skipped. Speak it as "chấm chấm chấm" (literally "dot dot
           // dot", how it's naturally read out loud in Vietnamese).
-          if (/^\.{3}$/.test(preparedText)) {
+          if (!foreign && /^\.{3}$/.test(preparedText)) {
             preparedText = "chấm chấm chấm";
           } else {
             // Anything else with no letters at all (truly empty/garbage
@@ -510,12 +521,13 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   const subtitleBody = script.scenes.flatMap((scene) => {
     const audio = sceneAudio.find((a) => a.id === scene.id)!;
     const start = sceneStarts[scene.id];
-    const chunks = chunkSceneSubtitle(scene.voiceText, start, audio.durationSec);
+    const chunks = chunkSceneSubtitle(scene.voiceText, start, audio.durationSec, lang);
     for (const chunk of chunks) {
       karaokeLines.push({
         start: chunk.start,
         end: chunk.end,
         words: chunk.words.map((w) => ({ text: w.text, durationSec: w.end - w.start })),
+        ...(lang === "ja" ? { glue: "" } : {}),
       });
     }
     return chunks.map((chunk) => {
@@ -551,7 +563,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     }
     if (Object.keys(sfxIndex).length === 0) continue;
     const picked = pickSfxForScene({
-      voiceText: scene.voiceText,
+      voiceText: sourceOf(scene),
       templateName: TYPE_TO_SFX[scene.type] ?? "callout",
       sceneId: scene.id,
       index: sfxIndex,
@@ -599,7 +611,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     log.info("  template mode: no assets/footage video files found");
   }
   const lastIdx = script.scenes.length - 1;
-  const cameraMoves = options.varyCamera ? movesFor(options.imageMotion ?? "", script.scenes.map((s) => s.voiceText ?? "")) : null;
+  const cameraMoves = options.varyCamera ? movesFor(options.imageMotion ?? "", script.scenes.map(sourceOf)) : null;
   const fittedClips: string[] = [];
   const transition = options.transition ?? "";
   const sceneSec = script.scenes.map((scene, i) => sceneAudio.find((a) => a.id === scene.id)!.durationSec + (i < lastIdx ? SCENE_GAP_SEC : OUTRO_HOLD_SEC));
