@@ -1,5 +1,5 @@
 {
-  "version": "1.4.27",
+  "version": "1.4.28",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Giao di\u1ec7n m\u1edbi cho D\u1ef1 \u00e1n Story v\u00e0 D\u1ef1 \u00e1n AFF. AFF: h\u00e0ng clip cu\u1ed9n ngang, xem l\u1edbn v\u00e0 duy\u1ec7t b\u00ean ph\u1ea3i, c\u00f3 link s\u1ea3n ph\u1ea9m, danh s\u00e1ch \u01b0u ti\u00ean vi\u1ec7c \u0111ang l\u00e0m, c\u00f3 nh\u00f3m s\u1ea3n ph\u1ea9m ch\u01b0a t\u1ea1o d\u1ef1 \u00e1n. Th\u00eam T\u1ea1m d\u1eebng / Ti\u1ebfp t\u1ee5c, nh\u1eadt k\u00fd th\u1eddi gian t\u1eebng ph\u1ea7n vi\u1ec7c, \u00f4 y\u00eau c\u1ea7u g\u1eedi k\u00e8m cho agent. S\u1eeda: b\u1ea5m H\u1ee7y ho\u1eb7c T\u1ea1m d\u1eebng th\u00ec vi\u1ec7c \u0111ang ch\u1ea1y d\u1eebng th\u1eadt."
+  "notes": "Story có thêm video tiếng khác: chọn ở Setup video ▸ Ngôn ngữ voice (Anh, Nhật, Hàn, Tây Ban Nha, Bồ Đào Nha, Pháp, Đức, Indonesia, Hindi, Nga). App giao dịch lời đọc, bạn sửa và duyệt, rồi máy đọc và ghép mỗi tiếng một video riêng, dùng lại tranh cũ. Bản tiếng Việt giữ nguyên. Tiếng Trung và Thái chưa tạo được trên máy."
 }
