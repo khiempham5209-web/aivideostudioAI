@@ -22,7 +22,7 @@ import {
 
 import { imageStyleRule } from "./image-styles.js";
 import { actingRuleText, cleanMotionMode } from "./scene-acting.js";
-import { cleanMotionClips, clipRuleText, DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, STORY_MOTION_RULE, storyClipTarget } from "./story-visuals.js";
+import { cleanMotionClips, clipRuleText, DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, sceneNumberOf, STORY_MOTION_RULE, storyClipTarget } from "./story-visuals.js";
 import { SUBTITLE_LANGS } from "./subtitle-langs.js";
 import { productPhotoOrder } from "./product-photos.js";
 import { targetVoiceWords, voiceWordsPerSec } from "./voice-rate.js";
@@ -70,6 +70,12 @@ export function storyLengthSec(targetSec: number, scenes: StoryScene[]): number 
 function sceneInputs(scenes: StoryScene[]) {
   if (!scenes.length) return undefined;
   return scenes.map((s, i) => ({ n: i + 1, text: s.voice_text, ...(s.visual_query ? { visual: s.visual_query } : {}), ...(s.voice_duration_sec ? { sec: Math.round(s.voice_duration_sec * 10) / 10 } : {}) }));
+}
+
+/** Số cảnh đã nộp hình. */
+function deliveredScenes(parts: Dict): number[] {
+  const files = (parts.illustrations as { files?: Array<{ fileName?: string }> } | undefined)?.files ?? [];
+  return [...new Set(files.map((f) => sceneNumberOf(String(f.fileName ?? ""))).filter((n): n is number => Boolean(n)))].sort((x, y) => x - y);
 }
 
 function scriptLengthRule(durationSec: number, voiceSpeed: number, voice: string): string {
@@ -222,6 +228,11 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
   const general = GENERAL_RULES.map((text) => ({ source: "Luật chung", text }));
   // Báo hủy, dịch phụ đề, tìm sản phẩm… không làm hình thì không cần.
   if (/^(aff_script|story_production|clip_frames|clip_videos|clip_revise|part_approved|part_revise)$/.test(kind)) general.push(...LOCKED_SCENE_RULES.map((text) => ({ source: "Quy tắc khóa, mọi dự án", text })));
+  const brief = parts.brief as { want?: string; avoid?: string } | undefined;
+  if (/^(story_production|part_revise|clip_frames|clip_videos|clip_revise)$/.test(kind)) {
+    if (brief?.want) general.push({ source: "Yêu cầu của chủ", text: `Chủ muốn: ${brief.want}` });
+    if (brief?.avoid) general.push({ source: "Yêu cầu của chủ", text: `Chủ dặn tránh: ${brief.avoid}` });
+  }
   if (projectId) general.push({ source: "Chat", text: `Cần hỏi hoặc báo chủ về dự án này: POST /api/bridge/reply { "projectId": "${projectId}", "content": "..." }. App tự mở đoạn chat riêng mang tên dự án. Gửi file vào đó: POST /api/bridge/chat-file?projectId=${projectId}&fileName=<tên>. Không bàn dự án này ở đoạn chat khác.` });
   const productRuleList = productRules.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ source: "Bộ quy tắc video sản phẩm (Cài đặt)", text }));
   const storyRules = settings?.story_rules?.trim() || DEFAULT_STORY_RULES;
@@ -304,6 +315,8 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
       }
       rules.push({ source: "Thứ tự phần việc", text: "Kịch bản trước. Tranh/thumbnail/tiêu đề/video dựa trên kịch bản đã Xong (nếu kịch bản cần duyệt: chờ lệnh part_approved rồi mới làm các phần dựa trên nó)." });
+      const drawn = payload.resume === true && mode === "content" && assigned.includes("illustrations") ? deliveredScenes(parts) : [];
+      if (payload.resume === true) rules.unshift({ source: "Làm tiếp", text: `Chủ tạm dừng rồi cho làm tiếp. Giữ nguyên mọi thứ đã nộp, chỉ làm phần còn thiếu.${drawn.length ? ` Cảnh đã có hình: ${drawn.join(", ")}. Không vẽ lại các cảnh này.` : ""}` });
       if (assembleOnly) rules.push({ source: "Ghép", text: String(payload.videoNote || "Ghép voice exe đã tạo vào video, giao video final vào hàng Video.") });
       const needs = approvalParts(parts, assigned);
       return { ...payload, order: finish({
@@ -392,7 +405,8 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
     case "part_cancelled": {
       const part = String(payload.part || "");
       const gone = payload.projectDeleted === true;
-      const label = gone ? "cả dự án (chủ đã xóa)" : PART_LABEL[part] || part;
+      const hold = Array.isArray(payload.paused) ? payload.paused.map((p) => PART_LABEL[String(p)] || String(p)).join(", ") : "";
+      const label = gone ? "cả dự án (chủ đã xóa)" : hold || PART_LABEL[part] || part;
       const rules = [...general, ...(mode === "affiliate" ? [...productRuleList, ...photoRules] : storyRuleList)];
       const photoInputs = photoOrder && kind !== "part_cancelled" ? { productPhotos: photoOrder.photos } : {};
       if (part === "illustrations" || part === "thumbnail") rules.push(...styleRules);
@@ -410,10 +424,10 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
         task: {
-          title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : redo ? `Làm lại ${label}` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : `Chủ HỦY ${label} — dừng ngay`,
+          title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : redo ? `Làm lại ${label}` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : hold ? `Chủ TẠM DỪNG ${label} — dừng ngay, giữ lại những gì đã làm` : `Chủ HỦY ${label} — dừng ngay`,
           projectId: projectId || null, projectTitle,
           doOnly: kind === "part_cancelled" ? [gone ? `Dừng mọi việc của dự án "${payload.projectTitle}"` : `Dừng mọi việc của phần ${label}`] : [label],
-          doNot: kind === "part_cancelled" ? ["Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
+          doNot: kind === "part_cancelled" ? [hold ? "Không nộp gì thêm cho tới khi có lệnh làm tiếp (app trả 409)" : "Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
         },
         rules,
         inputs: kind === "part_revise"

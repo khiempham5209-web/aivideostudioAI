@@ -301,6 +301,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   const outputDir = dirname(scriptPath);
   log.info(`Output directory: ${outputDir}`);
   const report = (step: string, progress: number) => options.onProgress?.(step, progress);
+  const checkStopped = () => { if (options.stopped?.()) throw new Error("Đã dừng"); };
 
   // STEP 1 — load + validate
   const fileText = await readFile(scriptPath, "utf8");
@@ -386,9 +387,9 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
         : 5 + Math.round((ttsDone / script.scenes.length) * 15),
     );
   };
-  const sceneAudio = await Promise.all(
-    script.scenes.map((scene) =>
+  const readings = script.scenes.map((scene) =>
       limit(async () => {
+        checkStopped();
         const out = join(voiceDir, `scene-${scene.id}.mp3`);
         const srtOut = join(voiceDir, `scene-${scene.id}.srt`);
         // The words this file was read from: an edited scene is read again.
@@ -458,8 +459,12 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
         reportTts();
         return { id: scene.id, path: out, durationSec: dur };
       }),
-    ),
-  );
+    );
+  // Dừng giữa chừng: đợi cảnh đang đọc ghi xong file rồi mới thoát, không để file dở.
+  const sceneAudio = await Promise.all(readings).catch(async (error) => {
+    if (options.stopped?.()) await Promise.allSettled(readings);
+    throw error;
+  });
 
   // STEP 4 — concat voice + compute scene timings
   log.step(4, TOTAL_STEPS, "Concat voice + compute timings");
@@ -566,7 +571,8 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   log.info(`  voice.mp3: ${totalAudioSec.toFixed(2)}s, ${sfxList.length} SFX`);
   const sceneDurations = Object.fromEntries(sceneAudio.map((a) => [a.id, a.durationSec]));
   if (options.audioOnly) {
-    report("Ghép giọng đọc + trộn âm thanh", 96);
+    checkStopped();
+  report("Ghép giọng đọc + trộn âm thanh", 96);
     log.step(6, TOTAL_STEPS, "Audio only mode");
     console.log("\n=== Audio Result ===");
     console.log(`Audio:  ${voiceMp3}`);
@@ -641,6 +647,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
 
   for (let i = 0; i < script.scenes.length; i++) {
     const scene = script.scenes[i];
+    checkStopped();
     report(`Đang dựng hình scene ${i + 1}/${script.scenes.length}`, 20 + Math.round((i / script.scenes.length) * 65));
     // Drawn a little longer when the next scene comes in over this one.
     const tailSec = tailOf(i);
@@ -765,6 +772,7 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
 
   // STEP 7 — concat clips + mux voice
   log.step(7, TOTAL_STEPS, "Concat clips + mux audio");
+  checkStopped();
   report("Ghép video + trộn âm thanh", transition ? 85 : 88);
   const silentVideo = join(outputDir, "video-silent.mp4");
   const videoPath = join(outputDir, "video.mp4");

@@ -1,4 +1,5 @@
 import { SUBTITLE_LANGS, subtitleKey } from "../subtitle-langs.js";
+import { withWorkLog } from "../work-log.js";
 import { addTraffic, putBackTraffic, takeTraffic, trafficDay } from "../server-traffic.js";
 import { mkdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
@@ -4496,7 +4497,8 @@ export function getClaudeRequest(requestId: string): ClaudeRequestRecord | undef
   return db.prepare("SELECT * FROM claude_requests WHERE id = ?").get(requestId) as ClaudeRequestRecord | undefined;
 }
 
-export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRequestStatus; result_note?: string | null }): ClaudeRequestRecord | undefined {
+/** silent: chủ tự dừng lệnh thì không báo chuông "Bị lỗi". */
+export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRequestStatus; result_note?: string | null }, silent = false): ClaudeRequestRecord | undefined {
   const current = getClaudeRequest(requestId);
   if (!current) return undefined;
   const updated: ClaudeRequestRecord = {
@@ -4511,7 +4513,7 @@ export function updateClaudeRequest(requestId: string, data: { status?: ClaudeRe
   // Unified bell: a request reaching done/failed notifies the owner
   // exactly once (dedupe key), whichever path completed it — bridge
   // complete, channel snapshot, story row, script delivery.
-  if (current.status === "pending" && (updated.status === "done" || updated.status === "failed")) {
+  if (!silent && current.status === "pending" && (updated.status === "done" || updated.status === "failed")) {
     try {
       const meta = claudeRequestNotificationMeta(updated);
       if (meta.title) createNotification({
@@ -4576,10 +4578,22 @@ export function updateProjectParts(projectId: string, partsJson: string): Projec
   // Việc đang chạy dở ghi đè bằng bản cũ: dự án đã xóa vẫn ở thùng rác.
   const trash = projectTrashOf(getProject(projectId));
   if (trash && !partsJson.includes('"trash":{"id"')) partsJson = JSON.stringify({ ...(JSON.parse(partsJson || "{}") as object), trash });
+  partsJson = withWorkLog(getProject(projectId)?.parts_json, partsJson, nowIso());
   db.prepare("UPDATE projects SET parts_json = ?, updated_at = ? WHERE id = ?").run(partsJson, nowIso(), projectId);
   const updated = getProject(projectId);
   if (updated) mirrorUpsert("projects", updated as unknown as DbRow, "id");
   return updated;
+}
+/** Agent vừa nhận lệnh: đồng hồ của agent tính từ đây. */
+export function logOrderPicked(projectId: string, who: string) {
+  const project = getProject(projectId);
+  if (!project?.parts_json) return;
+  try {
+    const parts = JSON.parse(project.parts_json) as { log?: unknown[] };
+    const parts_json = JSON.stringify({ ...parts, log: [...(Array.isArray(parts.log) ? parts.log : []), { at: nowIso(), ev: "pick", who }] });
+    db.prepare("UPDATE projects SET parts_json = ?, updated_at = ? WHERE id = ?").run(parts_json, nowIso(), projectId);
+    mirrorUpsert("projects", getProject(projectId) as unknown as DbRow, "id");
+  } catch { /* parts hỏng: bỏ qua */ }
 }
 
 export function createRenderJob(projectId: string): RenderJobRecord {

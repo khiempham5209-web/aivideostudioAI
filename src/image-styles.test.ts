@@ -16,3 +16,9 @@ test("the order carries the chosen style word for word", () => {
   const rule = imageStyleRule(s.id);
   assert.ok(rule?.text.includes(s.name) && rule.text.includes(s.prompt));
 });
+test("only coloured styles spell out how the accent object stands out", () => {
+  for (const s of IMAGE_STYLES) {
+    assert.equal(Boolean(imageStyleRule(s.id)?.text.includes("Vật màu điểm nhấn")), Boolean(s.coloured), s.id);
+    assert.equal(s.prompt.includes("monochrome"), !s.coloured, s.id);
+  }
+});
