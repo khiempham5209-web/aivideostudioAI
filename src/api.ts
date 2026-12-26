@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { fetchPublishedVersion, GITHUB_VERSION_URL } from "./update-check.js";
 import { loadTimelineFx } from "./render/timeline-fx.js";
 import { createReadStream, existsSync, statfsSync } from "node:fs";
 import os from "node:os";
@@ -10627,10 +10628,11 @@ async function handleDesktopVersion(_req: IncomingMessage, res: ServerResponse) 
   }
 }
 
+const UPDATE_SOURCES = [GITHUB_VERSION_URL, `${PRODUCTION_BACKEND_URL}/api/desktop/version`];
 let latestDesktopVersionSeen: DesktopVersionInfo | null = null;
 
-/** Local-desktop-only: compares this install with the live backend's
- *  version server-side (no browser CORS involved). */
+/** Local-desktop-only: compares this install with the published version
+ *  server-side (no browser CORS involved). */
 async function handleDesktopUpdateStatus(_req: IncomingMessage, res: ServerResponse) {
   res.setHeader("Cache-Control", "no-store");
   if (IS_PRODUCTION) {
@@ -10638,13 +10640,8 @@ async function handleDesktopUpdateStatus(_req: IncomingMessage, res: ServerRespo
     return;
   }
   const current = await readDesktopVersionFile().catch(() => ({ version: "0.0.0", downloadUrl: "" }) as DesktopVersionInfo);
-  try {
-    const latestRes = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/version`, { signal: AbortSignal.timeout(10000) });
-    if (!latestRes.ok) throw new Error(`HTTP ${latestRes.status}`);
-    latestDesktopVersionSeen = (await latestRes.json()) as DesktopVersionInfo;
-  } catch {
-    // Offline — fall back to whatever the push channel last announced.
-  }
+  // Offline — fall back to whatever the push channel last announced.
+  latestDesktopVersionSeen = (await fetchPublishedVersion(UPDATE_SOURCES)) ?? latestDesktopVersionSeen;
   const latest = latestDesktopVersionSeen;
   if (!latest?.version) {
     sendJson(res, 200, { current: current.version, updateAvailable: false, required: false });
@@ -10655,7 +10652,7 @@ async function handleDesktopUpdateStatus(_req: IncomingMessage, res: ServerRespo
   sendJson(res, 200, { current: current.version, latest: latest.version, notes: latest.notes ?? "", updateAvailable, required });
 }
 
-/** Local-desktop-only: fetches the installer the live backend currently
+/** Local-desktop-only: fetches the installer the published version
  *  points to and launches it, then exits so the installer can overwrite
  *  files that are locked while this process is running. Never runs on the
  *  real deployed backend (IS_PRODUCTION guard) — self-replacing the live
@@ -10668,10 +10665,8 @@ async function handleDesktopSelfUpdate(req: IncomingMessage, res: ServerResponse
   const user = requireUser(req, res);
   if (!user) return;
   try {
-    const latestRes = await fetch(`${PRODUCTION_BACKEND_URL}/api/desktop/version`, { signal: AbortSignal.timeout(10000) });
-    if (!latestRes.ok) throw new Error(`Version check failed: HTTP ${latestRes.status}`);
-    const latest = (await latestRes.json()) as DesktopVersionInfo;
-    if (!latest.downloadUrl) throw new Error("No download URL published yet");
+    const latest = await fetchPublishedVersion(UPDATE_SOURCES);
+    if (!latest) throw new Error("Không hỏi được bản mới từ GitHub lẫn server web. Kiểm tra mạng rồi thử lại.");
 
     const installerRes = await fetch(latest.downloadUrl, { signal: AbortSignal.timeout(120000) });
     if (!installerRes.ok || !installerRes.body) throw new Error(`Download failed: HTTP ${installerRes.status}`);

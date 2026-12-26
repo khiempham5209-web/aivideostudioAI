@@ -20013,7 +20013,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
         if (!isLocal) return;
         try {
-          // Hỏi server trong máy — server tự hỏi Render, không qua trình
+          // Hỏi server trong máy — server tự hỏi GitHub rồi Render, không qua trình
           // duyệt nên không vướng CORS (bản ≤1.4.3 hỏi thẳng Render và bị
           // chặn im lặng, banner không bao giờ hiện).
           const info = await fetch("/api/desktop/update-status", { cache: "no-store" }).then((r) => r.json());
