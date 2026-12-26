@@ -20,7 +20,9 @@ import {
   listScenes,
 } from "./storage/db.js";
 
-import { cleanMotionClips, clipRuleText, DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, storyClipTarget } from "./story-visuals.js";
+import { imageStyleRule } from "./image-styles.js";
+import { actingRuleText, cleanMotionMode } from "./scene-acting.js";
+import { cleanMotionClips, clipRuleText, DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, STORY_MOTION_RULE, storyClipTarget } from "./story-visuals.js";
 import { SUBTITLE_LANGS } from "./subtitle-langs.js";
 import { productPhotoOrder } from "./product-photos.js";
 import { targetVoiceWords, voiceWordsPerSec } from "./voice-rate.js";
@@ -107,7 +109,7 @@ function approvalParts(parts: Dict, assigned: string[]): string[] {
   return assigned.filter((p) => ac[keyOf[p]] === true);
 }
 
-function partDeliverable(part: string, projectId: string, aspect: string, mode: string): OrderDeliverable {
+function partDeliverable(part: string, projectId: string, aspect: string, mode: string, acting = false): OrderDeliverable {
   const filesEp = `/api/bridge/projects/${projectId}/part-files`;
   switch (part) {
     case "script":
@@ -116,10 +118,16 @@ function partDeliverable(part: string, projectId: string, aspect: string, mode: 
         what: mode === "affiliate" ? "Kịch bản video sản phẩm chia cảnh" : "Bảng nhịp kịch bản Story: mỗi scene = một nhịp/một tranh",
         format: mode === "affiliate"
           ? "JSON. Cảnh đầu type \"hook\", cảnh cuối \"outro\", còn lại \"body\". voiceText = lời đọc nguyên văn; visualQuery = mô tả hình của cảnh, ghi rõ nơi chốn và chi tiết nhỏ phải thấy."
-          : "JSON. Mỗi scene: voiceText = lời kể của nhịp; visualQuery = mô tả tranh (hành động/tư thế/biểu cảm, dùng prompt gốc nhân vật, ghi rõ nơi chốn và chi tiết nhỏ phải thấy); speaker = nhân vật nói (nếu có).",
+          : "JSON. Mỗi scene: voiceText = lời kể của nhịp; visualQuery = mô tả tranh (hành động/tư thế/biểu cảm, dùng prompt gốc nhân vật, ghi rõ nơi chốn và chi tiết nhỏ phải thấy); speaker = nhân vật nói (nếu có). Lời nói của nhân vật để riêng một cảnh, không trộn với lời dẫn.",
         body: `{ "requestId": "<id lệnh>", "title": "<tiêu đề>", "scenes": [ { "type": "hook|body|outro", "voiceText": "...", "visualQuery": "...", "speaker": "..." } ] }`,
       };
     case "illustrations":
+      if (acting) return {
+        part, required: true, method: "POST", endpoint: `${filesEp}?part=illustrations&fileName=<canh-001.png>&acting=<JSON mã hóa URL, chỉ ở cảnh cử động>`,
+        what: "Tranh cho từng cảnh của kịch bản đã Xong; cảnh cử động gửi kèm acting",
+        format: `Body là BYTES THÔ của ảnh PNG/JPG, kèm đúng Content-Type, tỉ lệ ${aspect}, cạnh ngắn từ 720. Mỗi cảnh một lần gọi, tên file mang số cảnh. App kiểm tra ngay: sai trả 422 kèm lỗi, sửa rồi nộp lại. Tối đa 64 MB/file.`,
+        body: "<bytes file ảnh>",
+      };
       return {
         part, required: true, method: "POST", endpoint: `${filesEp}?part=illustrations&fileName=<canh-001.png | canh-001.mp4>`,
         what: "Hình cho từng cảnh của kịch bản đã Xong: tranh, hoặc clip ở cảnh chuyển động",
@@ -217,13 +225,16 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
   if (projectId) general.push({ source: "Chat", text: `Cần hỏi hoặc báo chủ về dự án này: POST /api/bridge/reply { "projectId": "${projectId}", "content": "..." }. App tự mở đoạn chat riêng mang tên dự án. Gửi file vào đó: POST /api/bridge/chat-file?projectId=${projectId}&fileName=<tên>. Không bàn dự án này ở đoạn chat khác.` });
   const productRuleList = productRules.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ source: "Bộ quy tắc video sản phẩm (Cài đặt)", text }));
   const storyRules = settings?.story_rules?.trim() || DEFAULT_STORY_RULES;
-  const storyRuleList = storyRules.split("\n").map((t) => t.trim()).filter((t) => t && !(cleanMotionClips(parts.motionClips) !== null && /SỐ CẢNH CHUYỂN ĐỘNG/i.test(t))).map((text) => ({ source: "Bộ quy tắc Story (Cài đặt)", text }));
+  // Tranh cử động có quy tắc riêng, dòng CHUYỂN ĐỘNG (clip MP4) không gửi nữa.
+  const acting = mode === "content" && cleanMotionMode(parts.motionMode) === "acting";
+  const storyRuleList = storyRules.split("\n").map((t) => t.trim()).filter((t) => t && !(acting && /^\W*(?:\d+\.\s*)?CHUYỂN ĐỘNG\s*:/i.test(t)) && !(cleanMotionClips(parts.motionClips) !== null && /SỐ CẢNH CHUYỂN ĐỘNG/i.test(t))).map((text) => ({ source: "Bộ quy tắc Story (Cài đặt)", text }));
   // Lệnh cũ còn mang chu kỳ chuyển cảnh cố định; giờ theo bộ quy tắc ở trên.
   if (mode === "content") delete payload.transitionRule;
   const storyScenes = mode === "content" && projectId ? listScenes(projectId) : [];
   const storySec = storyLengthSec(durationSec, storyScenes);
   const motionTarget = mode === "content" ? storyClipTarget(parts.motionClips, storyRules, storySec, storyScenes.length) : 0;
-  const visualRule = { source: "Hình theo cảnh", text: `Mỗi cảnh kịch bản nộp ĐÚNG MỘT file mang số cảnh: canh-001.png (tranh) hoặc canh-001.mp4 (clip chuyển động). ${clipRuleText(motionTarget, storyScenes.length)}Nộp lại cùng số cảnh là thay bản cũ. Ảnh mẫu dàn nhân vật đặt tên dan-nhan-vat.png. HẾT LƯỢT tạo video giữa chừng: nộp tranh PNG cho các cảnh clip còn thiếu, rồi báo POST /api/bridge/projects/${projectId}/part-status { "part": "illustrations", "status": "done", "clipLimit": true, "note": "hết lượt video, còn thiếu clip cảnh ..." }. Chỉ báo vậy khi thật sự hết lượt.` };
+  const visualRule = { source: "Hình theo cảnh", text: acting ? `Mỗi cảnh kịch bản nộp ĐÚNG MỘT tranh mang số cảnh. ${actingRuleText(clipRuleText(motionTarget, storyScenes.length, true))}Nộp lại cùng số cảnh là thay bản cũ, nhớ gửi lại acting. Ảnh mẫu dàn nhân vật đặt tên dan-nhan-vat.png. Truyện không đủ cảnh hợp để cử động: nộp đủ tranh rồi báo POST /api/bridge/projects/${projectId}/part-status { "part": "illustrations", "status": "done", "clipLimit": true, "note": "cảnh ... không hợp cử động vì ..." }.` : `Mỗi cảnh kịch bản nộp ĐÚNG MỘT file mang số cảnh: canh-001.png (tranh) hoặc canh-001.mp4 (clip chuyển động). ${clipRuleText(motionTarget, storyScenes.length)}Nộp lại cùng số cảnh là thay bản cũ. Ảnh mẫu dàn nhân vật đặt tên dan-nhan-vat.png. HẾT LƯỢT tạo video giữa chừng: nộp tranh PNG cho các cảnh clip còn thiếu, rồi báo POST /api/bridge/projects/${projectId}/part-status { "part": "illustrations", "status": "done", "clipLimit": true, "note": "hết lượt video, còn thiếu clip cảnh ..." }. Chỉ báo vậy khi thật sự hết lượt.` };
+  const styleRules = [imageStyleRule(mode === "content" ? parts.imageStyle : null)].filter((r) => r !== null);
   const productInputs: Dict = product ? {
     productName: product.product_name, keyPoints: product.key_points, originalUrl: product.original_url,
     imageUrl: product.image_url, priceReference: product.price_reference,
@@ -288,7 +299,8 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         if (assigned.includes("video")) rules.push({ source: "Video AFF", text: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh. Voice do exe tạo (giọng minan) rồi ghép — không tự tạo giọng khác." });
       } else {
         rules.push(...storyRuleList);
-        if (assigned.includes("illustrations")) rules.push(visualRule);
+        if (assigned.some((p) => p === "illustrations" || p === "thumbnail")) rules.push(...styleRules);
+        if (assigned.includes("illustrations")) rules.push({ source: "Quy tắc khóa, Story", text: STORY_MOTION_RULE }, visualRule);
         if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
       }
       rules.push({ source: "Thứ tự phần việc", text: "Kịch bản trước. Tranh/thumbnail/tiêu đề/video dựa trên kịch bản đã Xong (nếu kịch bản cần duyệt: chờ lệnh part_approved rồi mới làm các phần dựa trên nó)." });
@@ -315,7 +327,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
           ...(assembleOnly ? { voiceAssetId: payload.voiceAssetId, voiceJobId: payload.voiceJobId, waitForRequestId: payload.waitForRequestId } : {}),
           projectFiles: projectId ? `GET /api/bridge/projects/${projectId}/assets → tải: GET /api/bridge/projects/${projectId}/assets/<assetId|latest-audio|latest-video>/download` : undefined,
         },
-        deliverables: assigned.map((p) => partDeliverable(p, projectId, aspect, mode)),
+        deliverables: assigned.map((p) => partDeliverable(p, projectId, aspect, mode, acting)),
         after: {
           needsApproval: needs,
           close: CLOSE_GENERIC + " Chỉ đóng khi MỌI phần trong doOnly đã có nội dung/file.",
@@ -383,7 +395,8 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
       const label = gone ? "cả dự án (chủ đã xóa)" : PART_LABEL[part] || part;
       const rules = [...general, ...(mode === "affiliate" ? [...productRuleList, ...photoRules] : storyRuleList)];
       const photoInputs = photoOrder && kind !== "part_cancelled" ? { productPhotos: photoOrder.photos } : {};
-      if (mode === "content" && part === "illustrations") rules.push(visualRule);
+      if (part === "illustrations" || part === "thumbnail") rules.push(...styleRules);
+      if (mode === "content" && part === "illustrations") rules.push({ source: "Quy tắc khóa, Story", text: STORY_MOTION_RULE }, visualRule);
       const redo = payload.redo === true;
       if (redo) rules.unshift({ source: "Làm lại", text: "Chủ muốn một bản MỚI của phần này: làm từ đầu theo kịch bản và quy tắc, khác rõ với bản cũ (inputs.previousText / previousFiles). Không đụng phần khác của dự án." });
       if (redo && part === "script") rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
@@ -393,7 +406,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         ...(part === "script" ? { targetWords: targetVoiceWords(durationSec, voiceSpeed, voice) } : { scenes: sceneInputs(listScenes(projectId)) }),
       } : {};
       if (kind === "part_revise" && !redo) rules.unshift({ source: "Lệnh sửa", text: `CHỈ sửa đúng lý do của chủ: "${payload.reason}". Giữ nguyên mọi phần khác của bản cũ (inputs.previousText / previousFiles).` });
-      const deliverables = kind === "part_cancelled" ? [] : [partDeliverable(part, projectId, aspect, mode)];
+      const deliverables = kind === "part_cancelled" ? [] : [partDeliverable(part, projectId, aspect, mode, acting)];
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
         task: {

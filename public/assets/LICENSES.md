@@ -34,6 +34,11 @@ synthesised from code, 2026-12-19). No samples, recordings or outside artwork,
 so no license/attribution applies. `sfx/*-2.mp3` are louder copies of ding, pop,
 whoosh, error, success and click (the old files stay for old projects).
 
+## Story picture styles of 2026-12-26
+`styles/*.webp`: small previews for Settings. **Self-generated** on the owner's PC
+with the Z-Image Turbo model (Apache 2.0); `chi-pha-mau` tinted with FLUX.2 Klein 4B
+(Apache 2.0). No outside artwork.
+
 ## Adding more later
 - Any new Twemoji file: same CC-BY 4.0 terms, no extra step needed.
 - A different source (Kenney.nl SFX/music, Pixabay, OpenMoji, GIPHY/Tenor):

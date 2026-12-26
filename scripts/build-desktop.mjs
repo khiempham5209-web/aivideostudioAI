@@ -25,6 +25,9 @@
 //              an existing one only receives what changed.
 //
 // Flags:  --force-base   rebuild the base pack even if one with the same id exists
+//         --keep-base    use the one base pack in desktop/build as it is (hash checked), on a
+//                        machine without the venv and node it was made from. Only when npm
+//                        deps, Electron, icon, node and voices did not change.
 import { createHash } from "node:crypto";
 import { createReadStream, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -215,7 +218,7 @@ function stageCode() {
   copy("templates");
   copy("assets");
   copy("desktop/version.json", "desktop/version.json");
-  for (const s of ["launch-desktop.mjs", "install-edge-tts.mjs", "supertonic-synth.py", "gtts-fallback.py", "vieneu-synth.py"]) {
+  for (const s of ["launch-desktop.mjs", "install-edge-tts.mjs", "supertonic-synth.py", "gtts-fallback.py", "vieneu-synth.py", "scene-acting.py"]) {
     copy(`scripts/${s}`);
   }
   copy("desktop/hidden-launch.vbs", "hidden-launch.vbs");
@@ -240,7 +243,9 @@ async function main() {
 
   step("Fingerprinting the base (npm deps, Electron, icon, node, venv, voices)");
   mkdirSync(BUILD, { recursive: true });
-  const baseId = computeBaseId();
+  const kept = args.has("--keep-base") ? readdirSync(BUILD).filter((f) => /^base-[0-9a-f]{12}\.7z$/.test(f)) : [];
+  if (args.has("--keep-base") && kept.length !== 1) throw new Error(`--keep-base needs exactly one base pack in ${BUILD}, found ${kept.length}`);
+  const baseId = kept.length ? kept[0].slice(5, 17) : computeBaseId();
   const baseArchive = join(BUILD, `base-${baseId}.7z`);
   const baseMetaPath = join(BUILD, `base-${baseId}.json`);
   const haveBase = existsSync(baseArchive) && existsSync(baseMetaPath);
@@ -251,6 +256,7 @@ async function main() {
     await buildBase(baseId, version);
   }
   const baseMeta = JSON.parse(readFileSync(baseMetaPath, "utf8"));
+  if (kept.length && (await sha256OfFile(baseArchive)) !== baseMeta.sha256) throw new Error("The kept base pack does not match its recorded SHA-256");
 
   step("Staging app code");
   const codeDir = stageCode();

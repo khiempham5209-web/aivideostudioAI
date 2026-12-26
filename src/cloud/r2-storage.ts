@@ -113,6 +113,11 @@ export async function signedR2UploadUrl(key: string, contentType = "application/
   };
 }
 
+/** A link anyone holding it can PUT one file to, whatever its type. */
+export async function signedR2SlotUrl(key: string, expiresIn: number): Promise<string> {
+  return getSignedUrl(client(), new PutObjectCommand({ Bucket: process.env.R2_BUCKET!, Key: key }), { expiresIn });
+}
+
 export async function deleteR2Object(uri: string) {
   const { bucket, key } = parseR2Uri(uri);
   await client().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));

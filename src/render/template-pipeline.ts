@@ -21,6 +21,7 @@ import { movesFor, type ImageMotion, cutFootageToDuration, fitClipToDuration, im
 import { fetchPexelsMedia, isPexelsConfigured, deriveVisualQueriesBatch } from "../assets/pexels-client.js";
 import { fetchPixabayMedia, isPixabayConfigured } from "../assets/pixabay-client.js";
 import { log } from "../utils/logger.js";
+import { makeActedClips, type ActingJob, type SceneActing } from "../scene-acting.js";
 
 const TOTAL_STEPS = 8;
 export const SCENE_GAP_SEC = 0.3;
@@ -279,6 +280,10 @@ export interface TemplatePipelineOptions {
   burnSubtitles?: boolean;
   /** Second subtitle line under each Vietnamese one; gets every line in order. */
   translate?: (lines: string[]) => Promise<string[]>;
+  /** Story scenes whose picture acts by itself (scene id -> who speaks, which mood). */
+  acting?: Record<string, SceneActing>;
+  /** True once the owner stopped the job. */
+  stopped?: () => boolean;
   /** Reports (step label, 0-100 progress within this pipeline) so a crash mid-run
    *  points at exactly which scene/step it died on, instead of a frozen "25%". */
   onProgress?: (step: string, progress: number) => void;
@@ -287,6 +292,8 @@ export interface TemplatePipelineOptions {
 export interface TemplatePipelineResult {
   /** Real TTS-measured duration per scene id — lets callers anchor subtitle/UI timing to actual audio. */
   sceneDurations: Record<string, number>;
+  /** Pictures that stayed still although they should act: scene id -> why. */
+  actingFailed?: Record<string, string>;
 }
 
 export async function runTemplatePipeline(scriptPath: string, options: TemplatePipelineOptions = {}): Promise<TemplatePipelineResult> {
@@ -609,22 +616,46 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
     }
   }
 
+  // Pictures that act: made first, all in one go, so the generator loads once.
+  const tailOf = (i: number) => i < lastIdx ? transitionTailSec(transition, i + 1, sceneSec[i + 1], RENDER_FPS) : 0;
+  const actedKeys: Record<string, string> = {};
+  const actingJobs: ActingJob[] = [];
+  for (let i = 0; i < script.scenes.length; i++) {
+    const id = script.scenes[i].id;
+    const acting = options.acting?.[id], picture = options.footagePlan?.[id]?.path;
+    if (!acting || !picture || !isImagePath(picture)) continue;
+    const audio = sceneAudio.find((a) => a.id === id)!;
+    const tail = tailOf(i), duration = sceneSec[i] + (tail ? tail + 1 / RENDER_FPS : 0);
+    const out = join(clipsDir, `scene-${id}-acted.mp4`), note = `${out}.src`;
+    actedKeys[id] = [await fileStamp(picture), await fileStamp(audio.path), duration.toFixed(2), JSON.stringify(acting)].join("|");
+    if (existsSync(out) && existsSync(note) && (await readFile(note, "utf8")) === actedKeys[id]) continue;
+    await rm(note, { force: true });
+    // The voice starts one gap after the scene does, like everywhere in this video.
+    actingJobs.push({ id, image: picture, voice: audio.path, voiceStart: leadingSilenceSec, duration, out, acting });
+  }
+  const actingFailed = Object.fromEntries(await makeActedClips(actingJobs, clipsDir, RENDER_FPS, (text, done) => report(text, 20 + Math.round(done * 10)), options.stopped));
+  for (const job of actingJobs) {
+    if (actingFailed[job.id]) log.info(`  scene ${job.id}: picture stays still (${actingFailed[job.id]})`);
+    else await writeFile(`${job.out}.src`, actedKeys[job.id]);
+  }
+
   for (let i = 0; i < script.scenes.length; i++) {
     const scene = script.scenes[i];
     report(`Đang dựng hình scene ${i + 1}/${script.scenes.length}`, 20 + Math.round((i / script.scenes.length) * 65));
     // Drawn a little longer when the next scene comes in over this one.
-    const tailSec = i < lastIdx ? transitionTailSec(transition, i + 1, sceneSec[i + 1], RENDER_FPS) : 0;
+    const tailSec = tailOf(i);
     const visualDur = sceneSec[i] + (tailSec ? tailSec + 1 / RENDER_FPS : 0);
 
     const rawClip = join(clipsDir, `scene-${scene.id}.mp4`);
     const fitClip = join(clipsDir, `scene-${scene.id}-fit.mp4`);
 
     const plannedFootage = options.footagePlan?.[scene.id];
+    const actedClip = actedKeys[scene.id] && !actingFailed[scene.id] ? join(clipsDir, `scene-${scene.id}-acted.mp4`) : null;
     // A finished clip is only reused while it still shows the same source:
     // a picture the owner rejected and got redone must not come back.
     const sourceNote = `${fitClip}.src`;
     const sourceKey = plannedFootage?.path
-      ? [await fileStamp(plannedFootage.path), plannedFootage.startSec ?? "", plannedFootage.endSec ?? "", visualDur.toFixed(2), cameraMoves?.[i] ?? ""].join("|")
+      ? [await fileStamp(plannedFootage.path), plannedFootage.startSec ?? "", plannedFootage.endSec ?? "", visualDur.toFixed(2), cameraMoves?.[i] ?? "", ...(actedClip ? [actedKeys[scene.id]] : [])].join("|")
       : tailSec ? "auto|tail" : "auto";
     const previousSource = existsSync(sourceNote) ? await readFile(sourceNote, "utf8") : plannedFootage?.path ? "" : "auto";
     if (previousSource !== sourceKey) {
@@ -632,7 +663,14 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
       await rm(rawClip, { force: true });
     }
     await writeFile(sourceNote, sourceKey);
-    if (plannedFootage?.path && isImagePath(plannedFootage.path)) {
+    if (actedClip) {
+      if (!existsSync(fitClip)) {
+        await cutFootageToDuration(actedClip, 0, visualDur, rawClip, script.aspect, RENDER_FPS);
+        await fitClipToDuration(rawClip, visualDur, fitClip, RENDER_FPS);
+      }
+      log.info(`  scene ${scene.id}: picture that acts -> ${visualDur.toFixed(2)}s`);
+      fittedClips.push(fitClip);
+    } else if (plannedFootage?.path && isImagePath(plannedFootage.path)) {
       if (existsSync(fitClip)) {
         log.info(`  scene ${scene.id}: REUSE image Ken Burns clip`);
       } else {
@@ -759,5 +797,5 @@ export async function runTemplatePipeline(scriptPath: string, options: TemplateP
   console.log(`Script: ${join(outputDir, "script.txt")}  (cho CapCut auto-caption)`);
   console.log(`Subtitle: ${subtitlePath}`);
   console.log(`Tong thoi luong: ${totalAudioSec.toFixed(2)}s`);
-  return { sceneDurations };
+  return { sceneDurations, actingFailed };
 }

@@ -3692,6 +3692,13 @@
       #lookPicker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 8px 0 16px; }
       #lookPicker button { padding: 9px; border: 1px solid var(--line-2); border-radius: 12px; background: none; color: var(--text); font-weight: 700; text-align: left; }
       #lookPicker button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+      #localMakerState { display: grid; gap: 4px; margin: 6px 0 16px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; }
+      #localMakerState p { margin: 0; }
+      #imageStylePicker { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 8px 0 16px; }
+      #imageStylePicker button { display: flex; padding: 8px; flex-direction: column; align-items: flex-start; justify-content: flex-start; border: 1px solid var(--line-2); border-radius: 12px; background: none; color: var(--text); font-weight: 700; text-align: left; }
+      #imageStylePicker button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+      #imageStylePicker .pic { display: grid; place-items: center; width: 100%; aspect-ratio: 3 / 2; margin-bottom: 8px; border-radius: 8px; background: var(--line-2) center / cover; }
+      #imageStylePicker small { display: block; margin-top: 2px; font-weight: 400; opacity: .75; }
       .look-thumb { display: grid; grid-template-columns: 22% 1fr; height: 96px; margin-bottom: 8px; overflow: hidden; border-radius: 8px; background: #070a10; }
       .look-thumb > i { background: #0b111b; border-right: 1px solid #232c3a; }
       .look-thumb > span { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 2fr; gap: 6px; padding: 8px; }
@@ -3894,6 +3901,9 @@
           <div data-set="general"><label for="settingsLanguage">Ngôn ngữ mặc định</label><select id="settingsLanguage"><option>Tiếng Việt</option><option>English</option><option>Tiếng Trung</option></select></div>
           <div data-set="video"><label for="settingsRatio">Tỷ lệ mặc định</label><select id="settingsRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
           <div data-set="video"><label for="settingsQuality">Chất lượng xuất mặc định</label><select id="settingsQuality"><option>1080p</option><option>720p</option></select></div>
+          <div data-set="video"><label>Kiểu hình cho Story</label><p class="tiny" style="margin-top:4px;">Dự án Story tạo mới sẽ vẽ theo kiểu này. Dự án đã có giữ kiểu cũ; đổi riêng từng dự án ở ô Kiểu hình trong Cài đặt giao việc.</p><div id="imageStylePicker"></div></div>
+          <div data-set="video"><label for="settingsSceneMotion">Cảnh chuyển động của Story</label><select id="settingsSceneMotion"><option value="">Tự chọn theo máy</option><option value="acting">Tranh cử động (máy này tự làm)</option><option value="clip">Clip MP4 (agent làm)</option></select><p class="tiny" style="margin-top:4px;">Tranh cử động: agent chỉ vẽ tranh; lúc dựng video, máy này làm miệng người nói, mắt và tay cử động theo giọng đọc, cảnh vật đứng yên. Mỗi cảnh mất khoảng 1 đến 2 phút. Áp dụng cho dự án tạo mới; đổi riêng từng dự án ở ô Cách chuyển động trong Cài đặt giao việc.</p></div>
+          <div data-set="video"><label>Tạo hình, video bằng máy này</label><div id="localMakerState" class="tiny" role="status">Đang kiểm tra máy…</div></div>
           <div data-set="video"><label for="settingsSpeechNormalize">Cách đọc khi tạo voice</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsSpeechNormalize" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Tự sửa cách đọc: viết tắt theo từ điển (AI → “ây ai”, TPHCM → “thành phố Hồ Chí Minh”), viết hoa lạ thì đánh vần (TPCN → “tê pê cê nờ”), có chấm thì đọc kiểu Anh (C.A → “xi ây”), tiếng Anh thông dụng đọc phiên âm (sale → “seo”). Tắt = đọc đúng nguyên văn bạn viết.</span></div></div>
           <div data-set="general"><label for="settingsNotifSound">Âm thanh thông báo</label><div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px;"><input id="settingsNotifSound" type="checkbox" checked style="width:20px;height:20px;flex:none;margin-top:1px;" /><span style="font-size:13.5px;line-height:1.55;">Kêu "ding" nhẹ khi có thông báo mới ở chuông hoặc Muse trả lời trong Chat AI. Cài đặt chung cho tài khoản, áp dụng mọi máy.</span></div></div>
           <div data-set="channels"><label>Tự động lấy số liệu kênh</label><p class="tiny" style="margin-top:4px;">Bật cột nào hiện cột đó, bật cả hai càng chắc số liệu. Giờ Việt Nam, mỗi khung giờ chạy một lần mỗi ngày, có thông báo ở chuông khi xong.</p>
@@ -3928,9 +3938,11 @@
                 <input id="bridgeTokenInput" type="text" readonly style="flex:1;min-width:0;font-family:monospace;" />
                 <button class="btn" id="bridgeTokenCopyButton" type="button">Copy</button>
               </div>
+              <div id="museGuideBox" style="display:none;margin-top:8px;"><label>Lời dặn kết nối — gửi nguyên văn cho Muse</label><textarea id="museGuideText" readonly rows="8" style="width:100%;font-size:12px;"></textarea><button class="btn" id="museGuideCopyButton" type="button" style="margin-top:6px;">Copy lời dặn</button></div>
             </div>
             <p class="tiny" id="bridgeTokenEnvNote" style="display:none;margin-top:6px;">Token đang được cố định bằng cấu hình server — không thay đổi khi app chạy lại bản mới.</p>
           </div>
+          <div id="agentHoursBox" style="border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;margin-top:8px;"><strong>Giờ agent ghé nhận việc</strong><p class="tiny" style="margin-top:4px;">Đến giờ agent ghé một lần: có lệnh thì làm, hết lệnh thì nghỉ. Cần ngay thì nhắn "bắt đầu" bên trang của agent. Đổi giờ xong phải copy lại lời dặn gửi agent.</p><div id="agentHoursRow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;"></div></div>
           <div id="agentList"></div>
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;"><input id="agentNameInput" maxlength="40" placeholder="Tên agent, ví dụ: Claude, Muse (tk 2), Gemini" style="flex:1;min-width:200px;" /><button class="btn primary" id="agentAddButton" type="button">＋ Thêm agent</button></div>
           </div>
@@ -5264,6 +5276,7 @@
       // declared further down would still be in the temporal dead zone at
       // that point and the ReferenceError would kill the whole script
       // (boot splash forever). Keep these declarations up here.
+      let savedImageStyle = null; // kiểu hình Story đã lưu; null = chưa tải được cài đặt
       let savedUiLook = "classic"; // kiểu nền đã lưu; đang xem thử thì nằm ở body.dataset.look
       let themeColorsState = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
       let savedThemeColors = { colors: {}, custom: [], onColorMode: "auto", onColors: {}, lightBrightness: 50 };
@@ -5964,9 +5977,9 @@
                 card("Cloudflare R2 (file)", "Free 10 GB",
                   r2 && r2.configured ? `<p class="tiny">Đã dùng <b>${r2Fmt(r2.totalBytes)}</b> / ${r2Fmt(r2.freeTierBytes)} (${r2.percentUsed}%) · ${r2.objectCount} file</p>${bar(r2.totalBytes, r2.freeTierBytes)}` : `<p class="tiny">Chưa cấu hình / chưa quét.</p>`,
                   "Đo thật bằng quét R2. Chi tiết dọn dẹp ở mục dưới.") +
-                card("Supabase (Chat AI)", "Free 500 MB",
-                  sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}` : `<p class="tiny">Chưa kết nối.</p>`,
-                  "Ước lượng từ nội dung chat, không phải số chính thức của Supabase.") +
+                card("Supabase (chat, lệnh agent)", "Free 500 MB, truyền 5 GB",
+                  sb && sb.configured ? `<p class="tiny">Ước lượng <b>${r2Fmt(sb.bytes)}</b> / ${r2Fmt(sb.quotaBytes)} · ${sb.threadCount} đoạn chat · ${sb.messageCount} tin nhắn</p>${bar(sb.bytes, sb.quotaBytes)}${sb.traffic === null || sb.traffic === undefined ? "" : `<p class="tiny">Truyền ra tháng này: <b>${r2Fmt(sb.traffic)}</b> / ${r2Fmt(sb.trafficLimitBytes)}</p>${bar(sb.traffic, sb.trafficLimitBytes)}`}` : `<p class="tiny">Chưa kết nối.</p>`,
+                  "App tự đo, không phải số chính thức của Supabase.") +
                 card("Render (server web)", srv.render.plan || "Free",
                   traffic + (!(srv.render.configured && typeof srv.render.deploysToday === "number") ? `<p class="tiny" style="color:#ef4444;font-weight:600;">⚠️ ${r2Esc(srv.render.error || "Server chưa trả số đo Render (có thể đang deploy bản mới) — bấm Làm mới sau ít phút.")}</p>` :
                   `<p class="tiny">Service: <b>${r2Esc(srv.render.serviceName || "—")}</b>${srv.render.suspended ? " · ⚠️ " + r2Esc(srv.render.suspended) : " · đang chạy"} · ${srv.render.serviceCount ?? 0} service</p><p class="tiny">Deploy hôm nay: <b>${srv.render.deploysToday ?? 0}</b> · tháng này: <b>${srv.render.deploysThisMonth ?? 0}</b>${srv.render.latestDeployAt ? ` · gần nhất ${new Date(srv.render.latestDeployAt).toLocaleString("vi-VN")} (${r2Esc(srv.render.latestDeployStatus || "?")})` : ""}</p>${srv.render.deployError ? `<p class="tiny" style="color:#ef4444;">⚠️ Không đọc được deploy: ${r2Esc(srv.render.deployError)}</p>` : ""}`),
@@ -6121,7 +6134,10 @@
             const input = $("#bridgeTokenInput");
             if (input) input.value = bridgeTokenValue;
             if (box) box.style.display = "";
+            const guide = (await api("/api/agents?seen=1").catch(() => null))?.museGuide;
+            if (guide) { $("#museGuideText").value = guide; $("#museGuideBox").style.display = ""; }
           });
+          $("#museGuideCopyButton").addEventListener("click", async () => { await navigator.clipboard.writeText($("#museGuideText").value); toast("Đã copy lời dặn. Dán cho Muse."); });
         }
         const museHead = $("#museTokenHead");
         if (museHead && !museHead.dataset.bound) {
@@ -6215,7 +6231,7 @@
           const seen = agentSeenText(chatAiLastSeen(), Boolean(chatAiState.seen))[0];
           const why = !chatAiState.seen ? "App chưa hỏi được máy chủ."
             : seen === "Đang kết nối" ? `${who} vẫn kết nối nhưng chưa lấy tin này.`
-            : seen === "Chưa kết nối" ? `${who} chưa kết nối.` : `${who} đã ${seen.toLowerCase()}. Mở ${who} kiểm tra phần tự đọc tin.`;
+            : seen === "Chưa kết nối" ? `${who} chưa kết nối.` : `${who} đã ${seen.toLowerCase()}. ${state.agentsRestHint || `Mở ${who} kiểm tra phần tự đọc tin.`}`;
           return { text: `⚠️ ${who} chưa đọc tin sau ${ago}. ${why}`, warn: true };
         }
 
@@ -12984,6 +13000,10 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         // về đúng bản này.
         savedThemeColors = parseThemeColors(data.settings.theme_colors);
         themeColorsState = cloneThemeColors(savedThemeColors);
+        savedImageStyle = data.settings.image_style || "";
+        if (Array.isArray(data.settings.image_styles)) state.imageStyles = data.settings.image_styles;
+        paintImageStyles(savedImageStyle);
+        $("#settingsSceneMotion").value = data.settings.scene_motion || "";
         savedUiLook = data.settings.ui_look || "classic";
         applyUiLook(savedUiLook);
         applyThemeColors(themeColorsState);
@@ -14670,6 +14690,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         channelDraftSaved = JSON.stringify(channelDraftConfig());
         drawChannelRows();
         $("#settingsModal").classList.add("show");
+        loadLocalMaker();
         renderDeviceRegistry();
       });
       /** Đóng không lưu: mọi thứ đang xem thử (kiểu nền, sáng tối, màu, cỡ chữ, tỉ lệ) về bản đã lưu. */
@@ -14677,14 +14698,36 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (state.settings) {
           $("#settingsTheme").value = state.settings.theme || "dark";
           $("#settingsScale").value = String(state.settings.ui_scale || 1);
+          $("#settingsSceneMotion").value = state.settings.scene_motion || "";
           applyUiSettings(state.settings);
         }
         revertThemeColorPreview();
         applyUiLook(savedUiLook);
+        paintImageStyles(savedImageStyle || "");
         window.__avsDisplayScale?.revert();
         $("#settingsModal").classList.remove("show");
       }
       $("#closeSettingsButton").addEventListener("click", closeSettings);
+      /** Máy đang ngồi có tự tạo hình, video được không: báo ngay ở Cài đặt. */
+      async function loadLocalMaker() {
+        const box = $("#localMakerState");
+        const line = (s) => `<p>${s.ok ? "✅" : "⛔"} ${escapeHtml(s.text)}</p>`;
+        const agent = `<p>Tranh vẫn do agent vẽ nên máy nào cũng dùng được các kiểu ở trên. Riêng tranh cử động phải dựng video trên máy đạt dấu ✅; máy khác dựng thì cảnh đó là tranh tĩnh.</p>`;
+        try {
+          const m = await api("/api/local-maker");
+          box.innerHTML = m.web
+            ? line({ ok: false, text: "Đang mở bản web: không tự tạo hình, video được. Cần app cài trên máy có card NVIDIA." }) + agent
+            : `<p>Card đồ họa: <b>${escapeHtml(m.gpu)}</b></p>` + line(m.image) + line(m.acting) + agent;
+        } catch { box.textContent = "Chưa kiểm tra được máy này. Đóng Cài đặt rồi mở lại để thử lại."; }
+      }
+      /** Ô chọn kiểu hình Story; danh sách do server gửi (src/image-styles.ts). */
+      function paintImageStyles(picked) {
+        const box = $("#imageStylePicker");
+        box.dataset.picked = picked;
+        box.innerHTML = [{ id: "", name: "Theo bộ quy tắc Story", note: "Nét do phần Quy tắc ghi, như trước nay" }, ...(state.imageStyles || [])]
+          .map((s) => `<button type="button" data-image-style="${escapeHtml(s.id)}" class="${s.id === picked ? "active" : ""}" aria-pressed="${s.id === picked}"><span class="pic"${s.id ? ` style="background-image:url(/assets/styles/${escapeHtml(s.id)}.webp)"` : ""}>${s.id ? "" : "📋"}</span>${escapeHtml(s.name)}<small>${escapeHtml(s.note)}</small></button>`).join("");
+      }
+      $("#imageStylePicker").addEventListener("click", (e) => { const b = e.target.closest("[data-image-style]"); if (b) paintImageStyles(b.dataset.imageStyle); });
       /** Mỗi lần chỉ hiện một nhóm cài đặt. */
       function showSettingsGroup(group) {
         const body = $("#settingsModal .panel-body");
@@ -14765,6 +14808,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             theme: $("#settingsTheme").value,
             uiScale: Number($("#settingsScale").value || 1),
             uiLook: document.body.dataset.look || "classic",
+            imageStyle: savedImageStyle === null || $("#imageStylePicker").dataset.picked === savedImageStyle ? undefined : $("#imageStylePicker").dataset.picked,
+            sceneMotion: savedImageStyle === null ? undefined : $("#settingsSceneMotion").value,
             storageMode: $("#settingsStorageMode").value,
             saveRoot: $("#settingsSaveRoot").value,
             speechNormalize: $("#settingsSpeechNormalize") ? $("#settingsSpeechNormalize").checked : true,
@@ -16217,7 +16262,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       $("#exportSubtitleMode")?.addEventListener("change", (e) => saveSubtitleMode(e.target, $("#exportProjectSelect")?.value || state.activeProjectId));
       $("#editSubtitleMode")?.addEventListener("change", (e) => saveSubtitleMode(e.target, state.activeProjectId));
       $("#exportTransition").addEventListener("change", (event) => saveSceneTransition(event.target, $("#exportProjectSelect")?.value || state.activeProjectId, "Đã lưu chuyển cảnh. Bấm Xuất video để áp dụng."));
-      const MOTION_CLIPS_TIP = "Agent làm đúng số clip này, chia đều đoạn đầu, giữa, cuối; cảnh còn lại là tranh. Để trống thì tính theo độ dài video. Hết lượt giữa chừng thì cảnh thiếu dùng tranh.";
+      const MOTION_CLIPS_TIP = "Số cảnh có chuyển động (clip MP4 hoặc tranh cử động), chia đều đoạn đầu, giữa, cuối; cảnh còn lại là tranh tĩnh. Để trống thì tính theo độ dài video.";
+      const MOTION_MODES = [["acting", "Tranh cử động"], ["clip", "Clip MP4"]];
+      const MOTION_MODE_TIP = "Tranh cử động: agent chỉ vẽ tranh, máy này tự làm miệng, mắt, tay nhân vật cử động theo giọng đọc, cảnh vật đứng yên. Clip MP4: agent tự làm clip.";
       function jobSettingsHtml(kind, project, parts) {
         const pid = project.id;
         const aff = kind === "affiliate";
@@ -16243,7 +16290,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           ...(aff ? [escapeHtml(cc.character) + (cc.outfit ? ` (${escapeHtml(cc.outfit)})` : "")] : []),
           ...Object.entries(who).map(([name, list]) => `${list.join(", ")}: <b>${escapeHtml(name)}</b>`),
           `Duyệt: ${approve.length ? approve.join(", ") : "không phần nào"}`,
-          ...(!aff && Number.isInteger(parts.motionClips) ? [`<b>${parts.motionClips} clip</b>`] : []),
+          ...(!aff && Number.isInteger(parts.motionClips) ? [`<b>${parts.motionClips} cảnh chuyển động</b>`] : []),
+          ...(!aff && parts.motionMode === "acting" ? ["<b>Tranh cử động</b>"] : []),
+          ...(!aff && parts.imageStyle ? [`Hình: <b>${escapeHtml((state.imageStyles || []).find((s) => s.id === parts.imageStyle)?.name || parts.imageStyle)}</b>`] : []),
           ...(clipOn ? ["Chia clip nhỏ"] : []),
           ...(aff && !autoAssembleFromParts(parts) ? ["Không tự giao ghép"] : []),
         ].join(" · ");
@@ -16258,12 +16307,14 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const base = cell("📐 Tỉ lệ", `<select data-chot-aspect="${pid}">${["9:16", "16:9", "1:1"].map((a) => `<option value="${a}" ${a === aspect ? "selected" : ""}>${a}${a === "9:16" ? " dọc" : a === "16:9" ? " ngang" : " vuông"}</option>`).join("")}</select>`)
           + cell("⏱ Độ dài", `<select data-chot-duration="${pid}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select>`);
         const clips = aff ? "" : cell("🎞️ Số clip", `<input type="number" min="0" max="100" step="1" data-motion-clips="${pid}" value="${parts.motionClips ?? ""}" placeholder="Tự tính" />`, "", MOTION_CLIPS_TIP);
+        const look = aff ? "" : cell("🖌️ Kiểu hình", `<select data-image-style-for="${pid}">${[{ id: "", name: "Theo bộ quy tắc Story" }, ...(state.imageStyles || [])].map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === (parts.imageStyle || "") ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select>`, "", "Nét vẽ cho mọi hình của dự án này. Xem mẫu ở Cài đặt ▸ Video");
+        const motion = aff ? "" : cell("🎭 Cách chuyển động", `<select data-motion-mode="${pid}">${MOTION_MODES.map(([v, l]) => `<option value="${v}" ${v === (parts.motionMode || "clip") ? "selected" : ""}>${l}</option>`).join("")}</select>`, "", MOTION_MODE_TIP);
         const work = defs.map((def) => cell(SHORT_PART_LABEL[def.key] || def.label,
           `<select data-wc-key="${def.key}">${def.options.map(([v, l]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`,
           `<label class="ck" title="Agent nộp xong phần này thì chờ bạn duyệt rồi mới làm tiếp"><input type="checkbox" data-ap-key="${def.key}" ${approval[def.key] ? "checked" : ""} />Duyệt</label>`, PART_HINT[def.key] || "")).join("");
         const character = aff ? cell("👤 Nhân vật", `<input data-char-name="${pid}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" />`, "", "Mặt, tóc, dáng cố định theo ảnh tham chiếu; chỉ trang phục thay đổi")
           + cell("👗 Trang phục", `<input data-char-outfit="${pid}" value="${escapeHtml(cc.outfit)}" placeholder="Trống = tự chọn hợp sản phẩm" />`) : "";
-        const grids = aff ? `<div class="job-set-grid">${base}${character}</div><div class="job-set-grid">${work}</div>` : `<div class="job-set-grid">${base}${clips}${work}</div>`;
+        const grids = aff ? `<div class="job-set-grid">${base}${character}</div><div class="job-set-grid">${work}</div>` : `<div class="job-set-grid">${base}${motion}${clips}${look}${work}</div>`;
         const checks = aff ? `<label class="ck" title="Duyệt khung hình trước, rồi duyệt từng clip 7–8 giây, app tự ghép theo voice"><input type="checkbox" data-clip-toggle="${pid}" ${clipOn ? "checked" : ""} />🎞️ Chia clip nhỏ, duyệt từng clip</label>
               <label class="ck" title="Exe tạo voice xong thì server giao Muse ghép voice + video ngay"><input type="checkbox" data-auto-assemble="${pid}" ${autoAssembleFromParts(parts) ? "checked" : ""} />🎬 Voice xong thì tự giao Muse ghép</label>` : "";
         return `<div class="job-set" data-job-set="${pid}">
@@ -16283,7 +16334,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           workConfig: readWorkConfigFrom(form, "data-wc-key", kind),
           approvalConfig: readApprovalFrom(form, "data-ap-key"),
           ...readChotFrom(box, pid),
-          ...(kind === "affiliate" ? {} : { motionClips: box.querySelector(`[data-motion-clips="${pid}"]`)?.value ?? "" }),
+          ...(kind === "affiliate" ? {} : { motionClips: box.querySelector(`[data-motion-clips="${pid}"]`)?.value ?? "", imageStyle: box.querySelector(`[data-image-style-for="${pid}"]`)?.value, motionMode: box.querySelector(`[data-motion-mode="${pid}"]`)?.value }),
           ...(kind === "affiliate" ? {
             characterConfig: readCharacterConfigFrom(box, pid),
             autoAssemble: readAutoAssembleFrom(box, pid),
@@ -16333,7 +16384,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadAgents(seenOnly = false) {
         const d = await api(`/api/agents${seenOnly ? "?seen=1" : ""}`);
         state.agents = d.agents || [];
-        state.agentsBlocked = d.blocked || null; state.agentsSeenKnown = d.seenKnown;
+        state.agentsBlocked = d.blocked || null; state.agentsSeenKnown = d.seenKnown; state.agentHours = d.hours; state.agentsRestHint = d.restHint || "";
         const musePill = $("#museSeenPill");
         if (musePill) {
           const [seen, color] = agentSeenText(d.museLastSeenAt, d.seenKnown);
@@ -16431,9 +16482,32 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (pill) [pill.textContent, pill.style.background] = agentSeenText(a.lastSeenAt, state.agentsSeenKnown);
         });
       }
+      function renderAgentHours() {
+        const row = $("#agentHoursRow"), hours = state.agentHours;
+        if (!row || !hours) return;
+        row.innerHTML = hours.times.map((t) => `<span class="pill" style="display:inline-flex;gap:6px;align-items:center;">${t}${hours.times.length > 1 ? `<button type="button" data-hour-drop="${t}" title="Bỏ giờ này" aria-label="Bỏ ${t}" style="border:0;background:none;color:inherit;cursor:pointer;padding:0;">✕</button>` : ""}</span>`).join("")
+          + `<input type="time" id="agentHourInput" aria-label="Giờ mới" style="width:auto;" /><button class="btn" type="button" id="agentHourAdd">＋ Thêm giờ</button><span class="tiny">Giờ ${escapeHtml(hours.tz)}</span>`;
+        const save = async (times) => {
+          try {
+            await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentHours: { times, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } }) });
+            const data = await loadAgents(true);
+            renderAgentHours();
+            if (data?.museGuide) $("#museGuideText").value = data.museGuide;
+            agentReveal = null; renderAgentList();
+            toast("Đã lưu giờ. Copy lại lời dặn gửi cho agent.");
+          } catch (err) { showError(err); }
+        };
+        row.querySelectorAll("[data-hour-drop]").forEach((b) => b.addEventListener("click", () => save(hours.times.filter((t) => t !== b.dataset.hourDrop))));
+        $("#agentHourAdd").addEventListener("click", () => {
+          const t = $("#agentHourInput").value;
+          if (!t) { toast("Chọn giờ trước."); return; }
+          if (hours.times.length >= 8) { toast("Tối đa 8 giờ mỗi ngày."); return; }
+          save([...hours.times, t]);
+        });
+      }
       function bindAgentSettings() {
         agentReveal = null;
-        loadAgents().then(renderAgentList).catch(() => {});
+        loadAgents().then(() => { renderAgentList(); renderAgentHours(); }).catch(() => {});
         if (!bindAgentSettings.timer) bindAgentSettings.timer = setInterval(() => refreshAgentSeen().catch(() => {}), 20000);
         const add = $("#agentAddButton");
         if (!add || add.dataset.bound) return;
