@@ -1,5 +1,5 @@
 {
-  "version": "1.4.26",
+  "version": "1.4.27",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "App b\u00e1o b\u1ea3n m\u1edbi v\u00e0 t\u1ef1 c\u1eadp nh\u1eadt th\u1eb3ng t\u1eeb GitHub, kh\u00f4ng c\u00f2n ph\u1ee5 thu\u1ed9c server web Render. G\u1ed3m c\u1ea3 n\u1ed9i dung 1.4.25: tranh c\u1eed \u0111\u1ed9ng theo gi\u1ecdng \u0111\u1ecdc (c\u1ea7n card NVIDIA), quy t\u1eafc c\u1ed1 \u0111\u1ecbnh v\u1ec1 t\u00e2m tr\u1ea1ng v\u00e0 c\u1eed \u0111\u1ed9ng, m\u01b0\u1eddi ki\u1ec3u h\u00ecnh, agent nh\u1eadn vi\u1ec7c qua Supabase."
+  "notes": "Giao di\u1ec7n m\u1edbi cho D\u1ef1 \u00e1n Story v\u00e0 D\u1ef1 \u00e1n AFF. AFF: h\u00e0ng clip cu\u1ed9n ngang, xem l\u1edbn v\u00e0 duy\u1ec7t b\u00ean ph\u1ea3i, c\u00f3 link s\u1ea3n ph\u1ea9m, danh s\u00e1ch \u01b0u ti\u00ean vi\u1ec7c \u0111ang l\u00e0m, c\u00f3 nh\u00f3m s\u1ea3n ph\u1ea9m ch\u01b0a t\u1ea1o d\u1ef1 \u00e1n. Th\u00eam T\u1ea1m d\u1eebng / Ti\u1ebfp t\u1ee5c, nh\u1eadt k\u00fd th\u1eddi gian t\u1eebng ph\u1ea7n vi\u1ec7c, \u00f4 y\u00eau c\u1ea7u g\u1eedi k\u00e8m cho agent. S\u1eeda: b\u1ea5m H\u1ee7y ho\u1eb7c T\u1ea1m d\u1eebng th\u00ec vi\u1ec7c \u0111ang ch\u1ea1y d\u1eebng th\u1eadt."
 }
