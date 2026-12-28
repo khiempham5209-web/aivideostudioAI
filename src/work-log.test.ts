@@ -97,3 +97,23 @@ test("clip by clip: each frame and clip has its own line, joining is the exe's",
     ["start", "exe", "", "", ""], ["submit", "exe", "", "", 60], ["approve", "owner", "", "", ""],
   ]);
 });
+
+test("pictures drawn on this machine: the cast stage has its own lines", () => {
+  const exe = (status: string, cast: string, more: Parts = {}) => ({ illustrations: { status, provider: "exe", cast: { status: cast, people: [] }, ...more } });
+  const log = run([
+    [at(-60), { illustrations: { status: "doing", provider: "exe" } }],
+    [at(0), exe("doing", "draw")],
+    [at(3), exe("review", "review")],
+    [at(5), exe("doing", "draw")],
+    [at(6), exe("review", "review")],
+    [at(8), exe("doing", "ok", { approvedAt: at(8) })],
+    [at(18), exe("review", "ok", { files: files(8) })],
+    [at(20), exe("doing", "ok", { files: files(8), redo: [{ n: 3 }] })],
+    [at(21), exe("review", "ok", { files: files(8) })],
+    [at(22), exe("done", "ok", { files: files(8), approvedAt: at(22) })],
+  ]);
+  expect(log.map((r) => [r.ev, r.who, r.cast ?? false, r.sec ?? 0])).toEqual([
+    ["start", "exe", true, 0], ["submit", "exe", true, 180], ["redo", "owner", true, 0], ["submit", "exe", true, 60], ["approve", "owner", true, 0],
+    ["submit", "exe", false, 600], ["redo", "owner", false, 0], ["submit", "exe", false, 60], ["approve", "owner", false, 0],
+  ]);
+});

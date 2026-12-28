@@ -218,7 +218,7 @@ function stageCode() {
   copy("templates");
   copy("assets");
   copy("desktop/version.json", "desktop/version.json");
-  for (const s of ["launch-desktop.mjs", "install-edge-tts.mjs", "supertonic-synth.py", "gtts-fallback.py", "vieneu-synth.py", "scene-acting.py"]) {
+  for (const s of ["launch-desktop.mjs", "install-edge-tts.mjs", "supertonic-synth.py", "gtts-fallback.py", "vieneu-synth.py", "voice_serve.py", "scene-acting.py", "scene-drawing.py"]) {
     copy(`scripts/${s}`);
   }
   copy("desktop/hidden-launch.vbs", "hidden-launch.vbs");

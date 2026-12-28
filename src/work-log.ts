@@ -3,7 +3,7 @@
  *  trước và sau. Thời gian tạm dừng, chờ duyệt, chờ nhận việc không tính. */
 export interface WorkLogRow {
   at: string;
-  ev: "start" | "pick" | "deliver" | "submit" | "done" | "approve" | "reject" | "redo" | "error" | "cancel" | "pause" | "resume" | "reset" | "posted";
+  ev: "start" | "pick" | "deliver" | "submit" | "done" | "approve" | "reject" | "redo" | "error" | "cancel" | "pause" | "resume" | "handover" | "reset" | "posted";
   part?: string;
   /** "exe", "Muse", "agent:<id>"; việc của chủ thì là "owner". */
   who?: string;
@@ -17,6 +17,8 @@ export interface WorkLogRow {
   /** AFF làm từng clip: khung hình hay clip, và số mấy. */
   slot?: "frame" | "clip";
   clip?: number;
+  /** Tranh cảnh máy này vẽ: việc của dàn nhân vật, chưa phải từng cảnh. */
+  cast?: true;
 }
 type Dict = Record<string, unknown>;
 const KEYS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"];
@@ -29,11 +31,12 @@ const count = (rec: Dict) => (Array.isArray(rec.files) ? rec.files.length : 0);
 function workerOf(parts: Dict, key: string, rec: Dict): string {
   const set = obj(parts.workConfig)[key === "title" || key === "tags" ? "metadata" : key];
   if (key === "voice" || key === "video") return isAgent(set) ? (isAgent(rec.provider) ? rec.provider : set) : "exe";
+  if (key === "illustrations" && (rec.provider === "exe" || (set === "exe" && !isAgent(rec.provider)))) return "exe";
   return isAgent(rec.provider) ? rec.provider : isAgent(set) ? set : "Muse";
 }
 /** Người này đang tính giờ từ lúc nào; chưa từng thấy bắt đầu thì không đoán. */
 export function workSince(log: WorkLogRow[], part: string, who: string): string | null {
-  if (!log.some((r) => r.part === part && ["start", "resume", "redo", "reject", "approve"].includes(r.ev))) return null;
+  if (!log.some((r) => r.part === part && ["start", "resume", "handover", "redo", "reject", "approve"].includes(r.ev))) return null;
   return log.filter((r) => r.who === who || r.for === who).reduce((max, r) => (r.at > max ? r.at : max), "") || null;
 }
 
@@ -69,7 +72,10 @@ export function nextWorkLog(before: Dict, after: Dict, now: string): WorkLogRow[
     const joining = !["frames", "clips"].includes(String(planIs));
     const who = !clips ? workerOf(after, part, b) : joining ? "exe" : maker === "me" ? "owner" : String(maker ?? "Muse");
     const sec = () => { const since = was === "doing" ? workSince(log, part, who) : null; return since ? { sec: Math.max(0, Math.round((Date.parse(now) - Date.parse(since)) / 1000)) } : {}; };
-    const add = (row: Omit<WorkLogRow, "at" | "part">, at = now) => log.push({ at, part, ...row });
+    // Máy này vẽ dàn nhân vật trước, chủ duyệt rồi mới tới từng cảnh.
+    const drawing = part === "illustrations" && who === "exe", castWas = obj(a.cast).status, castIs = obj(b.cast).status;
+    const cast = drawing && (landed(is) && was !== "review" ? castIs === "review" : was === "review" ? castWas === "review" : castIs !== "ok");
+    const add = (row: Omit<WorkLogRow, "at" | "part">, at = now) => log.push({ at, part, ...row, ...(cast ? { cast } : {}) });
     // Hàng Video của dự án chia clip đổi trạng thái theo từng clip (đã ghi ở trên); ở đây chỉ còn việc ghép.
     if (clips && !["cancelled", "error"].includes(String(is)) && was !== "cancelled" && !(planWas === "final" && planIs === "final")) {
       if (planIs === "assembling" && planWas !== "assembling") add({ ev: "start", who: "exe" });
@@ -77,6 +83,10 @@ export function nextWorkLog(before: Dict, after: Dict, now: string): WorkLogRow[
       continue;
     }
     if (clips && is === "error" && !joining) continue;
+    // Giao lại: việc đang dở chuyển sang người khác.
+    if (is === "doing" && (was === "cancelled" || was === "error") && (clips ? !joining && obj(before.clipMode).maker !== maker : a.provider && workerOf(before, part, a) !== who)) { add({ ev: "handover", who: "owner", for: who }); continue; }
+    // Bấm Bắt đầu lúc chưa có kịch bản thì máy còn chờ: chỉ tính giờ từ lúc vẽ thật.
+    if (drawing && is === "doing" && !paused(before, part) && (!b.cast || (was === "doing" && !a.cast))) { if (b.cast) add({ ev: "start", who }); continue; }
     if (was === is) {
       const more = count(b) - count(a);
       if (is !== "doing" || part !== "illustrations" || more <= 0) continue;
@@ -90,8 +100,10 @@ export function nextWorkLog(before: Dict, after: Dict, now: string): WorkLogRow[
     if (is === "doing") {
       if (b.lastRejectedAt && b.lastRejectedAt !== a.lastRejectedAt) add({ ev: "reject", who: "owner", for: who, note: String(b.lastRejectReason ?? "").slice(0, 200) });
       else if (b.redoAt && b.redoAt !== a.redoAt) add({ ev: "redo", who: "owner", for: who });
+      else if (drawing && castIs === "ok" && Array.isArray(b.redo) && b.redo.length && was !== "cancelled") add({ ev: "redo", who: "owner", for: who, n: b.redo.length });
+      else if (drawing && was === "review" && castIs !== "ok") add({ ev: "redo", who: "owner", for: who });
       else if (was === "review" && b.approvedAt) add({ ev: "approve", who: "owner", for: who });
-      else if (was === "cancelled" && paused(before, part)) add({ ev: "resume", who: "owner", for: who });
+      else if ((was === "cancelled" && paused(before, part)) || (was === "error" && a.note === "Làm tiếp sau khi tạm dừng")) add({ ev: "resume", who: "owner", for: who });
       else add(who === "exe" ? { ev: "start", who } : { ev: "start", who: "owner", for: who });
     } else if (landed(is)) {
       if (was === "review") add({ ev: "approve", who: "owner", for: who });

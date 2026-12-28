@@ -58,6 +58,7 @@ const GENERAL_RULES = [
   "Làm đúng mọi quy tắc trong rules. Không tự đổi, không tự 'sáng tạo' ngoài quy tắc.",
   "Nộp đúng định dạng và đúng endpoint ghi trong deliverables. Kết quả phải là nội dung/file thật trong app — không báo Xong suông, không chỉ trả lời trong chat.",
   "Thiếu dữ liệu đầu vào hoặc không làm được: báo POST /api/bridge/projects/{projectId}/part-status { part, status:\"error\", note:\"<lý do cụ thể>\" } (hoặc đóng lệnh status:\"failed\" kèm resultNote) — KHÔNG đoán, không bịa dữ liệu.",
+  "Các phần làm ĐỘC LẬP: một phần bị kẹt (hết lượt, bị giới hạn tạo ảnh hoặc video, lỗi công cụ) thì báo part-status \"error\" kèm lý do cho RIÊNG phần đó, rồi làm tiếp ngay các phần còn lại trong lệnh và các lệnh khác đang chờ. Làm xong mà KHÔNG GỬI ĐƯỢC FILE vào app (phiên nền không được phép tải file, chờ chủ phê duyệt...) cũng là kẹt: báo error kèm đúng lý do và việc chủ cần bấm, không để nguyên \"đang làm 90%\". Không dừng cả dự án, không đóng cả lệnh failed vì một phần. Chỉ chờ khi phần sau thật sự cần phần trước (chưa có kịch bản). Chủ sẽ bấm Tiếp tục hoặc giao người khác, lúc đó có lệnh mới.",
   "Báo tiến độ để chủ thấy trên app: nhận việc xong gửi ngay POST /api/bridge/projects/{projectId}/part-status { part, status:\"doing\", progress: 5, progressNote:\"đã nhận\" }, rồi cập nhật progress (0-100) ở mỗi mốc thật, ít nhất 2 phút một lần. Lệnh clip_* không cần.",
 ];
 
@@ -96,6 +97,9 @@ const PART_LABEL: Record<string, string> = {
   script: "Kịch bản", illustrations: "Tranh minh họa", voice: "Voice", video: "Video",
   frame: "Khung hình", clip: "Clip", thumbnail: "Thumbnail", title: "Tiêu đề", tags: "Hashtag + Mô tả", metadata: "Tiêu đề + Hashtag + Mô tả", subtitles: "Phụ đề dịch",
 };
+
+/** Khớp readCast / sceneText / sceneWords trong src/scene-drawing.ts. */
+export const DRAWN_HERE_SCRIPT_RULE = `Máy của chủ tự vẽ tranh từ visualQuery, nên MỌI visualQuery viết đúng khuôn: "KHÓA NHÂN VẬT: <Tên> <số> tuổi, <mặt, tóc, dáng, quần áo>. <Tên> <số> tuổi, <...>." (giống hệt nhau ở mọi cảnh, đủ mọi nhân vật có tên của truyện, mỗi người một câu bắt đầu bằng tên), xuống dòng trống, rồi "MÔ TẢ CẢNH <số> — <cỡ cảnh, nơi chốn, ai ở đâu, đang làm gì, nét mặt>". Trong mô tả cảnh luôn gọi nhân vật bằng đúng tên đó, tối đa 3 người rõ mặt. Chữ hay số cần hiện trong tranh viết trong “ngoặc kép” ngay sau chữ "hiện" hoặc "ghi"; app tự in lên.`;
 
 /** Phần nào của workConfig đang giao cho agent (khóa part thật). */
 function assignedParts(cfg: Dict): string[] {
@@ -312,20 +316,22 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
         rules.push(...storyRuleList);
         if (assigned.some((p) => p === "illustrations" || p === "thumbnail")) rules.push(...styleRules);
         if (assigned.includes("illustrations")) rules.push({ source: "Quy tắc khóa, Story", text: STORY_MOTION_RULE }, visualRule);
-        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
+        if (assigned.includes("script")) rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });        // Máy của chủ tự vẽ tranh thì đọc người và cảnh từ chính visualQuery.
+        if (assigned.includes("script") && cfg.illustrations === "exe") rules.push({ source: "Tranh do máy của chủ vẽ", text: DRAWN_HERE_SCRIPT_RULE });
       }
-      rules.push({ source: "Thứ tự phần việc", text: "Kịch bản trước. Tranh/thumbnail/tiêu đề/video dựa trên kịch bản đã Xong (nếu kịch bản cần duyệt: chờ lệnh part_approved rồi mới làm các phần dựa trên nó)." });
+      rules.push({ source: "Thứ tự phần việc", text: "Kịch bản trước. Tranh/thumbnail/tiêu đề/video dựa trên kịch bản đã Xong (nếu kịch bản cần duyệt: chờ lệnh part_approved rồi mới làm các phần dựa trên nó). Tranh, thumbnail, tiêu đề không chờ nhau." });
       const drawn = payload.resume === true && mode === "content" && assigned.includes("illustrations") ? deliveredScenes(parts) : [];
-      if (payload.resume === true) rules.unshift({ source: "Làm tiếp", text: `Chủ tạm dừng rồi cho làm tiếp. Giữ nguyên mọi thứ đã nộp, chỉ làm phần còn thiếu.${drawn.length ? ` Cảnh đã có hình: ${drawn.join(", ")}. Không vẽ lại các cảnh này.` : ""}` });
+      const from = typeof payload.handover === "string" ? payload.handover : "", anew = payload.redraw === true && assigned.includes("illustrations");
+      if (payload.resume === true) rules.unshift({ source: from ? "Nhận việc dở" : "Làm tiếp", text: `${from ? `${from} đang làm dở việc này, chủ giao lại cho bạn làm nốt.` : "Chủ cho làm tiếp việc này."} ${anew ? "Tranh cảnh: vẽ MỚI tất cả các cảnh, nộp cùng số cảnh là thay bản cũ." : "Giữ nguyên mọi thứ đã nộp, chỉ làm phần còn thiếu."}${from && !anew && drawn.length ? " Xem các tranh đã có (inputs.projectFiles, gồm dan-nhan-vat.png nếu có) và vẽ đúng mặt, tóc, quần áo, nét vẽ đó." : ""}${drawn.length && !anew ? ` Cảnh đã có hình: ${drawn.join(", ")}. Không vẽ lại các cảnh này.` : ""}` });
       if (assembleOnly) rules.push({ source: "Ghép", text: String(payload.videoNote || "Ghép voice exe đã tạo vào video, giao video final vào hàng Video.") });
       const needs = approvalParts(parts, assigned);
       return { ...payload, order: finish({
         form: ORDER_FORM, kind,
         task: {
-          title: assembleOnly ? "Ghép voice + video (tự động sau khi exe tạo voice)" : `Sản xuất dự án ${mode === "affiliate" ? "AFF" : "Story"}`,
+          title: assembleOnly ? "Làm video với voice đã có" : `Sản xuất dự án ${mode === "affiliate" ? "AFF" : "Story"}`,
           projectId: projectId || null, projectTitle,
           doOnly: assigned.map((p) => PART_LABEL[p] || p),
-          doNot: notAssigned.map((p) => `${PART_LABEL[p] || p}${p === "voice" ? " (exe làm bằng giọng minan)" : ""}`),
+          doNot: notAssigned.map((p) => `${PART_LABEL[p] || p}${p === "voice" ? " (exe làm bằng giọng minan)" : p === "illustrations" && cfg.illustrations === "exe" ? " (máy của chủ tự vẽ)" : ""}`),
         },
         rules,
         inputs: {
@@ -405,12 +411,14 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
     case "part_cancelled": {
       const part = String(payload.part || "");
       const gone = payload.projectDeleted === true;
+      const others = Array.isArray(payload.others) ? payload.others.map((p) => PART_LABEL[String(p)] || String(p)).join(", ") : "";
       const hold = Array.isArray(payload.paused) ? payload.paused.map((p) => PART_LABEL[String(p)] || String(p)).join(", ") : "";
       const label = gone ? "cả dự án (chủ đã xóa)" : hold || PART_LABEL[part] || part;
       const rules = [...general, ...(mode === "affiliate" ? [...productRuleList, ...photoRules] : storyRuleList)];
       const photoInputs = photoOrder && kind !== "part_cancelled" ? { productPhotos: photoOrder.photos } : {};
       if (part === "illustrations" || part === "thumbnail") rules.push(...styleRules);
       if (mode === "content" && part === "illustrations") rules.push({ source: "Quy tắc khóa, Story", text: STORY_MOTION_RULE }, visualRule);
+      if (others) rules.unshift({ source: "Phần khác vẫn làm", text: `CHỈ dừng ${hold}. Vẫn làm tiếp bình thường: ${others}, theo lệnh đã nhận trước đó.` });
       const redo = payload.redo === true;
       if (redo) rules.unshift({ source: "Làm lại", text: "Chủ muốn một bản MỚI của phần này: làm từ đầu theo kịch bản và quy tắc, khác rõ với bản cũ (inputs.previousText / previousFiles). Không đụng phần khác của dự án." });
       if (redo && part === "script") rules.push({ source: "Độ dài", text: scriptLengthRule(durationSec, voiceSpeed, voice) });
@@ -427,7 +435,7 @@ export function buildAgentOrder(ownerEmail: string, kind: string, payloadIn: unk
           title: kind === "part_approved" ? `Chủ đã DUYỆT ${label} — hoàn thiện phần này` : redo ? `Làm lại ${label}` : kind === "part_revise" ? `Chủ TỪ CHỐI ${label} — sửa theo lý do` : hold ? `Chủ TẠM DỪNG ${label} — dừng ngay, giữ lại những gì đã làm` : `Chủ HỦY ${label} — dừng ngay`,
           projectId: projectId || null, projectTitle,
           doOnly: kind === "part_cancelled" ? [gone ? `Dừng mọi việc của dự án "${payload.projectTitle}"` : `Dừng mọi việc của phần ${label}`] : [label],
-          doNot: kind === "part_cancelled" ? [hold ? "Không nộp gì thêm cho tới khi có lệnh làm tiếp (app trả 409)" : "Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
+          doNot: kind === "part_cancelled" ? [...(others ? [`Không dừng các phần khác: ${others} vẫn làm tiếp`] : []), hold ? "Không nộp gì thêm cho tới khi có lệnh làm tiếp (app trả 409)" : "Không nộp gì thêm cho phần này (app trả 409)"] : ["Không làm phần khác trong lệnh này"],
         },
         rules,
         inputs: kind === "part_revise"

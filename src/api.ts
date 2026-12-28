@@ -243,6 +243,7 @@ import { buildAgentOrder, storyLengthSec } from "./agent-order.js";
 import { FAILED, NEEDS_REVIEW, friendlyJobError, noticeBody, noticeTitle, PART_LABELS, partNotice } from "./notice-text.js";
 import { MAX_PRODUCT_PHOTOS, PRODUCT_PHOTO_ROLES, productPhotosOf, setPhotoRole, warehousePhotos } from "./product-photos.js";
 import { checkLocalMaker } from "./local-maker.js";
+import { drawSize, drawStyle, castPrompt, pickActing, readCast, runDrawing, scenePlan, sceneText, type CastPerson, type DrawItem } from "./scene-drawing.js";
 import { IMAGE_STYLES, cleanImageStyle } from "./image-styles.js";
 import { DEFAULT_STORY_RULES, LOCKED_SCENE_RULES, checkSceneVisual, clipSlotProblem, cleanMotionClips, storyClipTarget, sceneNumberOf, STORY_MOTION_RULE, storyVisualState, type StoryVisualState } from "./story-visuals.js";
 
@@ -2194,8 +2195,8 @@ function callerBlocked(req: IncomingMessage, project: ProjectRecord, part?: stri
   const caller = callerOf(req);
   if (!part) return caller === "Muse" || agentHasProject(caller, project.owner_email, project.id) ? "" : "Dự án này không giao cho agent của bạn.";
   const worker = (readProjectParts(project)[part] as { provider?: unknown } | undefined)?.provider;
-  if (caller === "Muse" ? !isOtherAgent(worker) : worker === caller) return "";
-  return `Phần ${part} đang giao cho ${isAgentValue(worker) ? agentName(worker) : "người khác"} — không nộp thay.`;
+  if (caller === "Muse" ? !isOtherAgent(worker) && !(worker === "exe" && (part === "illustrations" || (part === "video" && project.mode !== "affiliate"))) : worker === caller) return "";
+  return `Phần ${part} đang giao cho ${isAgentValue(worker) ? agentName(worker) : worker === "exe" ? "máy của chủ" : "người khác"} — không nộp thay.`;
 }
 function requestBlocked(req: IncomingMessage, request: { payload_json: string } | undefined): string {
   const assignee = request ? (safeParseJson(request.payload_json) as Record<string, unknown>).agentId ?? "Muse" : "Muse";
@@ -3897,7 +3898,7 @@ const WORK_CONFIG_DEFAULTS: Record<string, string> = {
 };
 const WORK_CONFIG_ALLOWED: Record<string, string[]> = {
   script: ["Muse", "off"],
-  illustrations: ["Muse", "off"],
+  illustrations: ["Muse", "exe", "off"],
   voice: ["exe", "off"],
   video: ["Muse", "exe", "off"],
   thumbnail: ["Muse", "off"],
@@ -3917,6 +3918,13 @@ function sanitizeWorkConfig(input: unknown, mode?: string): Record<string, strin
   // AFF never owes comic illustrations — product media is the visual.
   if (mode === "affiliate") out.illustrations = "off";
   return out;
+}
+/** Người làm từng phần, đúng như dự án sẽ chạy. AFF "Một video liền" luôn do
+ *  agent làm (máy không tự dựng được hình), nên "exe" cũ nghĩa là Muse. */
+function projectWorkConfig(parts: Record<string, unknown>, mode?: string, input: unknown = parts.workConfig): Record<string, string> {
+  const config = sanitizeWorkConfig(input, mode);
+  if (mode === "affiliate" && config.video === "exe" && !clipModeOf(parts).enabled) config.video = "Muse";
+  return config;
 }
 function stampProjectWorkConfig(projectId: string, config: Record<string, string>) {
   const project = getProject(projectId);
@@ -4520,100 +4528,113 @@ function maybeAutoAssembleAfterVoice(projectId: string, voiceAssetId?: string, v
     const enabled = aa === undefined ? true
       : typeof aa === "boolean" ? aa
       : (aa as Record<string, unknown>)?.enabled !== false;
-    if (!enabled) return;
-    const cfg = sanitizeWorkConfig(parts.workConfig, project.mode);
-    if (cfg.video === "off") return;
-    const pendingForProject = listClaudeRequests(project.owner_email, "story_production")
-      .filter((r) => r.status === "pending")
-      .map((r) => {
-        try { return { r, pl: JSON.parse(r.payload_json || "{}") as Record<string, unknown> }; } catch { return { r, pl: {} as Record<string, unknown> }; }
-      })
-      .filter(({ pl }) => pl.projectId === projectId);
-    const pendingAssembles = pendingForProject.filter(({ pl }) => pl.autoAssembleAfterVoice === true && pl.assembleOnly === true);
-    const dupe = pendingAssembles.some(({ pl }) =>
-      (voiceAssetId && pl.voiceAssetId === voiceAssetId) || (voiceJobId && pl.voiceJobId === voiceJobId));
-    if (dupe) return;
-    // Voice tạo lại: lệnh ghép cũ (voice cũ) còn chờ thì đóng lại, chỉ giữ
-    // lệnh ghép theo voice mới nhất — Muse không ghép hai lần.
-    for (const { r } of pendingAssembles) {
-      updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh ghép mới (voice được tạo lại)." });
-    }
-    // Lệnh giao việc chính còn đang làm Video: lệnh ghép phải chờ video gốc
-    // của lệnh đó rồi mới ghép (không ghép lên video cũ / chưa có video).
-    const mainVideoRequest = pendingForProject.find(({ pl }) => pl.assembleOnly !== true
-      && (pl.parts as Record<string, unknown> | undefined)?.video === "Muse");
-    const cc = (parts.characterConfig && typeof parts.characterConfig === "object" ? parts.characterConfig : {}) as Record<string, unknown>;
-    const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
-    const durationSec = Number(project.target_duration_sec) || 30;
-    const voiceSpeed = Number(project.voice_speed) || 1;
-    const worker = isAgentValue(cfg.video) ? cfg.video : "Muse";
-    const blocked = assertAgentUsable(project.owner_email, worker) ?? (isOtherAgent(worker) ? newOrdersBlocked() : null);
-    if (blocked) {
-      const was = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
-      parts.video = { ...was, status: "error", note: `Voice xong nhưng chưa giao ghép video được: ${blocked}`, updatedAt: new Date().toISOString() };
-      updateProjectParts(projectId, JSON.stringify(parts));
-      emitDesktopDataChanged();
-      return;
-    }
-    const request = createClaudeRequest({
-      ownerEmail: project.owner_email,
-      kind: "story_production",
-      payload: {
-        ...agentIdOf(worker),
-        projectId,
-        mode: "affiliate",
-        title: project.title || project.topic || "",
-        // Completion gate đọc payload.parts: lệnh này chỉ nợ phần Video.
-        parts: { ...cfg, script: "off", illustrations: "off", thumbnail: "off", metadata: "off", video: "Muse" },
-        assembleOnly: true,
-        autoAssembleAfterVoice: true,
-        voiceAssetId: voiceAssetId || null,
-        voiceJobId: voiceJobId || null,
-        aspectRatio: project.aspect_ratio || "9:16",
-        targetDurationSec: durationSec,
-        durationSec,
-        voiceSpeed,
-        targetWords: targetVoiceWords(durationSec, voiceSpeed, project.voice_id),
-        productId: project.product_id || null,
-        productName: product?.product_name || project.title || "",
-        keyPoints: product?.key_points || "",
-        originalUrl: product?.original_url || "",
-        platform: project.platform || "generic",
-        prompt: project.topic || "",
-        style: typeof parts.style === "string" ? parts.style : "",
-        character: typeof cc.character === "string" && cc.character.trim() ? cc.character : "Ômaichi",
-        outfit: typeof cc.outfit === "string" ? cc.outfit : "",
-        outfitAuto: !(typeof cc.outfit === "string" && cc.outfit.trim()),
-        characterRule: "Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; trang phục trống thì tự chọn hợp sản phẩm/bối cảnh, có ghi thì làm đúng ghi chú. Sản phẩm giữ đúng ngoại hình ảnh gốc, quay như điện thoại thật.",
-        videoNote: "Voice exe đã tạo xong — Muse ghép voice + video, gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh, giao video final vào hàng Video của dự án."
-          + (mainVideoRequest ? ` Lệnh ${mainVideoRequest.r.id} còn đang làm video gốc: làm xong video của lệnh đó trước, rồi mới ghép voice này vào.` : ""),
-        waitForRequestId: mainVideoRequest?.r.id ?? null,
-        // Gate đóng lệnh chỉ nhận video giao SAU khi lệnh này tạo ra.
-        requireFreshVideo: true,
-      },
-    });
-    const prevVideo = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
-    parts.video = { ...prevVideo, status: "doing", note: `Voice xong — đã tự giao ${agentName(worker)} ghép voice + video`, provider: worker, requestId: request.id, updatedAt: new Date().toISOString() };
-    updateProjectParts(projectId, JSON.stringify(parts));
-    try {
-      createNotification({
-        ownerEmail: project.owner_email,
-        kind: "auto_assemble",
-        title: noticeTitle(agentName(worker), "Ghép voice + video", "Đã giao việc"),
-        body: noticeBody(project.title || project.topic || "Dự án AFF", mainVideoRequest ? `${agentName(worker)} làm xong video gốc rồi sẽ ghép voice vào.` : "Ghép voice, nhạc nền và âm thanh phụ."),
-        linkPage: "project",
-        linkId: projectId,
-        dedupeKey: `auto-assemble:${request.id}`,
-      });
-    } catch (error) {
-      console.error("Notification create failed (auto-assemble):", error instanceof Error ? error.message : String(error));
-    }
-    emitDesktopDataChanged();
-    emitNotificationsChanged();
-    console.log(`[auto-assemble] project=${projectId} voice xong -> đã giao Muse ghép voice+video, request=${request.id}`);
+    if (!enabled || projectWorkConfig(parts, project.mode).video === "off") return;
+    orderAffVideo(project, parts, voiceAssetId, voiceJobId);
   } catch (error) {
-    console.error("Auto-assemble after voice failed:", error instanceof Error ? error.message : String(error));
+    console.error("Auto-assemble order failed:", error instanceof Error ? error.message : String(error));
   }
+}
+
+/** AFF "Một video liền": video cần voice trước (trừ khi dự án bỏ qua voice). */
+function affVideoWaits(project: ProjectRecord, parts: Record<string, unknown>): boolean {
+  if (project.mode !== "affiliate" || clipModeOf(parts).enabled || projectWorkConfig(parts, project.mode).voice === "off") return false;
+  const status = (parts.voice as { status?: string } | undefined)?.status;
+  return !(status === "done" || status === "review" || (!status && newestVoiceover(project.id)));
+}
+
+/** AFF "Một video liền": đã có voice, giao agent đã chọn làm video với voice đó. */
+function orderAffVideo(project: ProjectRecord, parts: Record<string, unknown>, voiceAssetId?: string, voiceJobId?: string): { request?: ReturnType<typeof createClaudeRequest>; blocked?: string } {
+  const projectId = project.id, cfg = projectWorkConfig(parts, project.mode);
+  const pendingForProject = listClaudeRequests(project.owner_email, "story_production")
+    .filter((r) => r.status === "pending")
+    .map((r) => {
+      try { return { r, pl: JSON.parse(r.payload_json || "{}") as Record<string, unknown> }; } catch { return { r, pl: {} as Record<string, unknown> }; }
+    })
+    .filter(({ pl }) => pl.projectId === projectId);
+  const pendingAssembles = pendingForProject.filter(({ pl }) => pl.autoAssembleAfterVoice === true && pl.assembleOnly === true);
+  const dupe = pendingAssembles.find(({ pl }) =>
+    (voiceAssetId && pl.voiceAssetId === voiceAssetId) || (voiceJobId && pl.voiceJobId === voiceJobId));
+  if (dupe) return { request: dupe.r };
+  // Voice tạo lại: lệnh ghép cũ (voice cũ) còn chờ thì đóng lại, chỉ giữ
+  // lệnh ghép theo voice mới nhất — Muse không ghép hai lần.
+  for (const { r } of pendingAssembles) {
+    updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh ghép mới (voice được tạo lại)." });
+  }
+  // Lệnh giao việc chính còn đang làm Video: lệnh ghép phải chờ video gốc
+  // của lệnh đó rồi mới ghép (không ghép lên video cũ / chưa có video).
+  const mainVideoRequest = pendingForProject.find(({ pl }) => pl.assembleOnly !== true
+    && (pl.parts as Record<string, unknown> | undefined)?.video === "Muse");
+  const cc = (parts.characterConfig && typeof parts.characterConfig === "object" ? parts.characterConfig : {}) as Record<string, unknown>;
+  const product = project.product_id ? getProduct(project.owner_email, project.product_id) : undefined;
+  const durationSec = Number(project.target_duration_sec) || 30;
+  const voiceSpeed = Number(project.voice_speed) || 1;
+  const worker = isAgentValue(cfg.video) ? cfg.video : "Muse";
+  const blocked = assertAgentUsable(project.owner_email, worker) ?? (isOtherAgent(worker) ? newOrdersBlocked() : null);
+  if (blocked) {
+    const was = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+    parts.video = { ...was, status: "error", note: `Voice xong nhưng chưa giao làm video được: ${blocked}`, updatedAt: new Date().toISOString() };
+    updateProjectParts(projectId, JSON.stringify(parts));
+    emitDesktopDataChanged();
+    return { blocked };
+  }
+  const request = createClaudeRequest({
+    ownerEmail: project.owner_email,
+    kind: "story_production",
+    payload: {
+      ...agentIdOf(worker),
+      projectId,
+      mode: "affiliate",
+      title: project.title || project.topic || "",
+      // Completion gate đọc payload.parts: lệnh này chỉ nợ phần Video.
+      parts: { ...cfg, script: "off", illustrations: "off", thumbnail: "off", metadata: "off", video: "Muse" },
+      assembleOnly: true,
+      autoAssembleAfterVoice: true,
+      voiceAssetId: voiceAssetId || null,
+      voiceJobId: voiceJobId || null,
+      aspectRatio: project.aspect_ratio || "9:16",
+      targetDurationSec: durationSec,
+      durationSec,
+      voiceSpeed,
+      targetWords: targetVoiceWords(durationSec, voiceSpeed, project.voice_id),
+      productId: project.product_id || null,
+      productName: product?.product_name || project.title || "",
+      keyPoints: product?.key_points || "",
+      originalUrl: product?.original_url || "",
+      platform: project.platform || "generic",
+      prompt: project.topic || "",
+      style: typeof parts.style === "string" ? parts.style : "",
+      character: typeof cc.character === "string" && cc.character.trim() ? cc.character : "Ômaichi",
+      outfit: typeof cc.outfit === "string" ? cc.outfit : "",
+      outfitAuto: !(typeof cc.outfit === "string" && cc.outfit.trim()),
+      characterRule: "Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; trang phục trống thì tự chọn hợp sản phẩm/bối cảnh, có ghi thì làm đúng ghi chú. Sản phẩm giữ đúng ngoại hình ảnh gốc, quay như điện thoại thật.",
+      videoNote: "Voice exe đã tạo xong. Bạn làm video từ ảnh/video sản phẩm, ghép voice này vào, kèm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh, rồi giao video final vào hàng Video của dự án."
+        + (mainVideoRequest ? ` Lệnh ${mainVideoRequest.r.id} còn đang làm video gốc: làm xong video của lệnh đó trước, rồi mới ghép voice này vào.` : ""),
+      waitForRequestId: mainVideoRequest?.r.id ?? null,
+      // Gate đóng lệnh chỉ nhận video giao SAU khi lệnh này tạo ra.
+      requireFreshVideo: true,
+    },
+  });
+  const prevVideo = (parts.video && typeof parts.video === "object" ? parts.video : {}) as Record<string, unknown>;
+  parts.video = { ...prevVideo, status: "doing", ...NO_PROGRESS, approvedAt: null, note: `Có voice, đã giao ${agentName(worker)} làm video`, provider: worker, requestId: request.id, updatedAt: new Date().toISOString() };
+  parts.workConfig = cfg; // dự án cũ còn ghi "exe": nhật ký và nút Tiếp tục đọc theo người làm thật
+  updateProjectParts(projectId, JSON.stringify(parts));
+  try {
+    createNotification({
+      ownerEmail: project.owner_email,
+      kind: "auto_assemble",
+      title: noticeTitle(agentName(worker), "Làm video", "Đã giao việc"),
+      body: noticeBody(project.title || project.topic || "Dự án AFF", mainVideoRequest ? `${agentName(worker)} làm xong video gốc rồi sẽ ghép voice vào.` : "Làm video với voice đã có, kèm nhạc nền và âm thanh phụ."),
+      linkPage: "project",
+      linkId: projectId,
+      dedupeKey: `auto-assemble:${request.id}`,
+    });
+  } catch (error) {
+    console.error("Notification create failed (auto-assemble):", error instanceof Error ? error.message : String(error));
+  }
+  emitDesktopDataChanged();
+  emitNotificationsChanged();
+  console.log(`[auto-assemble] project=${projectId} có voice -> đã giao ${worker} làm video, request=${request.id}`);
+  return { request };
 }
 
 const autoVideoOf = (parts: Record<string, unknown>) => (parts.video as { auto?: AutoVideoState } | undefined)?.auto;
@@ -4652,7 +4673,7 @@ const wordsNotReady = (project: ProjectRecord, parts: Record<string, unknown>) =
 /** Why this PC cannot start on an approved language yet. */
 function langBlocked(project: ProjectRecord, parts: Record<string, unknown>): string | null {
   if (DISABLE_WEB_RENDER) return "Chỉ app trên máy tính làm được";
-  if (pausedParts(parts).length) return "Dự án đang tạm dừng";
+  if (pausedParts(parts).some((key) => ["script", "illustrations", "voice", "video"].includes(key))) return "Phần tranh, voice hoặc video đang tạm dừng";
   if (storyVisualsOf(project.id, parts)?.missing.length !== 0) return "Chờ đủ hình từng cảnh";
   if (sanitizeWorkConfig(parts.workConfig, project.mode).video !== "off" && partStatus(parts, "video") !== "done") return "Chờ bản tiếng Việt xong";
   const voice = newestVoiceover(project.id);
@@ -4705,7 +4726,7 @@ async function runVoiceLangs() {
       const voice = newestVoiceover(project.id);
       const mine = Boolean(voice?.local_path && existsSync(voice.local_path)); // one machine asks and makes
       const fresh = plan.langs.filter((lang) => !plan.runs[lang]?.approved && !plan.runs[lang]?.done);
-      if (mine && fresh.length && !pausedParts(parts).length) await orderVoiceWords(project, fresh).catch((error) => console.error("[voice-langs]", project.id, error instanceof Error ? error.message : String(error)));
+      if (mine && fresh.length && !pausedParts(parts).some((key) => key === "script" || key === "voice")) await orderVoiceWords(project, fresh).catch((error) => console.error("[voice-langs]", project.id, error instanceof Error ? error.message : String(error)));
       if (langJob || hasActiveRenderJob() || langBlocked(project, parts)) continue;
       for (const lang of plan.langs) {
         const run = plan.runs[lang] ?? {};
@@ -4876,14 +4897,14 @@ let autoStoryChecking = false;
  *  picture or clip, the exe holding the scene voices joins them by itself.
  *  One project at a time, never next to another voice/video job. */
 async function autoJoinStories() {
-  if (DISABLE_WEB_RENDER || autoStoryChecking || langJob || hasActiveRenderJob()) return;
+  if (DISABLE_WEB_RENDER || autoStoryChecking || drawingFor || langJob || hasActiveRenderJob()) return;
   autoStoryChecking = true;
   try {
     for (const listed of listStoriesForExeVideo()) {
       const listedParts = readProjectParts(listed);
       const statusOf = (key: string) => (listedParts[key] as { status?: string } | undefined)?.status;
       if (statusOf("illustrations") !== "done" || statusOf("voice") !== "done" || statusOf("script") === "review") continue;
-      if (pausedParts(listedParts).length) continue;
+      if (pausedParts(listedParts).some((key) => key === "video" || key === "script")) continue;
       if (sanitizeWorkConfig(listedParts.workConfig, listed.mode).video !== "exe" || clipModeOf(listedParts).enabled) continue;
       const voice = newestVoiceover(listed.id);
       if (!voice || storyVisualsOf(listed.id, listedParts)?.missing.length !== 0) continue;
@@ -4929,6 +4950,271 @@ async function autoJoinStories() {
   } catch (error) {
     console.error("Auto story video failed:", error instanceof Error ? error.message : String(error));
   } finally { autoStoryChecking = false; }
+}
+
+/* ===== Tranh cảnh do máy này vẽ (chủ chốt 2026-12-27) =====
+ * Chọn "Máy này" ở dòng Tranh cảnh: vẽ dàn nhân vật → chủ duyệt → vẽ từng cảnh
+ * từ đúng ảnh mẫu đó. Trạng thái nằm ở parts_json.illustrations: cast (dàn nhân
+ * vật), redo (cảnh chủ muốn vẽ lại), machine (máy đang vẽ). Mỗi lúc một dự án,
+ * và nhường máy khi có voice hoặc video đang chạy vì dùng chung card. */
+interface CastRow extends CastPerson { id: string; state: "draw" | "ok"; seed: number; photo?: boolean; why?: string; assetId?: string; fileName?: string; mimeType?: string; filePath?: string }
+interface CastState { status: "draw" | "review" | "ok"; style: string | null; people: CastRow[] }
+type DrawRec = Record<string, unknown>;
+const DRAWN_DIR = "ve-tranh";
+const CAST_MAX = 20;
+let drawingFor: string | null = null;
+const castOf = (rec: DrawRec): CastState | undefined => { const c = rec.cast as CastState | undefined; return c && Array.isArray(c.people) ? c : undefined; };
+const waitsForCast = (rec: DrawRec) => rec.provider === "exe" && castOf(rec)?.status === "review";
+const redoOf = (rec: DrawRec) => (Array.isArray(rec.redo) ? rec.redo : []) as Array<{ n: number; seed?: number }>;
+/** Mô tả cảnh chủ đã sửa lúc vẽ lại. Kịch bản đổi cảnh đó thì bản sửa cũ hết hiệu lực. */
+const sceneEditsOf = (rec: DrawRec) => (rec.sceneEdits && typeof rec.sceneEdits === "object" ? rec.sceneEdits : {}) as Record<string, { text: string; of: string }>;
+const doubtsOf = (rec: DrawRec) => (rec.doubts && typeof rec.doubts === "object" ? rec.doubts : {}) as Record<string, string | undefined>;
+const visualKey = (visual: string) => createHash("sha1").update(visual).digest("hex").slice(0, 12);
+const drawnVisuals = (projectId: string, rec: DrawRec) => listScenes(projectId).map((s, i) => {
+  const visual = s.visual_query || s.voice_text, own = sceneEditsOf(rec)[i + 1];
+  return own && own.of === visualKey(visual) ? own.text : visual;
+});
+const drawsHere = (parts: Record<string, unknown>, mode?: string) => mode !== "affiliate" && sanitizeWorkConfig(parts.workConfig, mode).illustrations === "exe";
+const drawingRec = (parts: Record<string, unknown>) => (parts.illustrations && typeof parts.illustrations === "object" ? parts.illustrations : {}) as DrawRec;
+
+/** Sửa phần Tranh cảnh trên bản mới nhất, để không đè việc khác vừa lưu. */
+function patchDrawing(projectId: string, change: (rec: DrawRec) => DrawRec): ProjectRecord | undefined {
+  const project = getProject(projectId);
+  if (!project) return undefined;
+  const parts = readProjectParts(project);
+  parts.illustrations = { ...change(drawingRec(parts)), updatedAt: new Date().toISOString() };
+  const updated = updateProjectParts(projectId, JSON.stringify(parts));
+  emitDesktopDataChanged();
+  return updated;
+}
+const patchPerson = (projectId: string, id: string, change: Partial<CastRow>) => patchDrawing(projectId, (rec) => {
+  const cast = castOf(rec);
+  return cast ? { ...rec, cast: { ...cast, people: cast.people.map((p) => (p.id === id ? { ...p, ...change } : p)) } } : rec;
+});
+/** Đưa ảnh mẫu của một nhân vật vào kho. */
+async function castAsset(project: ProjectRecord, id: string, path: string, mimeType: string) {
+  const buffer = await readFile(path), fileName = `nhan-vat-${id}${extname(path)}`, category = "claude-illustrations";
+  const filePath = isR2Configured() ? await uploadBufferToR2(buffer, r2Key(project.owner_email, project.id, category, fileName), mimeType) : path;
+  return createAsset({ projectId: project.id, type: "image", fileName, mimeType, filePath, localPath: path, fileSize: buffer.length, category, storageClass: "project_asset" });
+}
+const castFields = (a: { id: string; file_name: string; mime_type: string; file_path: string }) => ({ state: "ok" as const, why: "", assetId: a.id, fileName: a.file_name, mimeType: a.mime_type, filePath: a.file_path });
+async function storeCastFile(project: ProjectRecord, person: CastRow, path: string, mimeType: string, photo: boolean) {
+  const asset = await castAsset(project, person.id, path, mimeType);
+  dropPartAsset(person.assetId, asset);
+  patchPerson(project.id, person.id, { ...castFields(asset), photo });
+}
+/** Ảnh mẫu trên máy này; máy khác duyệt thì tải từ kho về. */
+async function castPicture(project: ProjectRecord, p: CastRow): Promise<string> {
+  const local = p.assetId ? getAsset(p.assetId)?.local_path : null;
+  if (local && existsSync(local)) return local;
+  if (!p.filePath) throw new Error(`${p.name} chưa có ảnh mẫu`);
+  return localFileForRender(project.owner_email, project.id, p.filePath, p.fileName ?? "nhan-vat.png");
+}
+/** Dàn nhân vật đọc từ kịch bản. Người giống hệt đã duyệt ở dự án khác thì lấy luôn ảnh mẫu đó, để cả bộ truyện cùng một mặt. */
+async function newCast(project: ProjectRecord, parts: Record<string, unknown>, visuals: string[]): Promise<CastState> {
+  const style = cleanImageStyle(parts.imageStyle), known = listProjects(project.owner_email).filter((p) => p.id !== project.id && p.parts_json?.includes('"cast":{'))
+    .flatMap((p) => { const c = castOf(drawingRec(readProjectParts(p))); return c?.status === "ok" && c.style === style ? c.people.map((row) => ({ row, from: p })) : []; });
+  const people: CastRow[] = [];
+  for (const [i, person] of readCast(visuals).slice(0, CAST_MAX).entries()) {
+    const row: CastRow = { ...person, id: `nv${i + 1}`, state: "draw", seed: 5 };
+    const same = known.find((k) => k.row.name === person.name && k.row.look === person.look && k.row.assetId);
+    if (same) try {
+      const path = resolve(STORAGE_DIR, project.id, DRAWN_DIR, `${Date.now()}-${row.id}.png`);
+      await mkdir(dirname(path), { recursive: true });
+      await copyFile(await castPicture(same.from, same.row), path);
+      Object.assign(row, castFields(await castAsset(project, row.id, path, "image/png")));
+    } catch (error) { console.warn("[draw] không lấy được ảnh mẫu cũ:", error instanceof Error ? error.message : String(error)); }
+    people.push(row);
+  }
+  return { status: "draw", style, people };
+}
+
+/** Vẽ tiếp dự án đang chờ. Gọi lúc nào cũng được: đang bận thì thôi. */
+async function runDrawings(): Promise<void> {
+  if (DISABLE_WEB_RENDER || drawingFor || langJob || hasActiveRenderJob()) return;
+  const due = listProjectsWithPartsDoing().find((p) => {
+    const parts = readProjectParts(p), rec = drawingRec(parts), script = (parts.script as { status?: string } | undefined)?.status;
+    return rec.status === "doing" && rec.provider === "exe" && rec.machine === os.hostname() && drawsHere(parts, p.mode)
+      && !["doing", "waiting", "review"].includes(String(script)) && listScenes(p.id).length > 0;
+  });
+  if (!due) return;
+  drawingFor = due.id;
+  let more = false;
+  try { more = await drawStep(due); }
+  catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    console.error("[draw]", due.id, why);
+    patchDrawing(due.id, (rec) => (rec.status === "doing" ? { ...rec, ...NO_PROGRESS, status: "error", note: why.slice(0, 300) } : rec));
+  } finally { drawingFor = null; }
+  if (more) void runDrawings();
+}
+/** Một lượt: dàn nhân vật, hoặc mọi cảnh còn thiếu. true = còn việc làm ngay được. */
+async function drawStep(project: ProjectRecord): Promise<boolean> {
+  const projectId = project.id;
+  await pullProjectScenes(projectId);
+  const scenes = listScenes(projectId), dir = resolve(STORAGE_DIR, projectId, DRAWN_DIR);
+  await mkdir(dir, { recursive: true });
+  const now = () => { const p = getProject(projectId); return p ? drawingRec(readProjectParts(p)) : {}; };
+  // Chủ tạm dừng, hoặc máy cần cho voice / video.
+  const stopped = () => now().status !== "doing" || hasActiveRenderJob() || Boolean(langJob);
+  const yielded = () => { if (now().status === "doing") patchDrawing(projectId, (rec) => ({ ...rec, progressNote: "nhường máy cho voice hoặc video, xong sẽ vẽ tiếp" })); return false; };
+  const parts = readProjectParts(getProject(projectId) ?? project), style = drawStyle(cleanImageStyle(parts.imageStyle)), styleId = cleanImageStyle(parts.imageStyle);
+  if (!castOf(now())) { const cast = await newCast(project, parts, scenes.map((s) => s.visual_query || s.voice_text)); patchDrawing(projectId, (rec) => ({ ...rec, cast })); }
+  let cast = castOf(now())!;
+  // Đổi kiểu hình thì ảnh mẫu cũng phải vẽ lại theo nét mới; ảnh chủ tự chọn thì giữ.
+  if (cast.style !== styleId) {
+    cast = { status: "draw", style: styleId, people: cast.people.map((p) => (p.photo ? p : { ...p, state: "draw" as const })) };
+    patchDrawing(projectId, (rec) => ({ ...rec, cast }));
+  }
+  if (cast.status !== "ok") {
+    const todo = cast.people.filter((p) => p.state === "draw");
+    let done = 0;
+    const tell = () => patchDrawing(projectId, (rec) => ({ ...rec, progress: null, etaSec: null, doneCount: done, totalCount: todo.length, progressNote: "đang vẽ dàn nhân vật" }));
+    if (todo.length) {
+      tell();
+      const items: DrawItem[] = todo.map((p) => ({ id: p.id, text: castPrompt(p, style), refs: [], width: 1152, height: 1152, size: [1152, 1152], seed: p.seed, out: join(dir, `${Date.now()}-${p.id}.png`) }));
+      const why = await runDrawing(items, style.coloured, dir, async (id, ok, reason) => {
+        const row = castOf(now())?.people.find((p) => p.id === id), item = items.find((i) => i.id === id)!;
+        if (!row) return;
+        // Chủ vừa sửa lời tả trong lúc đang vẽ: bỏ bản này, lượt sau vẽ theo lời mới.
+        if (ok && row.look === todo.find((p) => p.id === id)!.look && row.seed === item.seed) await storeCastFile(project, row, item.out, "image/png", false);
+        else if (!ok) patchPerson(projectId, id, { state: "ok", why: reason || "Vẽ không được" });
+        done += 1; tell();
+      }, stopped);
+      if (stopped()) return yielded();
+      if (why) throw new Error(why);
+      return true;
+    }
+    patchDrawing(projectId, (rec) => ({ ...rec, ...NO_PROGRESS, cast: { ...castOf(rec)!, status: "review" }, status: "review", note: cast.people.length ? "Dàn nhân vật chờ bạn duyệt" : "Kịch bản không ghi sẵn nhân vật nào" }));
+    drawNotice(project, "Dàn nhân vật", "Chờ duyệt", cast.people.length ? `${cast.people.length} nhân vật đã vẽ, duyệt xong máy vẽ từng cảnh.` : "Kịch bản không ghi sẵn nhân vật. Thêm người hoặc duyệt để vẽ luôn.");
+    return false;
+  }
+  const have = new Set(((now().files ?? []) as Array<{ fileName?: string }>).map((f) => sceneNumberOf(String(f.fileName ?? ""))));
+  const redo = new Map(redoOf(now()).filter((x) => x.n >= 1 && x.n <= scenes.length).map((x) => [x.n, x]));
+  const todo = scenes.map((_, i) => i + 1).filter((n) => redo.has(n) || !have.has(n));
+  const people = cast.people.filter((p) => p.assetId), visuals = drawnVisuals(projectId, now()), plans = visuals.map((v) => scenePlan(v, people, style));
+  // Chủ sửa một nhân vật giữa chừng: dừng cảnh để vẽ lại người đó và chờ duyệt.
+  const castChanged = () => castOf(now())?.status !== "ok";
+  const failed: number[] = [];
+  let lastWhy = "";
+  if (todo.length) {
+    const rules = getUserSettings(project.owner_email).story_rules?.trim() || DEFAULT_STORY_RULES, mark = /chữ\s*["“]?K\b/i.test(rules);
+    const target = cleanMotionMode(parts.motionMode) === "acting" ? storyVisualsOf(projectId, parts)?.motionTarget ?? 0 : 0;
+    const acting = pickActing(scenes.map((s, i) => ({ visual: visuals[i], voice: s.voice_text })), plans, target);
+    const pictures = new Map<string, string>();
+    for (const p of new Set(todo.flatMap((n) => plans[n - 1].people))) pictures.set(p.name, await castPicture(project, p as CastRow));
+    const size = drawSize(project.aspect_ratio || "16:9");
+    const items: DrawItem[] = todo.map((n) => { const p = plans[n - 1]; return { id: String(n), text: p.text, refs: p.people.map((x) => pictures.get(x.name)!), ...size, seed: redo.get(n)?.seed ?? 77, out: join(dir, `${Date.now()}-canh-${String(n).padStart(3, "0")}.png`), labels: p.labels, mark, people: p.count > 1 ? p.count : 0, others: p.others }; });
+    let done = 0;
+    const from = Date.now(), all = scenes.length;
+    const tell = (extra: (rec: DrawRec) => DrawRec = (rec) => rec) => patchDrawing(projectId, (rec) => {
+      const left = todo.length - done, got = all - left;
+      return { ...extra(rec), note: "", progress: Math.min(99, Math.floor((got * 100) / all)), doneCount: got, totalCount: all, progressNote: "", etaSec: done ? Math.round(((Date.now() - from) / 1000 / done) * left) : left * 20 };
+    });
+    tell();
+    const why = await runDrawing(items, style.coloured, dir, async (id, ok, reason, heads) => {
+      const n = Number(id), item = items.find((i) => i.id === id)!;
+      if (!ok) { failed.push(n); lastWhy = reason; done += 1; tell(); return; }
+      // Tranh cuối về đúng lúc chủ bấm Tạm dừng vẫn được lưu; phần đã hủy hoặc giao người khác thì bỏ.
+      if (now().provider !== "exe") return;
+      const stored = await storePartFile(project, "illustrations", `canh-${id.padStart(3, "0")}.png`, "image/png", await readFile(item.out), n, acting.get(n) ?? null, item.out);
+      done += 1;
+      // Thử hết lượt vẫn sai số người: vẫn lưu, nhưng đánh dấu để chủ xem lại.
+      const doubt = item.people && heads !== undefined && heads !== item.people ? `Có vẻ ${heads} người, cần ${item.people}` : "";
+      tell((rec) => ({ ...rec, doubts: { ...doubtsOf(rec), [n]: doubt || undefined }, files: stored.files, approvedAt: null, redoAt: null, redo: redoOf(rec).filter((x) => x.n !== n || x.seed !== redo.get(n)?.seed) }));
+      linkStoryVisuals(projectId, readProjectParts(getProject(projectId) ?? project));
+    }, () => stopped() || castChanged());
+    if (stopped()) return yielded();
+    if (castChanged()) return true;
+    if (why) throw new Error(why);
+    if (failed.length) throw new Error(`Cảnh ${failed.slice(0, 10).join(", ")} vẽ không được: ${lastWhy || "không rõ lý do"}. Bấm Vẽ tiếp để vẽ nốt.`);
+    return true;
+  }
+  const unsure = Object.entries(doubtsOf(now())).filter(([, why]) => why).map(([n]) => n);
+  const after = readProjectParts(getProject(projectId) ?? project), status = gatePartDone(after, "illustrations", "done");
+  patchDrawing(projectId, (rec) => ({ ...rec, ...NO_PROGRESS, redo: [], status, note: `Máy vẽ đủ ${scenes.length} cảnh${status === "review" ? ", chờ bạn duyệt" : ""}` }));
+  drawNotice(project, "Tranh cảnh", status === "review" ? "Chờ duyệt" : "Xong", `Đã có đủ ${scenes.length} tranh. ${unsure.length ? `Nên xem lại cảnh ${unsure.slice(0, 12).join(", ")}${unsure.length > 12 ? "…" : ""}.` : "Cảnh nào chưa ưng thì bấm Vẽ lại ở cảnh đó."}`);
+  return true;
+}
+function drawNotice(project: ProjectRecord, what: string, result: string, text: string) {
+  createNotification({ ownerEmail: project.owner_email, kind: result === "Xong" ? "claude_part_done" : "claude_part_review", title: noticeTitle("Exe", what, result), body: noticeBody(project.title || project.topic || "Dự án", text), linkPage: "project", linkId: project.id, dedupeKey: `draw:${project.id}:${what}:${Date.now()}` });
+  emitNotificationsChanged();
+}
+
+/** Vẽ ngay nếu máy rảnh; đang bận thì ghi rõ đang chờ gì. Trả true = phải chờ. */
+function kickDrawing(projectId: string): boolean {
+  const wait = hasActiveRenderJob() || langJob ? "chờ voice hoặc video xong rồi vẽ" : drawingFor && drawingFor !== projectId ? "chờ vẽ xong dự án khác" : "";
+  if (wait) patchDrawing(projectId, (rec) => (rec.status === "doing" ? { ...rec, progressNote: wait } : rec));
+  void runDrawings();
+  return Boolean(wait);
+}
+
+/** Dự án của chủ, khi máy này vẽ được; không thì trả lỗi bằng lời. */
+async function drawingProject(req: IncomingMessage, res: ServerResponse, projectId: string): Promise<ProjectRecord | null> {
+  const user = requireUser(req, res);
+  if (!user) return null;
+  const project = getUserProject(user.email, projectId);
+  if (!project) { sendJson(res, 404, { error: "Project not found" }); return null; }
+  if (DISABLE_WEB_RENDER) { sendJson(res, 409, { error: "Bản web không vẽ được. Mở app trên máy tính có bộ vẽ." }); return null; }
+  if (!drawsHere(readProjectParts(project), project.mode)) { sendJson(res, 409, { error: "Dòng Tranh cảnh chưa chọn Máy này. Mở Setup video để chọn." }); return null; }
+  const can = (await checkLocalMaker()).drawing;
+  if (!can.ok) { sendJson(res, 409, { error: can.text }); return null; }
+  return project;
+}
+/** POST /api/projects/:id/draw { action }: start | redo | person | add | remove */
+async function handleDrawProject(req: IncomingMessage, res: ServerResponse, projectId: string) {
+  const project = await drawingProject(req, res, projectId);
+  if (!project) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+  const rec = drawingRec(readProjectParts(project)), cast = castOf(rec), say = (v: unknown, cap: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, cap) : "");
+  const refuse = (error: string) => sendJson(res, 409, { error });
+  const begin = { ...NO_PROGRESS, status: "doing", provider: "exe", machine: os.hostname(), clipLimit: true, note: "" };
+  if (rec.status === "cancelled" && pausedParts(readProjectParts(project)).includes("illustrations")) { refuse("Phần tranh đang tạm dừng. Bấm Tiếp tục trước."); return; }
+  if (rec.status === "doing" && isAgentValue(rec.provider)) { refuse(`${agentName(rec.provider)} đang vẽ phần này. Bấm Tạm dừng, rồi Tiếp tục để máy này vẽ.`); return; }
+  if (body.action === "start") {
+    if (rec.status === "doing") { refuse("Máy đang vẽ dự án này rồi."); return; }
+    // all: dự án đã có tranh của người khác, chủ muốn máy này vẽ mới hết. Tranh cũ giữ tới khi có tranh mới.
+    const seed = 100 + (Date.now() % 1_000_000), redo = body.all === true ? listScenes(projectId).map((_, i) => ({ n: i + 1, seed })) : redoOf(rec);
+    patchDrawing(projectId, (r) => ({ ...r, ...begin, approvedAt: null, redo, progressNote: "sắp bắt đầu" }));
+  } else if (body.action === "redo") {
+    if (cast?.status !== "ok") { refuse("Duyệt dàn nhân vật trước, rồi mới vẽ cảnh."); return; }
+    const scenes = listScenes(projectId), total = scenes.length, wanted = body.all === true ? Array.from({ length: total }, (_, i) => i + 1) : (Array.isArray(body.scenes) ? body.scenes : []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= total);
+    if (!wanted.length) { refuse("Chưa chọn cảnh nào để vẽ lại."); return; }
+    const seed = 100 + (Date.now() % 1_000_000), text = wanted.length === 1 ? say(body.text, 3000) : "", visual = scenes[wanted[0] - 1].visual_query || scenes[wanted[0] - 1].voice_text;
+    const edits = !text ? {} : { sceneEdits: { ...sceneEditsOf(rec), [wanted[0]]: { text, of: visualKey(visual) } } };
+    patchDrawing(projectId, (r) => ({ ...r, ...edits, ...(r.status === "doing" ? {} : begin), approvedAt: null, redo: [...redoOf(r).filter((x) => !wanted.includes(x.n)), ...wanted.map((n) => ({ n, seed }))] }));
+  } else if (body.action === "person" || body.action === "add" || body.action === "remove") {
+    if (!cast) { refuse("Chưa có dàn nhân vật. Bấm Bắt đầu trước."); return; }
+    const id = say(body.id, 20), old = cast.people.find((p) => p.id === id), look = say(body.look, 1500), name = say(body.name, 60);
+    if (body.action === "add" ? !name || !look : !old) { refuse(body.action === "add" ? "Ghi tên và lời tả của nhân vật mới." : "Không thấy nhân vật này."); return; }
+    if (body.action === "add" && (cast.people.length >= CAST_MAX || cast.people.some((p) => p.name === name))) { refuse(cast.people.length >= CAST_MAX ? `Tối đa ${CAST_MAX} nhân vật.` : `Đã có ${name}.`); return; }
+    const seed = 100 + (Date.now() % 1_000_000);
+    const people = body.action === "remove" ? cast.people.filter((p) => p.id !== id)
+      : body.action === "add" ? [...cast.people, { id: `nv${Math.max(0, ...cast.people.map((p) => Number(p.id.slice(2)) || 0)) + 1}`, name, look, state: "draw" as const, seed }]
+      : cast.people.map((p) => (p.id === id ? { ...p, look: look || p.look, state: "draw" as const, seed, photo: false } : p));
+    const status = body.action === "remove" ? cast.status : "draw";
+    patchDrawing(projectId, (r) => ({ ...r, ...(status === "draw" ? begin : {}), cast: { ...castOf(r)!, status, people } }));
+  } else { sendJson(res, 400, { error: "Không rõ việc cần làm." }); return; }
+  clearPartNotices(project.owner_email, projectId, "illustrations");
+  const waits = kickDrawing(projectId);
+  sendJson(res, 200, { ok: true, project: getProject(projectId), waits });
+}
+/** POST /api/projects/:id/draw/photo?person=nv1: chủ dùng ảnh có sẵn làm ảnh mẫu. Body là bytes ảnh. */
+async function handleCastPhoto(req: IncomingMessage, res: ServerResponse, projectId: string, url: URL) {
+  const project = await drawingProject(req, res, projectId);
+  if (!project) return;
+  const person = castOf(drawingRec(readProjectParts(project)))?.people.find((p) => p.id === url.searchParams.get("person"));
+  const mimeType = String(req.headers["content-type"] ?? "").split(";")[0].trim();
+  const ext = ({ "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" } as Record<string, string>)[mimeType];
+  if (!person || !ext) { sendJson(res, 400, { error: person ? "Ảnh phải là PNG, JPG hoặc WEBP." : "Không thấy nhân vật này." }); return; }
+  let buffer: Buffer;
+  try { buffer = await readRawBody(req, 20 * 1024 * 1024); } catch { sendJson(res, 413, { error: "Ảnh quá lớn, tối đa 20 MB." }); return; }
+  const path = resolve(STORAGE_DIR, projectId, DRAWN_DIR, `${Date.now()}-${person.id}${ext}`);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, buffer);
+  if (!(await probeMedia(path))?.width) { await rm(path, { force: true }); sendJson(res, 400, { error: "File này không phải ảnh đọc được." }); return; }
+  await storeCastFile(project, person, path, mimeType, true);
+  sendJson(res, 200, { ok: true, project: getProject(projectId) });
 }
 
 /** Projects that count as "the same one": same mode and either the same name,
@@ -5480,6 +5766,13 @@ async function handleApproveProjectPart(req: IncomingMessage, res: ServerRespons
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   if (prev.status !== "review") { sendJson(res, 409, { error: "Phần này không ở trạng thái Chờ duyệt" }); return; }
   const clipPlan = part === "video" && clipModeOf(parts).enabled ? clipPlanOf(parts) : null;
+  if (part === "illustrations" && waitsForCast(prev)) {
+    const updated = patchDrawing(projectId, (rec) => ({ ...rec, cast: { ...castOf(rec)!, status: "ok" }, machine: os.hostname(), status: "doing", note: "", progressNote: "sắp vẽ từng cảnh", approvedAt: new Date().toISOString() }));
+    clearPartNotices(user.email, projectId, part);
+    kickDrawing(projectId);
+    sendJson(res, 200, { ok: true, project: updated, part, status: "doing", requestId: null, drawing: true });
+    return;
+  }
   if (clipPlan && clipPlan.status !== "final") { sendJson(res, 409, { error: "Dự án đang chia clip — duyệt từng khung hình / clip ở bảng bên dưới." }); return; }
   const now = new Date().toISOString();
   const byAgent = agentExists(prev.provider);
@@ -5530,35 +5823,43 @@ async function handleRedoProjectPart(req: IncomingMessage, res: ServerResponse, 
   const parts = readProjectParts(project);
   const prev = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
   if (!REDO_PARTS.includes(part) || (part === "video" && clipModeOf(parts).enabled)) { sendJson(res, 400, { error: "Phần này không giao làm lại kiểu này được." }); return; }
-  const worker = sanitizeWorkConfig(parts.workConfig, project.mode)[APPROVAL_KEY_OF_PART[part]];
+  const worker = projectWorkConfig(parts, project.mode)[APPROVAL_KEY_OF_PART[part]];
   if (!isAgentValue(worker)) { sendJson(res, 409, { error: "Phần này chưa giao cho agent nào. Chọn agent trong Sửa cài đặt trước." }); return; }
   if (part !== "script" && !listScenes(projectId).length) { sendJson(res, 409, { error: "Chưa có kịch bản. Làm kịch bản trước." }); return; }
   const blocked = assertAgentUsable(user.email, worker) ?? (isOtherAgent(worker) ? newOrdersBlocked() : null);
   if (blocked) { sendJson(res, 409, { error: blocked }); return; }
   if (prev.status === "doing" && openOrderOfPart(prev)) { sendJson(res, 409, { error: `${agentName(prev.provider)} đang có lệnh làm phần này rồi.` }); return; }
-  for (const r of listPendingClaudeRequests()) {
-    if (r.kind !== "part_revise" && r.kind !== "part_approved") continue;
-    const pl = safeParseJson(r.payload_json) as Record<string, unknown>;
-    if (pl.projectId === projectId && pl.part === part) updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh làm lại." });
+  // Dòng "Tiêu đề và mô tả" là hai phần: làm lại cả hai, không để mô tả nằm lại ở "Đã dừng".
+  const twin = (parts.tags ?? {}) as Record<string, unknown>;
+  const keys = part === "title" && !(twin.status === "doing" && openOrderOfPart(twin)) ? ["title", "tags"] : [part];
+  let requestId = "";
+  for (const key of keys) {
+    for (const r of listPendingClaudeRequests()) {
+      if (r.kind !== "part_revise" && r.kind !== "part_approved") continue;
+      const pl = safeParseJson(r.payload_json) as Record<string, unknown>;
+      if (pl.projectId === projectId && pl.part === key) updateClaudeRequest(r.id, { status: "failed", result_note: "Đã thay bằng lệnh làm lại." });
+    }
+    const old = (parts[key] && typeof parts[key] === "object" ? parts[key] : {}) as Record<string, unknown>;
+    const request = createClaudeRequest({
+      ownerEmail: user.email, kind: "part_revise",
+      payload: {
+        ...agentIdOf(worker), projectId, part: key, redo: true,
+        projectTitle: project.title || project.topic || "",
+        reason: "Chủ muốn một bản mới cho phần này.",
+        previousText: typeof old.text === "string" ? old.text.slice(0, 20000) : "",
+        previousFiles: Array.isArray(old.files) ? (old.files as Array<Record<string, unknown>>).map((f) => ({ assetId: f.assetId, fileName: f.fileName })) : [],
+        round: (typeof old.revisionCount === "number" ? old.revisionCount : 0) + 1,
+      },
+    });
+    const now = new Date().toISOString();
+    parts[key] = { ...old, ...NO_PROGRESS, status: "doing", provider: worker, note: `Đã giao ${agentName(worker)} làm lại`, approvedAt: null, clipLimit: false, requestId: request.id, revisionRequestId: request.id, redoAt: now, updatedAt: request.created_at };
+    if (key === part) requestId = request.id;
   }
-  const request = createClaudeRequest({
-    ownerEmail: user.email, kind: "part_revise",
-    payload: {
-      ...agentIdOf(worker), projectId, part, redo: true,
-      projectTitle: project.title || project.topic || "",
-      reason: "Chủ muốn một bản mới cho phần này.",
-      previousText: typeof prev.text === "string" ? prev.text.slice(0, 20000) : "",
-      previousFiles: Array.isArray(prev.files) ? (prev.files as Array<Record<string, unknown>>).map((f) => ({ assetId: f.assetId, fileName: f.fileName })) : [],
-      round: (typeof prev.revisionCount === "number" ? prev.revisionCount : 0) + 1,
-    },
-  });
-  const now = new Date().toISOString();
-  parts[part] = { ...prev, ...NO_PROGRESS, status: "doing", provider: worker, note: `Đã giao ${agentName(worker)} làm lại`, approvedAt: null, clipLimit: false, requestId: request.id, revisionRequestId: request.id, redoAt: now, updatedAt: request.created_at };
   const updated = updateProjectParts(projectId, JSON.stringify(parts));
-  clearPartNotices(user.email, projectId, part);
+  for (const key of keys) clearPartNotices(user.email, projectId, key);
   emitDesktopDataChanged();
   invalidateStatsCache(user.email);
-  sendJson(res, 200, { ok: true, project: updated, part, requestId: request.id, worker: agentName(worker) });
+  sendJson(res, 200, { ok: true, project: updated, part, requestId, worker: agentName(worker) });
 }
 
 /** Các phần đang tạm dừng thật (phần đã hủy hẳn hoặc đã giao lại thì không tính). */
@@ -5567,12 +5868,56 @@ function pausedParts(parts: Record<string, unknown>): string[] {
   return list.filter((key) => (parts[key] as { status?: string } | undefined)?.status === "cancelled");
 }
 
-/** POST /api/projects/:id/pause — nút Tạm dừng (chủ chốt 2026-12-26, Story và AFF).
+/** Khóa phần việc trong body { parts: [...] }; tiêu đề và mô tả luôn đi cùng nhau. null = cả dự án. */
+function pickedPartKeys(body: Record<string, unknown>): string[] | null {
+  if (!Array.isArray(body.parts)) return null;
+  const want = new Set(body.parts.map(String));
+  if (want.has("title") || want.has("tags")) { want.add("title"); want.add("tags"); }
+  return PROJECT_PART_KEYS.filter((key) => want.has(key));
+}
+
+/** Rút các phần `keys` khỏi lệnh agent đang mở. Lệnh gộp còn phần khác đang
+ *  làm thì giữ nguyên, chỉ bỏ phần này ra; không còn gì thì đóng lệnh. */
+function withdrawParts(projectId: string, parts: Record<string, unknown>, keys: string[], whole: boolean, note: string) {
+  const orders: Array<{ kind: string; part: string; payload: Record<string, unknown> }> = [], told = new Set<string>();
+  let main: Record<string, unknown> | undefined;
+  const busy = (key: string) => ["doing", "waiting"].includes(String((parts[key] as { status?: string } | undefined)?.status));
+  for (const r of listPendingClaudeRequests()) {
+    if (!["story_production", "part_revise", "part_approved", ...CLIP_ORDER_KINDS].includes(r.kind)) continue;
+    const stored = safeParseJson(r.payload_json) as Record<string, unknown>;
+    if (stored.projectId !== projectId) continue;
+    const { order: _o, agentName: _n, pickedAt, assignedAt: _t, noticeOff: _q, ...payload } = stored;
+    const clip = CLIP_ORDER_KINDS.includes(r.kind), joint = r.kind === "story_production" && payload.assembleOnly !== true;
+    // Lệnh ghép voice + video của AFF giao lại nguyên văn; lệnh clip thì dựng lại theo clip còn thiếu.
+    const part = clip || payload.assembleOnly === true ? "video" : String(payload.part);
+    if (joint) {
+      const cfg = (payload.parts ?? {}) as Record<string, string>, mine = (key: string) => cfg[APPROVAL_KEY_OF_PART[key]] === "Muse";
+      if (!whole && !keys.some(mine)) continue;
+      main = payload;
+      if (!whole && PROJECT_PART_KEYS.some((key) => !keys.includes(key) && mine(key) && busy(key))) {
+        const off = Object.fromEntries(keys.filter(mine).map((key) => [APPROVAL_KEY_OF_PART[key], "off"]));
+        updateClaudeRequestPayload(r.id, buildOrder(r.owner_email, r.kind, { ...stored, parts: { ...cfg, ...off } }));
+        if (pickedAt) told.add(isOtherAgent(payload.agentId) ? payload.agentId as string : "Muse");
+        continue;
+      }
+    } else {
+      if (!whole && !keys.includes(part)) continue;
+      if (!clip && keys.includes(part)) orders.push({ kind: r.kind, part, payload });
+    }
+    updateClaudeRequest(r.id, { status: "failed", result_note: note }, true);
+    if (pickedAt) told.add(isOtherAgent(payload.agentId) ? payload.agentId as string : "Muse");
+  }
+  return { orders, main, told };
+}
+
+/** POST /api/projects/:id/pause { parts? } — nút Tạm dừng (chủ chốt 2026-12-26, Story và AFF).
+ *  Có parts: chỉ dừng các phần đó, phần khác vẫn chạy (chủ chốt 2026-12-28).
  *  Phần đang làm chuyển sang "cancelled" kèm dấu paused, nên cổng nộp bài và
  *  app bản cũ đều hiểu là dừng. Cái đã nộp giữ nguyên. */
 async function handlePauseProject(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
   if (!user) return;
+  const only = pickedPartKeys((await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>);
   await mergeBridgeTablesFromPostgres({ force: true, tables: ["projects", "claude_requests"] }).catch((error) => console.error("Pause merge failed:", error instanceof Error ? error.message : String(error)));
   const project = getUserProject(user.email, projectId);
   if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
@@ -5582,95 +5927,158 @@ async function handlePauseProject(req: IncomingMessage, res: ServerResponse, pro
   const plan = clipModeOf(parts).enabled ? clipPlanOf(parts) : null;
   const slot: ClipSlotName = plan?.status === "frames" ? "frame" : "clip";
   const clipsRun = !!plan && rec("video").status !== "cancelled" && (["ready", "assembling"].includes(plan.status) || (["frames", "clips"].includes(plan.status) && clipModeOf(parts).maker !== "me" && plan.items.some((i) => i[slot].status === "doing")));
-  const keys = PROJECT_PART_KEYS.filter((key) => rec(key).status === "doing" || rec(key).status === "waiting" || (key === "video" && clipsRun));
-  if (!keys.length) { sendJson(res, 409, { error: "Không có việc nào đang chạy để tạm dừng." }); return; }
-  const orders: Array<{ kind: string; part: string; payload: Record<string, unknown> }> = [];
-  let main: Record<string, unknown> | undefined;
-  const told = new Set<string>();
-  for (const r of listPendingClaudeRequests()) {
-    if (!["story_production", "part_revise", "part_approved", ...CLIP_ORDER_KINDS].includes(r.kind)) continue;
-    const { order: _o, agentName: _n, pickedAt, assignedAt: _t, noticeOff: _q, ...payload } = safeParseJson(r.payload_json) as Record<string, unknown>;
-    if (payload.projectId !== projectId) continue;
-    updateClaudeRequest(r.id, { status: "failed", result_note: "Chủ tạm dừng dự án." }, true);
-    // Lệnh ghép voice + video của AFF giao lại nguyên văn; lệnh clip thì dựng lại theo clip còn thiếu.
-    const part = payload.assembleOnly === true ? "video" : payload.part;
-    if (r.kind === "story_production" && !payload.assembleOnly) main = payload;
-    else if (!CLIP_ORDER_KINDS.includes(r.kind) && keys.includes(part as never)) orders.push({ kind: r.kind, part: String(part), payload });
-    if (pickedAt) told.add(isOtherAgent(payload.agentId) ? payload.agentId as string : "Muse");
-  }
+  const all: string[] = PROJECT_PART_KEYS.filter((key) => rec(key).status === "doing" || rec(key).status === "waiting" || (key === "video" && clipsRun));
+  // Chưa có kịch bản thì phần nào cũng đang chờ nó: dừng kịch bản là dừng hết.
+  const whole = !only || (only.includes("script") && all.includes("script") && !listScenes(projectId).length);
+  const keys = whole ? all : all.filter((key) => only!.includes(key));
+  if (!keys.length) { sendJson(res, 409, { error: whole ? "Không có việc nào đang chạy để tạm dừng." : "Phần này không có việc nào đang chạy để tạm dừng." }); return; }
+  const { orders, main, told } = withdrawParts(projectId, parts, keys, whole, whole ? "Chủ tạm dừng dự án." : "Chủ tạm dừng phần này.");
   const job = getLatestJobForProject(projectId);
-  const running = job && (job.status === "queued" || job.status === "running") ? job : null;
-  const timeline = rec("video").note === EXE_BUSY_NOTES.timeline;
+  // Một dự án chỉ có một job: đang đọc voice thì job đó là của voice, không thì của video.
+  const jobPart = rec("voice").status === "doing" ? "voice" : "video";
+  const running = job && (job.status === "queued" || job.status === "running") && (whole || keys.includes(jobPart)) ? job : null;
+  const timeline = keys.includes("video") && rec("video").note === EXE_BUSY_NOTES.timeline;
   const now = new Date().toISOString();
-  const config = sanitizeWorkConfig(parts.workConfig, project.mode);
-  const doer = (key: string) => (agentExists(rec(key).provider) ? rec(key).provider : config[APPROVAL_KEY_OF_PART[key]]);
+  const config = projectWorkConfig(parts, project.mode);
+  const doer = (key: string) => (key === "video" && plan ? clipModeOf(parts).maker : agentExists(rec(key).provider) ? rec(key).provider : config[APPROVAL_KEY_OF_PART[key]]);
+  // Phần đã dừng từ trước vẫn giữ dấu, để bấm Tiếp tục làm nốt được.
+  const old = (parts.paused ?? {}) as { orders?: typeof orders; main?: unknown; job?: string; folder?: string; timeline?: boolean };
+  const earlier = pausedParts(parts).filter((key) => !keys.includes(key)), oldJob = earlier.some((key) => key === "voice" || key === "video");
   for (const key of keys) parts[key] = { ...rec(key), status: "cancelled", note: "Đang tạm dừng", updatedAt: now };
   // Bản đang ghép dở bị bỏ (assembleClipPlanIfReady tự kiểm tra), bấm Tiếp tục thì ghép lại.
   if (plan?.status === "assembling" && keys.includes("video")) plan.status = "ready";
-  parts.paused = { at: now, parts: keys, orders, ...(main && project.mode === "affiliate" ? { main } : {}), ...(running ? { job: running.id } : {}), ...(running?.output_dir && !timeline ? { folder: basename(running.output_dir) } : {}), ...(timeline ? { timeline } : {}) };
+  const keptMain = main ?? (earlier.length ? old.main : undefined);
+  parts.paused = {
+    at: now, parts: [...earlier, ...keys], orders: [...(old.orders ?? []).filter((o) => earlier.includes(o.part)), ...orders],
+    ...(keptMain && project.mode === "affiliate" ? { main: keptMain } : {}),
+    ...(oldJob ? { ...(old.job ? { job: old.job } : {}), ...(old.folder ? { folder: old.folder } : {}), ...(old.timeline ? { timeline: true } : {}) } : {}),
+    ...(running ? { job: running.id } : {}), ...(running?.output_dir && !timeline ? { folder: basename(running.output_dir) } : {}), ...(timeline ? { timeline } : {}),
+  };
   updateProjectParts(projectId, JSON.stringify(parts));
   if (running) {
     updateRenderJob(running.id, { status: "cancelled", current_step: "Cancelled", finished_at: now });
     updateProject(projectId, { status: "draft", error_message: "" });
   }
   for (const agent of told) {
-    const mine = keys.filter((key) => doer(key) === agent);
-    if (mine.length) createClaudeRequest({ ownerEmail: user.email, kind: "part_cancelled", payload: { ...agentIdOf(agent), projectId, part: mine[0], paused: mine, projectTitle: project.title || project.topic || "" } });
+    const mine = keys.filter((key) => doer(key) === agent), others = all.filter((key) => !keys.includes(key) && doer(key) === agent);
+    if (mine.length) createClaudeRequest({ ownerEmail: user.email, kind: "part_cancelled", payload: { ...agentIdOf(agent), projectId, part: mine[0], paused: mine, ...(others.length ? { others } : {}), projectTitle: project.title || project.topic || "" } });
   }
   emitDesktopDataChanged();
   sendJson(res, 200, { ok: true, project: getProject(projectId), paused: keys });
 }
 
-/** POST /api/projects/:id/resume — nút Tiếp tục: chỉ làm phần còn thiếu của các việc đã dừng. */
+/** POST /api/projects/:id/resume { parts?, worker?, redraw? } — chỉ làm phần còn thiếu.
+ *  parts: chỉ các phần đó (đang dừng, lỗi, đã hủy hoặc chưa làm).
+ *  worker: Giao lại, người khác làm nốt; người cũ giữ lệnh dừng. redraw: tranh cũ cũng vẽ lại. */
 async function handleResumeProject(req: IncomingMessage, res: ServerResponse, projectId: string) {
   const user = requireUser(req, res);
   if (!user) return;
+  const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>, only = pickedPartKeys(body);
   const project = getUserProject(user.email, projectId);
   if (!project) { sendJson(res, 404, { error: "Project not found" }); return; }
   let parts = readProjectParts(project);
   const paused = parts.paused as { parts?: string[]; orders?: Array<{ kind: "part_revise" | "part_approved" | "story_production"; part: string; payload: Record<string, unknown> }>; main?: Record<string, unknown>; folder?: string; timeline?: boolean; job?: string } | undefined;
   const rec = (key: string) => (parts[key] ?? {}) as Record<string, unknown>;
-  const keys = pausedParts(parts);
-  if (!keys.length) { sendJson(res, 409, { error: "Dự án này không có việc nào đang tạm dừng." }); return; }
-  const config = sanitizeWorkConfig(parts.workConfig, project.mode);
-  const refile = (paused?.orders ?? []).filter((o) => keys.includes(o.part));
-  const byClip = keys.includes("video") && clipModeOf(parts).enabled && !!clipPlanOf(parts);
-  const again = keys.filter((key) => !refile.some((o) => o.part === key) && !(key === "video" && byClip));
+  const held = pausedParts(parts), idle = (key: string) => ["todo", "error", "cancelled"].includes(String(rec(key).status ?? "todo"));
+  // Voice và video chưa làm hoặc bị lỗi có nút riêng, ở đây chỉ nối lại lần đang dừng.
+  const keys = !only ? held : only.filter((key) => held.includes(key) || (key !== "voice" && idle(key) && (key !== "video" || body.worker !== undefined)));
+  const rest = held.filter((key) => !keys.includes(key));
+  if (!keys.length) { sendJson(res, 409, { error: only ? "Phần này đang chạy hoặc đã xong rồi." : "Dự án này không có việc nào đang tạm dừng." }); return; }
+  const clipOn = clipModeOf(parts).enabled, doerOf = (key: string) => key === "video" && clipOn ? clipModeOf(parts).maker : agentExists(rec(key).provider) ? String(rec(key).provider) : "";
+  const before = Object.fromEntries(keys.map((key) => [key, doerOf(key)]));
+  let changed = false;
+  if (body.worker !== undefined) {
+    const worker = String(body.worker), slotKey = APPROVAL_KEY_OF_PART[keys[0]], toClip = slotKey === "video" && clipOn;
+    const wanted = toClip ? (isAgentValue(worker) || worker === "me" ? worker : "") : projectWorkConfig({ ...parts, workConfig: { ...(parts.workConfig as object ?? {}), [slotKey]: worker } }, project.mode)[slotKey];
+    if (wanted !== worker || worker === "off" || slotKey === "voice" || new Set(keys.map((key) => APPROVAL_KEY_OF_PART[key])).size > 1) { sendJson(res, 400, { error: "Không giao được phần này cho lựa chọn đó." }); return; }
+    const unusable = assertAgentUsable(user.email, worker) ?? (isOtherAgent(worker) ? newOrdersBlocked() : null);
+    if (unusable) { sendJson(res, 409, { error: unusable }); return; }
+    if (toClip) parts.clipMode = { ...clipModeOf(parts), maker: worker };
+    else parts.workConfig = { ...projectWorkConfig(parts, project.mode), [slotKey]: worker };
+    changed = keys.some((key) => before[key] !== worker && !(worker === "exe" && rec(key).provider === "exe"));
+  }
+  const config = projectWorkConfig(parts, project.mode);
+  const draws = keys.includes("illustrations") && drawsHere(parts, project.mode);
+  if (draws) {
+    if (DISABLE_WEB_RENDER) { sendJson(res, 409, { error: "Bản web không vẽ được. Mở app trên máy tính có bộ vẽ." }); return; }
+    const can = (await checkLocalMaker()).drawing;
+    if (!can.ok) { sendJson(res, 409, { error: can.text }); return; }
+  }
+  if (only && !draws && keys.every((key) => idle(key) && !held.includes(key)) && !(keys.includes("video") && clipOn) && !keys.some((key) => isAgentValue(config[APPROVAL_KEY_OF_PART[key]]) || (key === "video" && config.video === "exe"))) { sendJson(res, 409, { error: "Phần này chưa chọn người làm. Bấm Giao lại hoặc mở Setup video để chọn." }); return; }
+  // Đã đổi sang Clip nhỏ trong lúc dừng: bỏ lệnh làm cả video, chia clip lại từ đầu.
+  const toClips = keys.includes("video") && clipOn && !clipPlanOf(parts);
+  const byClip = keys.includes("video") && clipOn && !!clipPlanOf(parts);
+  // Chủ có thể đã đổi người làm trong lúc dừng: lệnh sửa đi theo người đang chọn, máy làm thì bỏ lệnh.
+  const refile = (paused?.orders ?? []).filter((o) => keys.includes(o.part) && !(toClips && o.part === "video") && !(byClip && o.part === "video") && isAgentValue(config[APPROVAL_KEY_OF_PART[o.part]])).map((o) => {
+    const { agentId: _a, ...payload } = o.payload;
+    return { ...o, payload: { ...payload, ...agentIdOf(config[APPROVAL_KEY_OF_PART[o.part]]) } as Record<string, unknown> };
+  });
+  const cannot = refile.map((o) => config[APPROVAL_KEY_OF_PART[o.part]]).map((who) => assertAgentUsable(user.email, who) ?? (isOtherAgent(who) ? newOrdersBlocked() : null)).find(Boolean);
+  if (cannot) { sendJson(res, 409, { error: cannot }); return; }
+  if (changed || body.worker !== undefined) updateProjectParts(projectId, JSON.stringify(parts));
+  // Phần lỗi hoặc chưa làm có thể còn nằm trong lệnh gộp cũ: rút ra, không để hai lệnh cho một việc.
+  const loose = keys.filter((key) => !held.includes(key));
+  if (loose.length) withdrawParts(projectId, parts, loose, false, "Đã thay bằng lệnh mới.");
+  // AFF: chưa có voice thì video về "Chưa làm", có voice app tự giao.
+  const again = keys.filter((key) => !refile.some((o) => o.part === key) && !(key === "video" && (byClip || toClips || affVideoWaits(project, parts))));
   const forAgents = Object.fromEntries(Object.entries(config).map(([key, who]) => [key, isAgentValue(who) && again.some((k) => APPROVAL_KEY_OF_PART[k] === key) ? who : "off"]));
+  const from = changed ? [...new Set(Object.values(before).filter(Boolean))].map((who) => (isAgentValue(who) ? agentName(who) : "")).filter(Boolean).join(", ") || "Máy của chủ" : "";
   if (Object.values(forAgents).some(isAgentValue)) {
     const { waitForScript: _w, agentId: _a, ...main } = paused?.main ?? {};
     const cc = (parts.characterConfig ?? {}) as { character?: string; outfit?: string };
     const aff = project.mode === "affiliate" ? { character: cc.character || "Ômaichi", outfit: cc.outfit || "", ...main } : {};
-    const filed = fileOwnerOrder(user, { kind: "story_production", payload: { ...aff, projectId, mode: project.mode === "affiliate" ? "affiliate" : "content", title: project.title || project.topic || "", parts: forAgents, aspectRatio: project.aspect_ratio, targetDurationSec: project.target_duration_sec, resume: true } });
+    const filed = fileOwnerOrder(user, { kind: "story_production", payload: { ...aff, projectId, mode: project.mode === "affiliate" ? "affiliate" : "content", title: project.title || project.topic || "", parts: forAgents, aspectRatio: project.aspect_ratio, targetDurationSec: project.target_duration_sec, resume: true, ...(from ? { handover: from } : {}), ...(body.redraw === true ? { redraw: true } : {}) } });
     // Agent đang tắt hoặc hết hạn: báo lý do, dự án vẫn ở trạng thái tạm dừng.
     if (filed.code >= 400) { sendJson(res, filed.code, filed.data); return; }
     parts = readProjectParts(getProject(projectId) ?? project);
   }
-  // Agent chưa đọc lệnh dừng thì thôi, khỏi nhận hai lệnh ngược nhau.
+  // Agent chưa đọc lệnh dừng mà vẫn là người làm thì rút lệnh dừng, khỏi nhận hai lệnh ngược nhau.
+  // Đã giao cho người khác thì người cũ vẫn phải đọc lệnh dừng.
   for (const r of listPendingClaudeRequests()) {
     const payload = safeParseJson(r.payload_json) as Record<string, unknown>;
-    if (r.kind === "part_cancelled" && payload.projectId === projectId && payload.paused) updateClaudeRequest(r.id, { status: "failed", result_note: "Chủ đã cho làm tiếp." }, true);
+    if (r.kind !== "part_cancelled" || payload.projectId !== projectId || !Array.isArray(payload.paused)) continue;
+    const reader = isOtherAgent(payload.agentId) ? String(payload.agentId) : "Muse";
+    const stays = (payload.paused as string[]).filter((key) => !keys.includes(key) || (key === "video" && clipOn ? clipModeOf(parts).maker : config[APPROVAL_KEY_OF_PART[key]]) !== reader);
+    if (!stays.length) updateClaudeRequest(r.id, { status: "failed", result_note: "Chủ đã cho làm tiếp." }, true);
+    else if (stays.length < payload.paused.length) updateClaudeRequestPayload(r.id, buildOrder(r.owner_email, r.kind, { ...payload, part: stays[0], paused: stays }));
   }
   const now = new Date().toISOString();
   for (const o of refile) {
     const request = createClaudeRequest({ ownerEmail: user.email, kind: o.kind, payload: o.payload });
-    parts[o.part] = { ...rec(o.part), status: "doing", note: "Làm tiếp sau khi tạm dừng", [o.kind === "part_revise" ? "revisionRequestId" : o.kind === "part_approved" ? "approvedRequestId" : "requestId"]: request.id, updatedAt: now };
+    const who = config[APPROVAL_KEY_OF_PART[o.part]];
+    parts[o.part] = { ...rec(o.part), ...(o.payload.assembleOnly === true || changed ? NO_PROGRESS : {}), provider: who, status: "doing", note: "Làm tiếp sau khi tạm dừng", [o.kind === "part_revise" ? "revisionRequestId" : o.kind === "part_approved" ? "approvedRequestId" : "requestId"]: request.id, updatedAt: now };
   }
+  if (refile.some((o) => o.payload.assembleOnly === true)) parts.workConfig = config;
   const exeCan = !DISABLE_WEB_RENDER;
-  const voice = keys.includes("voice") && !isAgentValue(config.voice), video = keys.includes("video") && !byClip && !isAgentValue(config.video);
+  const voice = keys.includes("voice") && !isAgentValue(config.voice), video = keys.includes("video") && !byClip && !toClips && !isAgentValue(config.video);
+  // Chỉ nối lại video mà voice hoặc tranh chưa xong: để "Chưa làm", đủ rồi app tự ghép.
+  const early = project.mode !== "affiliate" && !paused?.timeline && (partStatus(parts, "voice") === "doing" || (only && (partStatus(parts, "voice") !== "done" || (config.illustrations !== "off" && partStatus(parts, "illustrations") !== "done"))));
   // Có voice thì đọc nốt voice trước, video tự ghép sau.
-  const mine = !exeCan ? "" : voice ? "voice" : video ? "video" : "";
-  for (const key of keys) if (rec(key).status === "cancelled") parts[key] = key === "video" && byClip
-    ? { ...rec(key), status: "doing", note: "Làm tiếp sau khi tạm dừng", updatedAt: now }
+  const mine = !exeCan ? "" : voice ? "voice" : video && !early ? "video" : "";
+  const redo = body.redraw === true ? { redo: listScenes(projectId).map((_, i) => ({ n: i + 1, seed: 100 + (Date.now() % 1_000_000) })) } : {};
+  for (const key of keys) if (idle(key)) parts[key] = (key === "video" && byClip) || (key === "illustrations" && draws)
+    ? { ...rec(key), ...(changed ? NO_PROGRESS : {}), status: "doing", note: changed ? "" : "Làm tiếp sau khi tạm dừng", ...(key === "illustrations" ? { provider: "exe", clipLimit: true, machine: os.hostname(), ...redo } : {}), updatedAt: now }
     : key === mine
-    ? { ...rec(key), status: "doing", note: key === "voice" ? EXE_BUSY_NOTES.voice : paused?.timeline ? EXE_BUSY_NOTES.timeline : EXE_BUSY_NOTES.render, updatedAt: now }
-    : { ...rec(key), status: "todo", note: "", updatedAt: now };
+    ? { ...rec(key), ...(changed ? { ...NO_PROGRESS, provider: "exe" } : {}), status: "doing", note: key === "voice" ? EXE_BUSY_NOTES.voice : paused?.timeline ? EXE_BUSY_NOTES.timeline : EXE_BUSY_NOTES.render, updatedAt: now }
+    : { ...rec(key), ...(key === "video" && config.video === "exe" ? { provider: "exe" } : {}), status: "todo", note: "", updatedAt: now };
+  if (byClip && changed) {
+    // Clip người cũ báo lỗi thì người mới nhận luôn.
+    const plan = clipPlanOf(parts)!, slot: ClipSlotName = plan.status === "frames" ? "frame" : "clip";
+    for (const item of plan.items) if (item[slot].status === "error") item[slot] = { ...item[slot], status: "doing", note: "" };
+  }
   // Lưu trước rồi mới bỏ dấu tạm dừng: nhật ký nhìn dấu này để biết là "Tiếp tục".
   updateProjectParts(projectId, JSON.stringify(parts));
   parts = readProjectParts(getProject(projectId) ?? project);
-  delete parts.paused;
+  if (rest.length) {
+    const { job: _j, folder: _f, timeline: _l, ...kept } = (parts.paused ?? {}) as Record<string, unknown>;
+    const jobStays = rest.some((key) => key === "voice" || key === "video") && !mine;
+    parts.paused = { ...kept, ...(jobStays ? parts.paused as object : {}), parts: rest, orders: (paused?.orders ?? []).filter((o) => rest.includes(o.part)) };
+  } else delete parts.paused;
   updateProjectParts(projectId, JSON.stringify(parts));
+  for (const key of keys) clearPartNotices(user.email, projectId, key);
   if (byClip) continueClipPlan(projectId);
+  if (draws) kickDrawing(projectId);
+  if (toClips && !keys.includes("voice")) clipPlanAfterVoice(projectId);
   if (mine) {
     const job = createRenderJob(projectId);
     void (async () => {
@@ -7980,7 +8388,7 @@ function fileOwnerOrder(user: { email: string }, body: Record<string, unknown>):
   // Mỗi agent một lệnh riêng, chỉ ghi phần của agent đó. Trong lệnh, phần của
   // người nhận luôn ghi "Muse" = "bạn làm" (mẫu lệnh và chỗ kiểm tra nộp bài
   // đọc theo nghĩa này); tên thật nằm ở payload.agentId / agentName.
-  const workConfig = kind === "story_production" ? sanitizeWorkConfig(requestPayload.parts ?? (targetProject ? readProjectParts(targetProject).workConfig : undefined), targetProject?.mode) : {};
+  const workConfig = kind === "story_production" ? projectWorkConfig(targetProject ? readProjectParts(targetProject) : {}, targetProject?.mode, requestPayload.parts ?? (targetProject ? readProjectParts(targetProject).workConfig : undefined)) : {};
   if (splitsClips) workConfig.video = "off";
   // Giao việc chỉ gửi phần còn thiếu: phần đã Xong hoặc đang Chờ duyệt giữ
   // nguyên, muốn làm lại thì bấm ↻ ở phần đó trước.
@@ -7988,6 +8396,21 @@ function fileOwnerOrder(user: { email: string }, body: Record<string, unknown>):
   const settled = (key: string) => ["done", "review"].includes(String((partsNow[key] as { status?: string } | undefined)?.status));
   const finished = kind === "story_production" ? Object.keys(workConfig).filter((key) => isAgentValue(workConfig[key]) && (key === "metadata" ? ["title", "tags"] : [key]).every(settled)) : [];
   for (const key of finished) workConfig[key] = "off";
+  // AFF "Một video liền": video không đi chung lệnh này mà có lệnh riêng khi đã
+  // có voice của kịch bản đang dùng. Voice xong sau thì app tự giao lệnh đó.
+  const affVideo = targetProject?.mode === "affiliate" && isAgentValue(workConfig.video) && projectWorkConfig(partsNow, targetProject.mode).voice !== "off" ? workConfig.video : null;
+  const videoNow = affVideo && targetProject && !isAgentValue(workConfig.script) && !affVideoWaits(targetProject, partsNow);
+  if (affVideo) workConfig.video = "off";
+  const orderVideo = () => {
+    const project = getProject(targetProject!.id)!, now = readProjectParts(project);
+    const open = (now.video as { status?: string } | undefined)?.status === "doing" ? openOrderOfPart(now.video as Record<string, unknown>) : undefined;
+    return open ? { request: open, blocked: undefined } : orderAffVideo(project, now, newestVoiceover(project.id)?.id);
+  };
+  if (affVideo && !Object.values(workConfig).some(isAgentValue)) {
+    if (!videoNow) return { code: 409, data: { error: `Chưa có voice. Bấm Tạo voice trước, có voice rồi mới giao ${agentName(affVideo)} làm video.` } };
+    const { request, blocked } = orderVideo();
+    return request ? { code: 201, data: { ok: true, request, requests: [request] } } : { code: 409, data: { error: blocked } };
+  }
   if (finished.length && !Object.values(workConfig).some(isAgentValue)) {
     return { code: 409, data: { error: "Các phần giao cho agent đã Xong hoặc đang Chờ duyệt. Muốn làm lại phần nào thì bấm ↻ ở phần đó rồi giao việc." } };
   }
@@ -8071,6 +8494,7 @@ function fileOwnerOrder(user: { email: string }, body: Record<string, unknown>):
       emitDesktopDataChanged();
     }
   }
+  if (videoNow) orderVideo();
   return { code: 201, data: { ok: true, request, requests: requests.map((x) => x.request) } };
 }
 
@@ -9055,6 +9479,9 @@ function requestDeliveryEvidence(request: NonNullable<ReturnType<typeof getClaud
       if (cfg.thumbnail === "Muse") owed.push("thumbnail");
       if (cfg.metadata === "Muse") owed.push("title", "tags");
       if (cfg.video === "Muse") owed.push("video");
+      // Phần chủ đã dừng, hủy, giao người khác hoặc agent đã báo lỗi thì không chặn việc đóng lệnh.
+      const dropped = owed.filter((k) => { const r = (parts[k] ?? {}) as Record<string, unknown>; return r.status === "cancelled" || r.status === "error" || (r.provider !== undefined && r.provider !== (payload.agentId ?? "Muse")); });
+      for (const k of dropped) owed.splice(owed.indexOf(k), 1);
       const missing = owed.filter((k) => !partHasDelivery(projectId, parts, k));
       const visuals = owed.includes("illustrations") && !missing.includes("illustrations") ? storyVisualsOf(projectId, parts) : null;
       if (visuals && !visuals.complete) missing.push(`illustrations (${visuals.gap})`);
@@ -9121,7 +9548,7 @@ setInterval(() => {
   try {
     if (listProjectsWithPartsDoing().filter(settleDeliveredParts).length) emitDesktopDataChanged();
     for (const p of listProjectsOfUnmadeProducts()) markProductMade(p.id);
-    void settleAllStuckParts().then(autoJoinStories).then(runVoiceLangs);
+    void settleAllStuckParts().then(autoJoinStories).then(runVoiceLangs).then(runDrawings);
     void autoTranslateStories().catch((error) => console.error("Auto translate failed:", error instanceof Error ? error.message : String(error)));
   }
   catch (error) { console.error("Settle parts failed:", error instanceof Error ? error.message : String(error)); }
@@ -9164,6 +9591,19 @@ async function handleBridgeCompleteRequest(req: IncomingMessage, res: ServerResp
       }
       saveClipPlan(project.id, parts, plan);
     }
+  }
+  // Agent bỏ cả lệnh gộp (hết lượt, bị giới hạn): phần còn dở báo Lỗi kèm lý do, không treo "Đang làm" mãi.
+  if (status === "failed" && existing.status === "pending" && existing.kind === "story_production") {
+    const project = getProject(String((safeParseJson(existing.payload_json) as Record<string, unknown>).projectId ?? ""));
+    const parts = project ? readProjectParts(project) : {};
+    let stuck = 0;
+    for (const key of PROJECT_PART_KEYS) {
+      const rec = parts[key] as Record<string, unknown> | undefined;
+      if (rec?.status !== "doing" || rec.requestId !== existing.id || openOrderOfPart(rec)) continue;
+      parts[key] = { ...rec, status: "error", note: updated.result_note || "Agent báo không làm được", updatedAt: new Date().toISOString() };
+      stuck += 1;
+    }
+    if (project && stuck) updateProjectParts(project.id, JSON.stringify(parts));
   }
   if (status === "failed" && existing.status === "pending" && existing.kind === "part_revise") {
     const payload = safeParseJson(existing.payload_json) as Record<string, unknown>;
@@ -9507,6 +9947,43 @@ async function handleBridgePartStatus(req: IncomingMessage, res: ServerResponse,
 const BRIDGE_PART_FILE_MAX_BYTES = 64 * 1024 * 1024;
 const BRIDGE_PART_KEYS = ["script", "illustrations", "voice", "video", "thumbnail", "title", "tags"];
 
+/** Lưu một file kết quả vào phần việc: kho file, dòng asset, và thay bản cũ cùng tên hoặc cùng cảnh. */
+async function storePartFile(project: ProjectRecord, part: string, safeName: string, mimeType: string, buffer: Buffer, sceneNo: number | null, acting: SceneActing | null, madeHere: string | null = null) {
+  const projectId = project.id, category = `claude-${part}`;
+  let storedPath: string;
+  let localPath: string | null = madeHere;
+  if (isR2Configured()) {
+    storedPath = await uploadBufferToR2(buffer, r2Key(project.owner_email, projectId, category, safeName), mimeType);
+  } else {
+    if (!localPath) {
+      const targetDir = resolve(STORAGE_DIR, projectId, category);
+      await mkdir(targetDir, { recursive: true });
+      localPath = join(targetDir, `${Date.now()}-${safeName}`);
+      await writeFile(localPath, buffer);
+    }
+    storedPath = localPath;
+  }
+  const asset = createAsset({ projectId, type: assetType(mimeType, safeName), fileName: safeName, mimeType, filePath: storedPath, localPath, fileSize: buffer.length, category, storageClass: "project_asset" });
+  // Files may arrive at the same time: read now so none of them is lost.
+  const parts = readProjectParts(getProject(projectId) ?? project);
+  const rec = (parts[part] && typeof parts[part] === "object" ? parts[part] : {}) as Record<string, unknown>;
+  const files = Array.isArray(rec.files) ? [...(rec.files as Array<Record<string, unknown>>)] : [];
+  // Replace a previous delivery of the same file name (or the same scene).
+  const dupIdx = files.findIndex((f) => f.fileName === safeName || (sceneNo !== null && sceneNumberOf(String(f.fileName ?? "")) === sceneNo));
+  if (dupIdx >= 0) dropPartAsset(files.splice(dupIdx, 1)[0].assetId, asset);
+  files.push({ assetId: asset.id, fileName: safeName, mimeType, filePath: storedPath, fileSize: buffer.length, deliveredAt: new Date().toISOString(), ...(acting ? { acting } : {}) });
+  return { asset, parts, files, storedPath };
+}
+/** Xóa bản cũ khi đã có bản thay. */
+function dropPartAsset(oldId: unknown, by: { id: string; file_path: string }) {
+  if (typeof oldId !== "string" || !oldId || oldId === by.id) return;
+  const deleted = deleteAsset(oldId);
+  // Not awaited: another file could be stored meanwhile and get lost.
+  // Same file name = same R2 key, already overwritten by the new file.
+  if (deleted?.file_path.startsWith("r2://") && deleted.file_path !== by.file_path) void deleteR2Object(deleted.file_path).catch((e) => console.warn("Old part file R2 delete failed:", e));
+  if (deleted?.local_path && basename(dirname(deleted.local_path)) === DRAWN_DIR) void rm(deleted.local_path, { force: true }).catch(() => {});
+}
+
 async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, projectId: string, url: URL) {
   if (!(await requireBridgeToken(req, res))) return;
   await mergeBridgeTablesFromPostgres().catch((error) => console.error("Bridge merge failed:", error instanceof Error ? error.message : String(error)));
@@ -9608,58 +10085,11 @@ async function handleBridgePartFiles(req: IncomingMessage, res: ServerResponse, 
       }
       if (problems.length) { sendJson(res, 422, { error: `Cảnh ${sceneNo} chưa đạt: ${problems.join(" ")} Sửa rồi nộp lại.`, problems }); return; }
     }
-    const category = `claude-${part}`;
-    let storedPath: string;
-    let localPath: string | null = null;
-    if (isR2Configured()) {
-      storedPath = await uploadBufferToR2(fileBuffer, r2Key(project.owner_email, projectId, category, safeName), mimeType);
-    } else {
-      const targetDir = resolve(STORAGE_DIR, projectId, category);
-      await mkdir(targetDir, { recursive: true });
-      localPath = join(targetDir, `${Date.now()}-${safeName}`);
-      await writeFile(localPath, fileBuffer);
-      storedPath = localPath;
-    }
-    asset = createAsset({
-      projectId,
-      type: assetType(mimeType, safeName),
-      fileName: safeName,
-      mimeType,
-      filePath: storedPath,
-      localPath,
-      fileSize: fileBuffer.length,
-      category,
-      storageClass: "project_asset",
-    });
-    // Files may arrive at the same time: re-read so none of them is lost.
-    try { parts = JSON.parse(getProject(projectId)?.parts_json || "{}") as Record<string, unknown>; } catch { /* keep the copy read above */ }
+    const stored = await storePartFile(project, part, safeName, mimeType, fileBuffer, sceneNo, acting);
+    ({ asset, parts, files } = stored);
     prev = recOf();
-    files = Array.isArray(prev.files) ? [...(prev.files as Array<Record<string, unknown>>)] : [];
-    // Replace a previous delivery of the same file name (or the same scene).
-    const dupIdx = files.findIndex((f) => f.fileName === safeName || (sceneNo !== null && sceneNumberOf(String(f.fileName ?? "")) === sceneNo));
-    if (dupIdx >= 0) {
-      const [old] = files.splice(dupIdx, 1);
-      const oldAssetId = typeof old.assetId === "string" ? old.assetId : "";
-      if (oldAssetId && oldAssetId !== asset.id) {
-        const deleted = deleteAsset(oldAssetId);
-        // Not awaited: another file could be stored meanwhile and get lost.
-        // Same file name = same R2 key, already overwritten by the new file.
-        if (deleted?.file_path.startsWith("r2://") && deleted.file_path !== storedPath) {
-          void deleteR2Object(deleted.file_path).catch((e) => console.warn("Old part file R2 delete failed:", e));
-        }
-      }
-    }
-    files.push({
-      assetId: asset.id,
-      fileName: safeName,
-      mimeType,
-      filePath: storedPath,
-      fileSize: fileBuffer.length,
-      deliveredAt: new Date().toISOString(),
-      ...(acting ? { acting } : {}),
-    });
     if (part === "thumbnail" && asset.type === "image") {
-      updateProject(projectId, { thumbnail_path: storedPath });
+      updateProject(projectId, { thumbnail_path: stored.storedPath });
     }
   }
 
@@ -12854,6 +13284,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     const pauseMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/(pause|resume)$/);
     if (req.method === "POST" && pauseMatch) {
       await (pauseMatch[2] === "pause" ? handlePauseProject : handleResumeProject)(req, res, pauseMatch[1]);
+      return;
+    }
+    const sceneTextMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/draw$/);
+    if (req.method === "GET" && sceneTextMatch) {
+      const user = requireUser(req, res), project = user && getUserProject(user.email, sceneTextMatch[1]);
+      if (!user) return;
+      const visual = project ? drawnVisuals(project.id, drawingRec(readProjectParts(project)))[Number(url.searchParams.get("scene")) - 1] : undefined;
+      if (visual === undefined) { sendJson(res, 404, { error: "Không thấy cảnh này." }); return; }
+      sendJson(res, 200, { text: sceneText(visual) });
+      return;
+    }
+    const drawMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/draw(\/photo)?$/);
+    if (req.method === "POST" && drawMatch) {
+      await (drawMatch[2] ? handleCastPhoto(req, res, drawMatch[1], url) : handleDrawProject(req, res, drawMatch[1]));
       return;
     }
     const redoPartMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/parts\/([a-z]+)\/redo$/);

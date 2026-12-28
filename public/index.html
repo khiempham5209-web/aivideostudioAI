@@ -3715,7 +3715,7 @@
       .sp-two { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(290px, 1fr); gap: 14px; align-items: start; }
       .sp-title { display: grid; align-items: center; min-height: 48px; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--line); }
       .sp-title em { font-style: normal; color: var(--muted); }
-      .sp-title.jobs, .sp-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 112px 126px 112px; column-gap: 10px; align-items: center; }
+      .sp-title.jobs, .sp-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 112px 112px 126px; column-gap: 10px; align-items: center; }
       .sp-title.jobs h3 { grid-column: 1 / 3; }
       .sp-row { min-height: 58px; padding: 9px 12px 9px 16px; cursor: pointer; }
       .sp-row ~ .sp-row { border-top: 1px solid var(--line); }
@@ -3729,11 +3729,13 @@
       .sp-st:is(.sp-todo, .sp-off, .sp-cancelled) { color: var(--muted); }
       .sp-title.jobs .sp-setup { justify-self: stretch; }
       :is(#storyProjectList, #affProjectList) .sp-title.jobs .btn { width: 100%; padding-inline: 6px; }
-      /* Xem/Nghe nằm giữa cột Setup video, ⋯ nằm giữa cột Bắt đầu; khung chỉ vừa chữ. */
+      /* Xem/Nghe nằm giữa cột Bắt đầu, ⋯ nằm giữa cột Setup video; khung chỉ vừa chữ. */
       .sp-acts { display: contents; }
       :is(#storyProjectList, #affProjectList) .sp-see { grid-column: 4; justify-self: center; width: 62px; padding-inline: 4px; }
       .sp-acts .sp-menu { grid-column: 5; justify-self: center; }
       .sp-ask { display: flex; gap: 6px; margin-top: 8px; }
+      .sp-hand h3 { margin: 0 0 8px; } .sp-hand .ck { display: flex; align-items: flex-start; gap: 9px; padding: 7px 0; cursor: pointer; } .sp-hand .ck input { width: auto; min-height: 0; flex: none; margin: 3px 0 0; padding: 0; } .sp-hand .ck > span { flex: 1; } .sp-hand .ck.off { opacity: .55; cursor: not-allowed; }
+      .sp-hand small { display: block; color: var(--muted); } .sp-hand-old { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); } .sp-hand .top-actions { margin-top: 14px; }
       .sp-paused, .sp-paused.sp-st { color: var(--muted); } .sp-bar.off i { background: var(--muted); }
       .sp-log, .sp-langs { margin-top: 14px; }
       .sp-langs .sp-row { cursor: default; }
@@ -3765,6 +3767,16 @@
       .sp-req .ln { display: flex; align-items: center; gap: 10px; padding-top: 11px; border-top: 1px solid var(--line); }
       .sp-req .ln > div { flex: 1; min-width: 0; } .sp-req .ln b { font-weight: 600; } .sp-req .ln .cut { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
       .sp-plan .sp-req { padding: 0 0 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+      .sp-draw { display: grid; gap: 10px; padding: 0 16px 14px 46px; }
+      .sp-draw > p { margin: 0; color: var(--muted); }
+      .sp-draw .draw-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .sp-draw .draw-bar b { margin-right: auto; }
+      .sp-draws { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; max-height: 470px; overflow: auto; }
+      .sp-draws > div { min-width: 0; } .sp-draws .big { padding: 0; border: 0; width: 100%; background: none; cursor: zoom-in; }
+      .sp-draws .sp-pic { width: 100%; height: auto; aspect-ratio: var(--shape, 1); } .sp-draws .cast .sp-pic:has(img) { background: #fff; } .sp-draws .cast .sp-pic img { object-fit: contain; }
+      .sp-draws b { display: block; margin: 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sp-draws small { display: block; color: var(--bl); } .sp-draws small.bad { color: var(--rd); }
+      .sp-draws .line { display: flex; gap: 4px; } .sp-draws .line .btn { flex: 1; min-width: 0; padding: 3px 4px; }
+      .sp-draw form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line-2); border-radius: 8px; } .sp-draw form label { margin: 0; } .sp-draw form small { color: var(--muted); } .sp-draw form .line { display: flex; flex-wrap: wrap; gap: 6px; }
+      small.lock { display: block; margin-top: 4px; color: var(--muted); text-align: left; }
       .sp-strip { display: flex; gap: 4px; margin-top: 6px; overflow: hidden; }
       .sp-strip .sp-pic { width: 58px; height: 33px; flex: none; }
       .sp-menu { position: relative; }
@@ -3869,7 +3881,7 @@
         .sp-row .sp-acts { grid-column: 3; grid-row: 1; display: flex; gap: 6px; }
         .sp-title.jobs { grid-template-columns: 1fr 1fr; row-gap: 6px; } .sp-title.jobs h3 { grid-column: auto; } .sp-title.jobs em { text-align: right; }
         .sp-tip { right: auto; left: 0; max-width: min(340px, 80vw); }
-        .sp-detail, .sp-clips { padding-left: 16px; }
+        .sp-detail, .sp-clips, .sp-draw { padding-left: 16px; }
         .sp-form .job-set-grid, .sp-form .join-row { grid-template-columns: 1fr 1fr; }
         .sp-foot { flex: 1 1 100%; } .sp-foot .btn { flex: 1; }
         :is(#storyProjectList, #affProjectList) :is(input, select, textarea) { font-size: 16px; }
@@ -9461,6 +9473,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if ($("#storyWorkPartsField")) $("#storyWorkPartsField").style.display = mode === "affiliate" ? "none" : "";
         if ($("#createWorkConfigFields") && !$("#createWorkConfigFields").innerHTML) {
           $("#createWorkConfigFields").innerHTML = workConfigSelectsHtml(DEFAULT_WORK_CONFIG, "data-wc-create") + `<div title="${escapeHtml(MOTION_CLIPS_TIP)}"><label class="tiny" for="createMotionClips">🎞️ Số cảnh chuyển động</label><input type="number" min="0" max="100" step="1" id="createMotionClips" placeholder="Tự tính" /></div><div style="grid-column:1/-1;">${approvalChecksHtml(DEFAULT_APPROVAL_CONFIG, "data-ap-create")}</div>`;
+          showCreateLock();
         }
         if ($("#contentDurationField")) $("#contentDurationField").style.display = mode === "affiliate" ? "none" : "block";
         // Mode affiliate bỏ hẳn 2 ô Tên dự án / Đề tài (tên lấy theo sản
@@ -13796,7 +13809,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       // Việc trong tên thông báo → dòng phần việc của dự án.
       const NOTICE_PARTS = {
         "Kịch bản": "script", "Tranh minh họa": "illustrations", "Voice": "voice", "Tạo voice": "voice", "Video": "video", "Xuất video": "video",
-        "Ghép voice + video": "video", "Ghép video final": "video", "Clip": "video", "Clip sửa lại": "video", "Khung hình": "video", "Khung hình sửa lại": "video",
+        "Ghép voice + video": "video", "Làm video": "video", "Ghép video final": "video", "Clip": "video", "Clip sửa lại": "video", "Khung hình": "video", "Khung hình sửa lại": "video",
         "Thumbnail": "thumbnail", "Tiêu đề": "title", "Hashtag + Mô tả": "tags",
       };
       /** Bấm mở thì tới đâu: { label, page } hoặc phần việc của dự án. */
@@ -14906,12 +14919,12 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       async function loadLocalMaker() {
         const box = $("#localMakerState");
         const line = (s) => `<p>${s.ok ? "✅" : "⛔"} ${escapeHtml(s.text)}</p>`;
-        const agent = `<p>Tranh vẫn do agent vẽ nên máy nào cũng dùng được các kiểu ở trên. Riêng tranh cử động phải dựng video trên máy đạt dấu ✅; máy khác dựng thì cảnh đó là tranh tĩnh.</p>`;
+        const agent = `<p>Tranh cảnh của Story: chọn agent hoặc Máy này trong Setup video. Agent vẽ thì máy nào cũng dùng được các kiểu ở trên. Riêng tranh cử động phải dựng video trên máy đạt dấu ✅; máy khác dựng thì cảnh đó là tranh tĩnh.</p>`;
         try {
           const m = await api("/api/local-maker");
           box.innerHTML = m.web
             ? line({ ok: false, text: "Đang mở bản web: không tự tạo hình, video được. Cần app cài trên máy có card NVIDIA." }) + agent
-            : `<p>Card đồ họa: <b>${escapeHtml(m.gpu)}</b></p>` + line(m.image) + line(m.acting) + agent;
+            : `<p>Card đồ họa: <b>${escapeHtml(m.gpu)}</b></p>` + line(m.image) + line(m.acting) + line(m.drawing) + agent;
         } catch { box.textContent = "Chưa kiểm tra được máy này. Đóng Cài đặt rồi mở lại để thử lại."; }
       }
       /** Ghi chú hiện khi bấm một kiểu: đổi gì, giữ gì. */
@@ -16609,7 +16622,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const sec = Number(form.querySelector(`[data-chot-duration="${pid}"]`)?.value) || 60;
         const motion = form.querySelector("[data-motion-mode]"), clips = form.querySelector("[data-motion-clips]")?.value;
         const drawer = isAgentValue(value("illustrations")) ? agentName(value("illustrations")) : "Agent";
-        const acting = motion?.value === "acting", noMotion = clips === "0", splits = form.querySelector("[data-clip-toggle]")?.value === "1", maker = form.querySelector("[data-clip-maker]")?.value;
+        const mine = value("illustrations") === "exe", acting = motion?.value === "acting", noMotion = clips === "0" || (mine && !acting), splits = form.querySelector("[data-clip-toggle]")?.value === "1", maker = form.querySelector("[data-clip-maker]")?.value;
         const cutter = maker === "me" ? "Bạn" : agentName(maker || "Muse");
         form.querySelectorAll("[data-only]").forEach((el) => { el.style.display = (el.dataset.only === "clips") === splits ? "" : "none"; });
         if (motion) motion.querySelector('[value="clip"]').textContent = `${drawer} (clip MP4)`;
@@ -16617,36 +16630,39 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (styleNote) styleNote.textContent = imageStyleNote(form.querySelector("[data-image-style-for]").value);
         const says = {
           script: () => "Lời đọc chia theo cảnh",
-          illustrations: () => `${Number(form.dataset.scenes) ? `${form.dataset.scenes} cảnh theo kịch bản` : `Khoảng ${Math.max(1, Math.round(sec / 5.5))} cảnh`}${motion && !acting && !noMotion ? ", có cảnh là clip MP4" : ", mỗi cảnh một tranh"}`,
+          illustrations: (v) => v === "exe" ? `Vẽ nhân vật, bạn duyệt, rồi vẽ ${Number(form.dataset.scenes) ? `${form.dataset.scenes} cảnh` : "từng cảnh"}` : `${Number(form.dataset.scenes) ? `${form.dataset.scenes} cảnh theo kịch bản` : `Khoảng ${Math.max(1, Math.round(sec / 5.5))} cảnh`}${motion && !acting && !noMotion ? ", có cảnh là clip MP4" : ", mỗi cảnh một tranh"}`,
           voice: () => "Bạn bấm Tạo voice khi có kịch bản",
-          video: (v) => splits ? `${cutter} làm từng clip, app tự ghép` : v === "exe" ? (aff ? "App trên máy tính ghép voice và hình" : "Tự ghép khi đủ voice và tranh") : `${agentName(v)} ghép và nộp video`,
+          video: (v) => aff ? "Làm cả video khi có voice" : v === "exe" ? "Tự ghép khi đủ voice và tranh" : `${agentName(v)} ghép và nộp video`,
           thumbnail: () => `Ảnh bìa ${thumbnailSizeFor(aspect)}`,
           metadata: () => "Tiêu đề, mô tả, hashtag",
         };
         const plan = {}, wait = [], kept = [], checking = [], skipped = [];
         const put = (who, what) => (plan[who] ||= []).push(what);
         workPartDefsForKind(kind).forEach((def) => {
-          const v = value(def.key), off = v === "off", ready = done[def.key] && (done[def.key] !== "have" || off);
-          form.querySelector(`[data-job-result="${def.key}"]`).textContent = ready ? (done[def.key] === "review" ? "Đang chờ bạn duyệt" : "✓ Đã xong, giữ nguyên") : off ? "Không làm phần này" : says[def.key](v);
+          const v = value(def.key), off = v === "off" && !(def.key === "video" && splits), ready = done[def.key] && (done[def.key] !== "have" || off);
+          if (def.key === "video" && splits) {
+            const tell = (key, text) => { form.querySelector(`[data-job-result="${key}"]`).textContent = ready ? "✓ Đã xong, giữ nguyên" : text; };
+            tell("clips", maker === "me" ? "Bạn tải từng khung hình, từng clip lên" : "Từng khung hình, rồi từng clip 7–8 giây");
+            tell("join", "Duyệt đủ clip thì tự ghép với voice");
+          } else form.querySelector(`[data-job-result="${def.key}"]`).textContent = ready ? (done[def.key] === "review" ? "Đang chờ bạn duyệt" : "✓ Đã xong, giữ nguyên") : off ? "Không làm phần này" : says[def.key](v);
           if (ready) (done[def.key] === "review" ? checking : kept).push(jobPartName(def));
           else if (off) skipped.push(jobPartName(def));
           if (ready || off) return;
           if (def.key === "video" && motion && acting && !noMotion && v === "exe") put(exeName(), "Cảnh chuyển động");
           if (def.key === "video" && splits) { put(cutter, "Khung hình và từng clip"); put(exeName(), "Ghép video"); wait.push("Khung hình", "Từng clip", "Video final"); return; }
-          put(jobWorkerName(v), jobPartName(def) + (def.key === "voice" ? " (bạn bấm Tạo voice)" : ""));
+          put(jobWorkerName(v), jobPartName(def) + (def.key === "voice" ? " (bạn bấm Tạo voice)" : aff && def.key === "video" ? " (sau khi có voice)" : ""));
           if (def.key === "illustrations" && motion && !noMotion && !acting) put(drawer, "Cảnh chuyển động");
+          if (def.key === "illustrations" && v === "exe") wait.push("Dàn nhân vật");
           if (form.querySelector(`[data-ap-key="${def.key}"]`)?.checked) wait.push(jobPartName(def));
         });
         if (motion) {
-          form.querySelector('[data-job-result="motion"]').textContent = noMotion ? "Số cảnh đang là 0, tất cả là tranh tĩnh"
+          form.querySelector('[data-job-result="motion"]').textContent = mine && !acting ? "Máy này không làm clip MP4, sẽ là tranh tĩnh" : noMotion ? "Số cảnh đang là 0, tất cả là tranh tĩnh"
             : acting ? value("video") === "exe" ? "Miệng, mắt, tay cử động theo giọng" : "Cần chọn máy này ghép video thì mới có"
             : "Clip MP4 nộp cùng tranh";
         }
         const names = Object.keys(plan);
-        const start = form.closest("[data-job-set]").querySelector("[data-wc-delegate]");
-        if (start) start.style.display = names.length ? "" : "none";
         const line = (title, list) => list.length ? `<b>${escapeHtml(title)}</b><div>${escapeHtml(list.join(", "))}</div>` : "";
-        form.querySelector("[data-job-plan]").innerHTML = `<h3>${names.length ? "Bấm Bắt đầu làm thì" : "Tình trạng dự án"}</h3>`
+        form.querySelector("[data-job-plan]").innerHTML = `<h3>${names.length ? "Khi bấm Bắt đầu" : "Tình trạng dự án"}</h3>`
           + names.map((n) => line(`${n} làm`, plan[n])).join("") + line("Dừng chờ bạn duyệt", wait) + line("Đang chờ bạn duyệt", checking)
           + line(names.length ? "Đã xong, giữ nguyên" : "Đã xong", kept) + line("Bỏ qua", skipped)
           + (names.length ? "" : line("Muốn làm lại một phần", ["Bấm Đóng, rồi bấm ⋯ ở hàng đó và chọn Làm lại"]));
@@ -16665,9 +16681,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const open = jobSettingsUi.open.has(pid);
         const defs = workPartDefsForKind(kind);
         const plain = jobPartName, finished = finishedParts(project, parts);
-        const delegate = `<button class="btn primary" type="button" data-wc-delegate="${pid}" title="Gửi việc cho agent. Phần đã xong thì giữ nguyên.">▶ Bắt đầu làm</button>`;
         const who = {};
         defs.forEach((def) => {
+          if (def.key === "video" && clipOn) { (who[mode.maker === "me" ? "Bạn" : agentName(mode.maker)] ||= []).push("Khung hình và clip"); (who[exeName()] ||= []).push("Ghép video"); return; }
           (who[jobWorkerName(cfg[def.key], finished[def.key])] ||= []).push(plain(def));
         });
         if (!aff && parts.motionClips !== 0) (who[parts.motionMode === "acting" ? exeName() : isAgentValue(cfg.illustrations) ? agentName(cfg.illustrations) : "Agent"] ||= []).push(`${parts.motionClips ? `${parts.motionClips} cảnh` : "Cảnh"} chuyển động${parts.motionMode === "acting" ? "" : " (clip MP4)"}`);
@@ -16680,7 +16696,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           ...(!aff && parts.motionClips === 0 ? ["Tất cả là tranh tĩnh"] : []),
           ...(!aff && parts.imageStyle ? [`Hình: <b>${escapeHtml((state.imageStyles || []).find((s) => s.id === parts.imageStyle)?.name || parts.imageStyle)}</b>`] : []),
           ...(clipOn ? ["Chia clip nhỏ"] : []),
-          ...(aff && !autoAssembleFromParts(parts) ? ["Không tự giao ghép"] : []),
+          ...(aff && !clipOn && !autoAssembleFromParts(parts) ? ["Có voice thì chờ bạn giao làm video"] : []),
         ].join(" · ");
         const presets = aff ? [15, 24, 30, 45, 60, 90, 120] : [30, 60, 120, 180, 300, 600, 900, 1200, 1800];
         const options = [...new Set([...presets, sec])].sort((a, b) => a - b);
@@ -16695,27 +16711,33 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           + cell("⏱ Độ dài", `<select data-chot-duration="${pid}">${options.map((v) => `<option value="${v}" ${v === sec ? "selected" : ""}>${durationLabel(v)}</option>`).join("")}</select>`);
         const clips = aff ? "" : cell("🎞️ Số cảnh chuyển động", `<input type="number" min="0" max="100" step="1" data-motion-clips="${pid}" value="${parts.motionClips ?? ""}" placeholder="Tự tính" />`, "", MOTION_CLIPS_TIP);
         const look = aff ? "" : cell("🖌️ Kiểu hình", `<select data-image-style-for="${pid}">${[{ id: "", name: "Mặc định gốc" }, ...(state.imageStyles || [])].map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === (parts.imageStyle || "") ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select>`, "", "Nét vẽ cho mọi hình của dự án này. Xem mẫu ở Cài đặt ▸ Video");
+        const always = `<label class="ck" title="Làm từng clip thì luôn chờ bạn duyệt"><input type="checkbox" checked disabled aria-label="Luôn chờ duyệt" /></label>`;
         const row = (n, label, control, approve, key, hint = "") => `<tr title="${escapeHtml(hint)}"><td class="m-hide">${n}</td><td class="l">${bare(label)}</td><td>${control}</td><td>${approve}</td><td class="l m-hide" data-job-result="${key}"></td></tr>`;
         const motionRow = (n) => row(n, "🎭 Cảnh chuyển động", `<select data-motion-mode="${pid}" aria-label="Ai làm cảnh chuyển động">${["acting", "clip"].map((v) => `<option value="${v}" ${v === (parts.motionMode || "clip") ? "selected" : ""}>${v === "acting" ? `${exeName()} (tranh cử động)` : "Agent (clip MP4)"}</option>`).join("")}</select>`, "—", "motion", MOTION_MODE_TIP);
         let n = 0;
         const work = defs.map((def) => {
           const name = SHORT_PART_LABEL[def.key] || def.label;
-          const pick = `<select data-wc-key="${def.key}" aria-label="Người làm ${escapeHtml(plain(def))}">${def.options.map(([v]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${jobWorkerName(v, finished[def.key])}</option>`).join("")}</select>`;
+          const pick = `<select data-wc-key="${def.key}" aria-label="Người làm ${escapeHtml(plain(def))}">${def.options.map(([v]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""} ${lockedPick(def.key, v) && cfg[def.key] !== v ? "disabled" : ""}>${jobWorkerName(v, finished[def.key])}</option>`).join("")}</select>${def.key === "illustrations" && drawLock() ? `<small class="lock">${escapeHtml(exeName())} đang khóa: ${escapeHtml(drawLock())}</small>` : ""}`;
           const approve = `<label class="ck" title="Làm xong phần này thì chờ bạn duyệt rồi mới làm tiếp"><input type="checkbox" data-ap-key="${def.key}" aria-label="Chờ duyệt ${escapeHtml(plain(def))}" ${approval[def.key] ? "checked" : ""} /></label>`;
-          return (def.key === "video" && !aff ? motionRow(++n) : "") + row(++n, name, pick, approve, def.key, PART_HINT[def.key] || "");
+          if (def.key === "video" && aff) {
+            const at = ++n, show = (when, html) => html.replace("<tr ", `<tr data-only="${when}" `);
+            return show("whole", row(at, name, pick, approve, "video", "Agent làm cả video với voice đã có"))
+              + show("clips", row(at, "🎞️ Khung hình và clip", `<select data-clip-maker="${pid}" aria-label="Ai làm khung hình và clip">${agentOptionsHtml(mode.maker)}<option value="me" ${mode.maker === "me" ? "selected" : ""}>Tôi tự tải file lên</option></select>`, always, "clips", "Agent làm từng khung hình, bạn duyệt, rồi làm từng clip"))
+              + show("clips", row(at, "🎬 Ghép video", `<select disabled aria-label="Người ghép video"><option>${exeName()}</option></select>`, always, "join", "Duyệt đủ clip thì app tự ghép với voice"));
+          }
+          return (def.key === "video" ? motionRow(++n) : "") + row(++n, name, pick, approve, def.key, PART_HINT[def.key] || "");
         }).join("");
         const plan = activeClipPlan(parts), only = (when, html, cls = "") => html.replace("<div ", `<div data-only="${when}" class="${cls}" `);
         const character = aff ? cell("👤 Nhân vật", `<input data-char-name="${pid}" value="${escapeHtml(cc.character)}" placeholder="Ômaichi" />`, "", "Mặt, tóc, dáng cố định theo ảnh tham chiếu; chỉ trang phục thay đổi")
           + cell("👗 Trang phục", `<input data-char-outfit="${pid}" value="${escapeHtml(cc.outfit)}" placeholder="Trống = tự chọn hợp sản phẩm" />`)
           + cell("🎞️ Cách làm video", `<select data-clip-toggle="${pid}">${[["1", "Clip nhỏ, duyệt từng clip"], ["", "Một video liền"]].map(([v, name]) => `<option value="${v}" ${(v === "1") === clipOn ? "selected" : ""}>${name}</option>`).join("")}</select>`, "", "Clip nhỏ: duyệt khung hình trước, rồi duyệt từng clip 7–8 giây, app tự ghép theo voice")
-          + only("whole", cell("🎬 Khi voice xong", `<select data-auto-assemble="${pid}">${[["1", "Tự giao agent ghép video"], ["", "Chờ tôi giao"]].map(([v, name]) => `<option value="${v}" ${(v === "1") === autoAssembleFromParts(parts) ? "selected" : ""}>${name}</option>`).join("")}</select>`, "", "Tạo voice xong thì tự giao agent ghép voice và video ngay"))
-          + only("clips", cell("🤖 Ai làm khung hình và clip", `<select data-clip-maker="${pid}">${agentOptionsHtml(mode.maker)}<option value="me" ${mode.maker === "me" ? "selected" : ""}>Tôi tự tải file lên</option></select>`))
+          + only("whole", cell("🎬 Khi voice xong", `<select data-auto-assemble="${pid}">${[["1", "Tự giao agent làm video"], ["", "Chờ tôi giao"]].map(([v, name]) => `<option value="${v}" ${(v === "1") === autoAssembleFromParts(parts) ? "selected" : ""}>${name}</option>`).join("")}</select>`, "", "Tạo voice xong thì tự giao agent đã chọn ở dòng Làm video"))
           + only("clips", cell("🔀 Chuyển cảnh", `<select data-scene-transition="${pid}" data-joined="${["final", "error"].includes(plan?.status) ? 1 : ""}" ${plan?.status === "assembling" ? "disabled" : ""}>${sceneTransitionOptions(parts.sceneTransition)}</select>`, "", SCENE_TRANSITION_TIP))
           + only("clips", cell("💡 Bối cảnh và ánh sáng dùng chung", `<input data-clip-setting="${pid}" value="${escapeHtml(mode.setting)}" placeholder="Trống = chọn một rồi giữ nguyên. VD: phòng ngủ nhỏ, đèn vàng tối, quay điện thoại dọc" />`), "wide") : "";
         const grids = `<p class="job-step">1. Định dạng video</p><div class="job-set-grid">${base}${look}${clips}${character}</div>${aff ? `<p class="tiny" style="margin:0;"><span data-chot-estimate="${pid}">${chotEstimateText(kind, aspect, sec, Number(project.sceneCount || 0))}</span>${meta}</p>` : `<p class="tiny" data-style-note aria-live="polite" style="margin:0;"></p>${open ? joinRowHtml(project, parts) : ""}`}
                 <p class="job-step">2. Quy trình thực hiện</p><table class="job-work"><colgroup><col class="m-hide" style="width:34px"><col style="width:22%"><col style="width:26%"><col style="width:90px"><col class="m-hide"></colgroup>
                 <thead><tr><th class="m-hide"></th><th class="l">Việc</th><th>Người làm</th><th>Chờ duyệt</th><th class="l m-hide">Kết quả</th></tr></thead><tbody>${work}</tbody></table>`;
-        return open ? `<section class="panel" data-job-set="${pid}"><div class="sp-title setup"><h3>${spIcon("setup")}Setup video</h3><div class="sp-foot"><button class="btn" type="button" data-job-close="${pid}">Đóng</button><button class="btn" type="button" data-wc-save="${pid}">Lưu cài đặt</button>${delegate}</div></div>
+        return open ? `<section class="panel" data-job-set="${pid}"><div class="sp-title setup"><h3>${spIcon("setup")}Setup video</h3><div class="sp-foot"><button class="btn" type="button" data-job-close="${pid}">Đóng</button><button class="btn" type="button" data-wc-save="${pid}">Lưu cài đặt</button></div></div>
               <div class="sp-form" data-job-form="${pid}" data-finished="${escapeHtml(JSON.stringify(finished))}" data-scenes="${aff ? 0 : Number(project.sceneCount || 0)}" data-wc-box="${pid}" data-ap-box="${pid}">
                 <div class="job-set" style="border:0;">${grids}</div>
                 <aside class="sp-plan">${aff ? productBoxHtml(project, parts, false) : ""}${briefFieldsHtml(project, parts, false)}<div data-job-plan aria-live="polite"></div></aside>
@@ -16918,7 +16940,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       }
       const WORK_PART_DEFS = [
         { key: "script", label: "✍️ Kịch bản", options: [["Muse", "Muse"], ["off", "Bỏ qua"]] },
-        { key: "illustrations", label: "🎨 Dàn nhân vật + tranh từng cảnh", options: [["Muse", "Muse"], ["off", "Bỏ qua"]] },
+        { key: "illustrations", label: "🎨 Dàn nhân vật + tranh từng cảnh", options: [["Muse", "Muse"], ["exe", "App trên máy tính"], ["off", "Bỏ qua"]] },
         { key: "voice", label: "🎙️ Voice", options: [["exe", "App trên máy tính"], ["off", "Bỏ qua"]] },
         { key: "video", label: "🎬 Ghép video", options: [["Muse", "Muse"], ["exe", "App trên máy tính"], ["off", "Bỏ qua"]] },
         { key: "thumbnail", label: "🖼️ Thumbnail", options: [["Muse", "Muse"], ["off", "Bỏ qua"]] },
@@ -16927,8 +16949,21 @@ const bodyHtml = chatAiBodyHtml(parts.body);
       const DEFAULT_WORK_CONFIG = { script: "Muse", illustrations: "Muse", voice: "exe", video: "exe", thumbnail: "Muse", metadata: "Muse" };
       // AFF dùng cùng cơ chế giao việc như Story, chỉ bỏ phần tranh minh
       // họa (AFF dùng ảnh/video sản phẩm thật, không vẽ tranh từng cảnh).
-      const AFF_WORK_PART_DEFS = WORK_PART_DEFS.filter((def) => def.key !== "illustrations");
-      const DEFAULT_AFF_WORK_CONFIG = { ...DEFAULT_WORK_CONFIG, illustrations: "off" };
+      // Video AFF: agent làm hình; máy chỉ ghép khi làm theo từng clip.
+      const AFF_WORK_PART_DEFS = WORK_PART_DEFS.filter((def) => def.key !== "illustrations").map((def) => def.key === "video" ? { ...def, label: "🎬 Làm video", options: [["Muse", "Muse"], ["off", "Bỏ qua"]] } : def);
+      const DEFAULT_AFF_WORK_CONFIG = { ...DEFAULT_WORK_CONFIG, illustrations: "off", video: "Muse" };
+      /** Máy đang ngồi vẽ được Tranh cảnh không: "" = được, không thì là lý do. */
+      const drawLock = () => state.drawer ? (state.drawer.ok ? "" : state.drawer.text) : "Đang kiểm tra máy này…";
+      const loadDrawer = () => api("/api/local-maker").then((m) => { state.drawer = m.web ? { ok: false, text: "Bản web không vẽ được, cần mở app trên máy tính." } : m.drawing || { ok: false, text: "Chưa kiểm tra được máy này." }; showCreateLock(); }).catch(() => {});
+      /** Form Tạo mới vẽ ra trước khi biết máy này vẽ được không: cập nhật lại khóa và lý do. */
+      function showCreateLock() {
+        const pick = document.querySelector('[data-wc-create="illustrations"]'); if (!pick) return;
+        const lock = drawLock();
+        pick.querySelector('option[value="exe"]').disabled = !!lock;
+        pick.parentElement.querySelector("small.lock")?.remove();
+        if (lock) pick.insertAdjacentHTML("afterend", `<small class="lock">${escapeHtml(exeName())} đang khóa: ${escapeHtml(lock)}</small>`);
+      }
+      const lockedPick = (key, v) => key === "illustrations" && v === "exe" && !!drawLock();
       function workPartDefsForKind(kind) { return kind === "affiliate" ? AFF_WORK_PART_DEFS : WORK_PART_DEFS; }
       function defaultWorkConfigForKind(kind) { return kind === "affiliate" ? DEFAULT_AFF_WORK_CONFIG : DEFAULT_WORK_CONFIG; }
       function workConfigFromParts(parts, kind = "content") {
@@ -16937,11 +16972,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         for (const def of WORK_PART_DEFS) {
           if (!def.options.some(([v]) => v === cfg[def.key] || (v === "Muse" && isOtherAgent(cfg[def.key])))) cfg[def.key] = defaults[def.key];
         }
-        if (kind === "affiliate") cfg.illustrations = "off";
+        if (kind === "affiliate") { cfg.illustrations = "off"; if (cfg.video === "exe") cfg.video = "Muse"; }
         return cfg;
       }
       function workConfigSelectsHtml(cfg, attr, kind = "content") {
-        return workPartDefsForKind(kind).map((def) => `<div><label>${def.label}</label><select ${attr}="${def.key}">${def.options.map(([v, l]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join("");
+        return workPartDefsForKind(kind).map((def) => `<div><label>${def.label}</label><select ${attr}="${def.key}">${def.options.map(([v, l]) => v === "Muse" ? agentOptionsHtml(cfg[def.key]) : `<option value="${v}" ${cfg[def.key] === v ? "selected" : ""} ${lockedPick(def.key, v) ? "disabled" : ""}>${l}</option>`).join("")}</select></div>`).join("");
       }
       function readWorkConfigFrom(root, attr, kind = "content") {
         const cfg = { ...defaultWorkConfigForKind(kind) };
@@ -17997,7 +18032,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         title: '<path d="M4 4h8l8 8-8 8-8-8z"/><circle cx="8.5" cy="8.5" r="1"/>', chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>', done: '<path d="M5 12l5 5 9-10"/>', doing: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', review: '<path d="M12 4l9 16H3zM12 10v4M12 17v.1"/>',
         todo: '<circle cx="12" cy="12" r="7"/>', cancel: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<g fill="currentColor" stroke="none"><circle cx="5.500" cy="12" r="1.900"/><circle cx="12" cy="12" r="1.900"/><circle cx="18.500" cy="12" r="1.900"/></g>', down: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', redo: '<path d="M19 12a7 7 0 11-2-5M19 4v4h-4"/>', list: '<path d="M5 7h14M5 12h14M5 17h9"/>',
       };
-      SP_ICONS.error = SP_ICONS.review; SP_ICONS.cancelled = SP_ICONS.cancel; SP_ICONS.off = '<path d="M7 12h10"/>'; SP_ICONS.paused = '<path d="M9 6v12M15 6v12"/>';
+      SP_ICONS.error = SP_ICONS.review; SP_ICONS.cancelled = SP_ICONS.cancel; SP_ICONS.off = '<path d="M7 12h10"/>'; SP_ICONS.paused = '<path d="M9 6v12M15 6v12"/>'; SP_ICONS.play = '<path d="M8 5l11 7-11 7z"/>'; SP_ICONS.handover = '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>';
       const spIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${SP_ICONS[name] || SP_ICONS.todo}</svg>`;
       const SP_ROWS = [["script", "Kịch bản"], ["illustrations", "Tranh cảnh"], ["voice", "Voice"], ["video", "Video"], ["thumbnail", "Thumbnail"], ["title", "Tiêu đề và mô tả"]];
       const SP_STATUS = { done: "Xong", doing: "Đang làm", review: "Chờ duyệt", todo: "Chưa làm", error: "Lỗi", cancelled: "Đã hủy", off: "Bỏ qua", paused: "Tạm dừng" };
@@ -18075,7 +18110,9 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           if (open) return join(`${done}/${total} ${name} đã duyệt`, reviewing ? `${reviewing} chờ bạn duyệt` : "", doing ? (row.worker === "me" ? `${doing} chờ bạn tải lên` : `${who} đang làm ${doing}`) : "");
           return { ready: "Đủ clip đã duyệt, app trên máy tính sẽ tự ghép", assembling: "Đang ghép video final", final: `Đã ghép ${total} clip với voice` }[plan.status] || row.part.note || "Ghép video bị lỗi";
         }
+        if (waitsScript(row, parts)) return "Có kịch bản là máy tự vẽ dàn nhân vật";
         if (row.status === "error") return row.part.note || "Chưa rõ lý do, bấm Làm lại để thử lại";
+        if (row.key === "illustrations" && castWaits(parts)) return parts.illustrations.note || "Dàn nhân vật chờ bạn duyệt";
         if (row.status === "review") return `${who} nộp${at ? ` lúc ${at}` : ""}`;
         if (row.status === "doing") return view.progressBits.join(" · ") || (project.partOrders?.[row.key] && !project.partOrders[row.key].pickedAt ? `Đã giao, chờ ${who} nhận` : `${who} đang làm`);
         if (row.status === "paused") return [Number.isFinite(view.pct) ? `${view.pct}%` : "", view.part.totalCount ? `${view.part.doneCount ?? 0}/${view.part.totalCount}` : "", `${who}, đang tạm dừng`].filter(Boolean).join(" · ");
@@ -18093,6 +18130,108 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (row.key === "thumbnail") return join(thumbnailSizeFor(projectAspect(project)), who, at);
         return join(who, at);
       }
+      // ===== Tranh cảnh do máy này vẽ: dàn nhân vật chờ duyệt, từng tranh có Vẽ lại (chủ chốt 2026-12-27) =====
+      const drawsHere = (r) => r.key === "illustrations" && r.worker === "exe";
+      /** Mỗi phần việc tự dừng, tự chạy, tự đổi người; không kéo phần khác theo (chủ chốt 2026-12-28). */
+      function rowRuns(row) {
+        const byHand = row.clips?.open && row.worker === "me", voice = row.key === "voice", whole = row.key === "video" && !row.clips, off = row.worker === "off";
+        const does = isAgentValue(row.worker) || drawsHere(row), idle = ["error", "cancelled", "todo"].includes(row.status);
+        return {
+          pause: row.status !== "paused" && !byHand && (row.status === "doing" || !!row.clips?.running),
+          go: row.status === "paused" ? "Tiếp tục phần này" : idle && does && !voice && row.key !== "video" ? (row.status === "todo" ? "Bắt đầu phần này" : "Tiếp tục phần này") : "",
+          hand: !voice && !off && (row.status === "paused" || (["error", "cancelled"].includes(row.status) && (!row.clips || row.clips.plan))),
+        };
+      }
+      const rowParts = (key) => (key === "title" ? ["title", "tags"] : [key]);
+      /** Hộp Giao lại: chọn người làm nốt việc đang dở. */
+      function askHandover(row, info) {
+        const { project, parts, kind } = info, who = isAgentValue(row.part.provider) && !row.clips ? row.part.provider : row.worker, draw = row.key === "illustrations";
+        const people = enabledAgents().filter((a) => a.value !== who).map((a) => ({ value: a.value, name: a.name }));
+        const machine = who !== "exe" && (draw || (row.key === "video" && kind !== "affiliate"));
+        if (machine) people.push({ value: "exe", name: exeName(), why: draw ? (state.drawer?.ok ? "" : state.drawer?.text || "Chưa kiểm tra được máy này.") : state.webRenderDisabled ? "Mở app trên máy tính để ghép." : "" });
+        if (row.clips && who !== "me") people.push({ value: "me", name: "Tôi tự tải file lên" });
+        const have = draw ? new Set((parts.illustrations?.files || []).map((f) => /^(?:canh|nhip|scene)[-_ ]?0*(\d+)/i.exec(f.fileName || "")?.[1]).filter(Boolean)).size : 0, free = people.filter((p) => !p.why);
+        const box = document.createElement("dialog"); box.className = "ask-box sp-hand";
+        box.innerHTML = `<h3>Giao lại ${escapeHtml(row.name.toLowerCase())}</h3>
+          <p>${escapeHtml(spWho(row))} dừng hẳn phần này. Người mới làm nốt chỗ còn thiếu, các phần khác không đổi.</p>
+          ${people.map((p) => `<label class="ck${p.why ? " off" : ""}"><input type="radio" name="hand" value="${escapeHtml(p.value)}" ${p.why ? "disabled" : ""} ${free.length && p === free[0] ? "checked" : ""} /><span>${escapeHtml(p.name)}${p.why ? `<small>${escapeHtml(p.why)}</small>` : ""}</span></label>`).join("")}
+          ${free.length ? "" : `<p class="tiny">Chưa có ai khác làm được phần này. Thêm hoặc bật agent ở Cài đặt.</p>`}
+          ${have && free.length ? `<div class="sp-hand-old"><b>${have} tranh đã có</b><label class="ck"><input type="radio" name="old" value="" checked /><span>Giữ lại, chỉ vẽ tranh còn thiếu<small>Mặt nhân vật có thể hơi khác giữa hai người vẽ</small></span></label><label class="ck"><input type="radio" name="old" value="1" /><span>Vẽ mới hết cho đồng nhất<small>Tranh cũ được thay dần</small></span></label></div>` : ""}
+          <div class="top-actions"><button class="btn" type="button" data-ask="no">Đóng</button><button class="btn primary" type="button" data-ask="yes" ${free.length ? "" : "disabled"}>Giao lại</button></div>`;
+        document.body.append(box); box.showModal();
+        return new Promise((done) => {
+          let answer = null;
+          box.addEventListener("close", () => { box.remove(); done(answer); });
+          box.querySelector('[data-ask="no"]').addEventListener("click", () => box.close());
+          box.querySelector('[data-ask="yes"]').addEventListener("click", () => { answer = { worker: box.querySelector('[name="hand"]:checked').value, redraw: box.querySelector('[name="old"]:checked')?.value === "1" }; box.close(); });
+        });
+      }
+      const drawnHere = (parts) => parts.illustrations?.provider === "exe" && !!parts.illustrations.cast;
+      const waitsScript = (row, parts) => row.key === "illustrations" && row.status === "doing" && parts.illustrations?.provider === "exe" && !parts.illustrations.cast && !["done", undefined].includes(parts.script?.status);
+      const castWaits = (parts) => drawnHere(parts) && parts.illustrations.status === "review" && parts.illustrations.cast.status === "review";
+      const drawUi = { show: {}, edit: {}, text: {} };
+      function drawPanelHtml(info, row) {
+        const { project, parts } = info, pid = project.id, rec = parts.illustrations || {};
+        if (row.key !== "illustrations" || !drawnHere(parts) || row.status === "off") return "";
+        const cast = rec.cast, waits = castWaits(parts), show = drawUi.show[pid] ?? (cast.status === "ok" ? "" : "cast"), edit = drawUi.edit[pid], held = row.status === "paused";
+        const act = (attr, text, cls = "", tip = "") => `<button class="btn ${cls}" type="button" data-draw-act="${attr}" data-project="${pid}" title="${tip}">${text}</button>`;
+        const files = (rec.files || []).filter(isImageFile).map((f) => ({ ...f, n: Number(/^canh-0*(\d+)/i.exec(f.fileName || "")?.[1]) || 0 })).filter((f) => f.n).sort((a, b) => a.n - b.n);
+        const bar = `<div class="draw-bar"><b>${show === "cast" ? `Dàn nhân vật (${cast.people.length})` : show === "scenes" ? `${files.length} tranh` : ""}</b>${act("show:cast", show === "cast" ? "Ẩn nhân vật" : "Nhân vật")}${files.length ? act("show:scenes", show === "scenes" ? "Ẩn tranh" : "Xem và vẽ lại tranh") : ""}${show === "scenes" && !held && cast.status === "ok" ? act("all", "Vẽ lại tất cả") : ""}${show === "cast" && !held ? act("edit:new", "+ Thêm người") : ""}</div>`;
+        const pic = (f, tag) => `<button class="big" type="button" data-draw-act="zoom:${tag}" data-project="${pid}" title="Xem lớn" aria-label="Xem lớn">${spPic(f, "illustrations")}</button>`;
+        let help = "", cards = "", form = "";
+        if (show === "cast") {
+          help = held ? "Đang tạm dừng. Bấm Tiếp tục rồi sửa." : waits ? `${cast.people.length ? "Mọi cảnh sẽ vẽ theo đúng các ảnh này. Ưng rồi thì bấm Duyệt nhân vật ở trên." : "Kịch bản không ghi sẵn nhân vật. Thêm người để giữ đúng mặt ở mọi cảnh, hoặc duyệt để vẽ luôn."}${files.length ? ` ${files.length} tranh đã có giữ nguyên, muốn đổi theo thì bấm Vẽ lại ở từng tranh.` : ""}` : cast.status === "ok" ? "Sửa người nào thì người đó chờ duyệt lại. Tranh đã vẽ không tự đổi." : "Máy đang vẽ, xong sẽ chờ bạn duyệt.";
+          cards = cast.people.map((p) => `<div class="cast">${p.filePath ? pic(p, `cast.${p.id}`) : spPic(null, "illustrations")}<b title="${escapeHtml(p.look)}">${escapeHtml(p.name)}</b>${p.state === "draw" ? "<small>Đang chờ vẽ</small>" : p.why ? `<small class="bad">${escapeHtml(p.why)}</small>` : ""}${held ? "" : `<div class="line">${p.state === "draw" ? "" : act(`person:${p.id}`, "Vẽ lại", "", "Vẽ bản khác theo lời tả cũ")}${act(`edit:${p.id}`, "Sửa", "", "Sửa lời tả, hoặc dùng ảnh có sẵn")}</div>`}</div>`).join("");
+        } else if (show === "scenes") {
+          const again = new Set((rec.redo || []).map((x) => x.n));
+          const doubts = Object.entries(rec.doubts || {}).filter(([n, why]) => why && !again.has(Number(n)));
+          files.sort((a, b) => Number(!!rec.doubts?.[b.n]) - Number(!!rec.doubts?.[a.n]) || a.n - b.n);
+          help = doubts.length && !again.size ? `${doubts.length} cảnh nên xem lại, đã xếp lên đầu: máy đếm thấy sai số người. Bấm Vẽ lại, hoặc sửa mô tả cho rõ ai ngồi, ai đứng.` : again.size ? `${again.size} cảnh đang chờ vẽ lại. Tranh cũ giữ tới khi có tranh mới.` : "Cảnh nào chưa ưng thì bấm Vẽ lại, có thể sửa luôn mô tả cảnh.";
+          cards = files.map((f) => `<div>${pic(f, `scene.${f.n}`)}<b>Cảnh ${f.n}</b>${rec.doubts?.[f.n] && !again.has(f.n) ? `<small class="bad">${escapeHtml(rec.doubts[f.n])}</small>` : ""}${again.has(f.n) ? "<small>Đang chờ vẽ lại</small>" : held ? "" : `<div class="line">${act(`edit:${f.n}`, "Vẽ lại")}</div>`}</div>`).join("");
+        }
+        if (edit && show && !held) {
+          const person = cast.people.find((p) => p.id === edit), key = `${pid}|${edit}`, area = (label, value, hint) => `<label for="draw-text">${label}</label><textarea id="draw-text" rows="${Number(edit) ? 6 : 3}" maxlength="3000" data-draw-text="${key}" placeholder="${hint}">${escapeHtml(drawUi.text[key] ?? value)}</textarea>`;
+          if (show === "cast" && person) form = `${area(`Lời tả của ${escapeHtml(person.name)}`, person.look, "Tuổi, mặt, tóc, dáng, quần áo")}<div class="line">${act(`person:${edit}`, "Vẽ theo lời này", "primary")}${act(`photo:${edit}`, "Dùng ảnh có sẵn", "", "Lấy ảnh trong máy làm ảnh mẫu, ví dụ ảnh nhân vật của tập trước")}${act(`remove:${edit}`, "Bỏ người này", "notif-del")}${act("edit:", "Đóng")}</div>`;
+          else if (show === "cast" && edit === "new") form = `<label for="draw-name">Tên nhân vật, đúng như trong kịch bản</label><input id="draw-name" maxlength="60" data-draw-text="${pid}|name" value="${escapeHtml(drawUi.text[`${pid}|name`] || "")}" />${area("Lời tả", "", "Tuổi, mặt, tóc, dáng, quần áo")}<div class="line">${act("add", "Thêm và vẽ", "primary")}${act("edit:", "Đóng")}</div>`;
+          else if (show === "scenes" && Number(edit)) form = `${area(`Mô tả cảnh ${edit}: sửa thẳng vào đây, máy vẽ đúng theo đó`, "", "Ai ở đâu, đang làm gì, nét mặt")}<small>Giữ nguyên = vẽ một bản khác. Gọi nhân vật bằng đúng tên để giữ mặt. Chữ cần hiện ghi trong “ngoặc kép”.</small><div class="line">${act(`redo:${edit}`, `Vẽ lại cảnh ${edit}`, "primary")}${act("edit:", "Đóng")}</div>`;
+          form = form && `<form>${form}</form>`;
+        }
+        return `<div class="sp-draw" style="--shape:${projectAspect(project).replace(":", "/")};">${bar}${help ? `<p>${escapeHtml(help)}</p>` : ""}${form}${cards ? `<div class="sp-draws" ${show === "cast" ? 'style="--shape:1;"' : ""}>${cards}</div>` : ""}</div>`;
+      }
+      function bindDrawPanel(box, kind) {
+        const paint = () => paintProductionList(kind);
+        box.querySelectorAll(".sp-draw form").forEach((f) => f.addEventListener("submit", (e) => e.preventDefault()));
+        box.querySelectorAll("[data-draw-text]").forEach((el) => el.addEventListener("input", () => { drawUi.text[el.dataset.drawText] = el.value; }));
+        box.querySelectorAll("[data-draw-act]").forEach((btn) => btn.addEventListener("click", async () => {
+          const pid = btn.dataset.project, [name, arg = ""] = btn.dataset.drawAct.split(":"), text = (key) => (drawUi.text[`${pid}|${key}`] || "").trim();
+          const project = (productionUi[kind].projects || []).find((p) => p.id === pid), rec = parseProjectParts(project).illustrations || {};
+          if (name === "show") { const now = drawUi.show[pid] ?? (rec.cast.status === "ok" ? "" : "cast"); drawUi.show[pid] = now === arg ? "" : arg; delete drawUi.edit[pid]; paint(); return; }
+          if (name === "edit") { if (Number(arg)) { try { drawUi.text[`${pid}|${arg}`] ??= (await api(`/api/projects/${pid}/draw?scene=${arg}`)).text; } catch (err) { showError(err); return; } } if (arg) drawUi.edit[pid] = arg; else { delete drawUi.text[`${pid}|${drawUi.edit[pid]}`]; delete drawUi.edit[pid]; } paint(); $("#draw-name, #draw-text")?.focus(); return; }
+          if (name === "zoom") { const [what, id] = arg.split("."); const f = what === "cast" ? rec.cast.people.find((p) => p.id === id) : (rec.files || []).find((x) => Number(/^canh-0*(\d+)/i.exec(x.fileName || "")?.[1]) === Number(id)); if (f) openPartPreviewModal("illustrations", {}, [f], pid); return; }
+          let body;
+          if (name === "photo") {
+            const pick = Object.assign(document.createElement("input"), { type: "file", accept: "image/png,image/jpeg,image/webp" });
+            pick.addEventListener("change", async () => {
+              const file = pick.files[0]; if (!file) return;
+              try { await api(`/api/projects/${pid}/draw/photo?person=${arg}`, { method: "POST", headers: { "Content-Type": file.type }, body: file }); delete drawUi.edit[pid]; toast("Đã dùng ảnh này làm ảnh mẫu."); await loadProductionProjects(); } catch (err) { showError(err); }
+            });
+            pick.click(); return;
+          }
+          if (name === "all") { if (!confirm(`Vẽ lại tất cả ${project.sceneCount} cảnh? Mất khoảng ${Math.max(1, Math.round(project.sceneCount * 20 / 60))} phút. Tranh cũ được thay dần.`)) return; body = { action: "redo", all: true }; }
+          else if (name === "redo") body = { action: "redo", scenes: [Number(arg)], text: text(arg) };
+          else if (name === "person") body = { action: "person", id: arg, ...(drawUi.edit[pid] === arg && text(arg) ? { look: text(arg) } : {}) };
+          else if (name === "remove") { if (!confirm("Bỏ nhân vật này? Các cảnh sẽ vẽ người đó theo lời tả, không theo ảnh mẫu.")) return; body = { action: "remove", id: arg }; }
+          else if (name === "add") body = { action: "add", name: text("name"), look: text("new") };
+          btn.disabled = true;
+          try {
+            const d = await api(`/api/projects/${pid}/draw`, { method: "POST", body: JSON.stringify(body) });
+            for (const key of Object.keys(drawUi.text)) if (key.startsWith(`${pid}|`)) delete drawUi.text[key];
+            delete drawUi.edit[pid];
+            toast(name === "remove" ? "Đã bỏ nhân vật." : d.waits ? "Đã ghi nhận. Máy đang bận việc khác, xong sẽ vẽ." : "Máy đang vẽ.");
+            await loadProductionProjects();
+          } catch (err) { btn.disabled = false; showError(err); }
+        }));
+      }
       function storyRowHtml(row, info) {
         const { project, parts } = info, pid = project.id;
         const views = row.keys.map((key) => partRowView(info.kind, project, parts, { key, label: row.name }));
@@ -18103,7 +18242,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           : row.key === "voice" && row.status !== "doing" ? `<button class="btn sp-see" type="button" data-open-voice="${pid}" title="Tạo voice">Tạo</button>` : "";
         const item = (attr, icon, text, tag = "button") => `<${tag} ${tag === "button" ? 'type="button"' : ""} ${attr}>${spIcon(icon)}${text}</${tag}>`;
         const names = title ? { title: "tiêu đề", tags: "mô tả, hashtag" } : {};
+        const run = rowRuns(row), partBtn = (name) => `data-row-${name}="${row.key}" data-project="${pid}"`;
         const menu = [
+          run.pause ? item(partBtn("pause"), "paused", "Tạm dừng phần này") : "",
+          run.go ? item(partBtn("go"), "play", run.go) : "",
+          run.hand ? item(partBtn("hand"), "handover", "Giao lại cho người khác") : "",
           file && !many ? item(`href="${fileDownloadUrl(file.filePath || "", file.fileName || "file")}"`, "down", "Tải xuống", "a") : "",
           many ? item(`data-part-toggle="${row.key}"`, "list", `Xem và tải từng file (${view.files.length})`) : "",
           row.key === "video" && view.canEdit ? item(`data-story-edit="${pid}"`, "script", "Sửa ở màn Edit") : "",
@@ -18112,15 +18255,17 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           ...row.keys.map((key) => item(data("cancel", key), "cancel", `Hủy ${names[key] || "phần này"}`)),
         ].join("");
         const also = row.waiting.slice(1).join(",");
-        const review = row.waiting.length ? `<button class="btn primary" type="button" ${data("approve", row.waiting[0])} data-also="${also}">Duyệt</button><button class="btn notif-del" type="button" ${data("reject", row.waiting[0])} data-also="${also}">Từ chối</button>` : "";
+        // Việc khác đang chạy thì nút trên cùng là Tạm dừng, nên phần chưa làm hoặc bị lỗi cần nút riêng ở dòng này.
+        const drawNow = run.go && ["todo", "error"].includes(row.status) && Object.values(parts).some((p) => p?.status === "doing") ? `<button class="btn primary" type="button" ${partBtn("go")} title="Phần khác vẫn chạy bình thường">▶ ${row.status === "error" ? "Tiếp tục" : drawsHere(row) ? "Bắt đầu vẽ" : "Bắt đầu"}</button>` : "";
+        const review = row.waiting.length && row.key === "illustrations" && drawnHere(parts) ? `<button class="btn primary" type="button" ${data("approve", "illustrations")} ${castWaits(parts) && parts.illustrations.cast.people.some((p) => p.state === "draw") ? "disabled" : ""}>${castWaits(parts) ? "Duyệt nhân vật" : "Duyệt"}</button>` : row.waiting.length ? `<button class="btn primary" type="button" ${data("approve", row.waiting[0])} data-also="${also}">Duyệt</button><button class="btn notif-del" type="button" ${data("reject", row.waiting[0])} data-also="${also}">Từ chối</button>` : "";
         const pct = ["doing", "paused"].includes(row.status) && Number.isFinite(view.pct) ? view.pct : null;
         const pics = row.key === "illustrations" ? view.files.filter(isImageFile).slice(0, 5) : [];
         const detail = views.map((v, i) => v.detailHtml ? `${title ? `<h4>${i ? "Mô tả và hashtag" : "Tiêu đề"}</h4>` : ""}${v.detailHtml}` : "").join("");
         return `<div class="sp-row" data-part-row="${row.key}" ${title ? 'data-part-alias="tags"' : ""}>${spIcon(row.key)}
-            <div><b>${row.name}</b><p>${escapeHtml(storyRowNote(row, info, view))}</p>${pct == null ? "" : `<span class="sp-bar${row.status === "paused" ? " off" : ""}"><i style="width:${pct}%"></i></span>`}${pics.length ? `<div class="sp-strip">${pics.map((f) => spPic(f)).join("")}</div>` : ""}${review ? `<div class="sp-ask">${review}</div>` : ""}</div>
-            <span class="sp-st sp-${row.status}">${spIcon(row.status)}${SP_STATUS[row.status]}${pct == null ? "" : ` ${pct}%`}</span>
+            <div><b>${row.name}</b><p>${escapeHtml(storyRowNote(row, info, view))}</p>${pct == null ? "" : `<span class="sp-bar${row.status === "paused" ? " off" : ""}"><i style="width:${pct}%"></i></span>`}${pics.length ? `<div class="sp-strip">${pics.map((f) => spPic(f)).join("")}</div>` : ""}${review || drawNow ? `<div class="sp-ask">${review || drawNow}</div>` : ""}</div>
+            <span class="sp-st sp-${row.status}">${spIcon(row.status)}${waitsScript(row, parts) ? "Chờ kịch bản" : SP_STATUS[row.status]}${pct == null ? "" : ` ${pct}%`}</span>
             <div class="sp-acts">${see}<details class="sp-menu"><summary class="btn icon" aria-label="Thao tác khác của ${row.name}" title="Thao tác khác">${spIcon("more")}</summary><div>${menu}</div></details></div>
-          </div><div class="sp-detail" data-part-detail="${row.key}" style="display:none;">${detail || '<p class="tiny">Chưa có nội dung.</p>'}</div>${row.clips && row.status !== "off" ? clipPanelHtml(info, row) : ""}`;
+          </div><div class="sp-detail" data-part-detail="${row.key}" style="display:none;">${detail || '<p class="tiny">Chưa có nội dung.</p>'}</div>${row.clips && row.status !== "off" ? clipPanelHtml(info, row) : ""}${drawPanelHtml(info, row)}`;
       }
       /** Dòng trên cùng: dự án đang ở đâu, việc tiếp theo là gì, đúng một nút chính. */
       function storyNextHtml(info, rows, status, open) {
@@ -18130,11 +18275,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         let icon = status, title, text, button = "", pct = null;
         if (status === "error") {
           const r = first("error");
-          title = `${r.name} bị lỗi`; text = r.part.note || "Bấm nút bên cạnh để làm lại phần này.";
-          button = r.key === "voice" ? voice(true) : r.clips?.plan ? btn(`data-clip-plan="${r.clips.open ? "resend" : "assemble"}" data-project="${pid}"`, r.clips.open ? "Giao lại phần chưa nộp" : "Ghép lại video") : btn(`data-part-redo="${r.keys.find((k) => parts[k]?.status === "error") || r.key}" data-project="${pid}"`, r.key === "video" ? "Ghép lại video" : `Làm lại ${r.name.toLowerCase()}`);
+          title = `${r.name} bị lỗi`; text = r.part.note || (rowRuns(r).go ? "Bấm nút bên cạnh để làm nốt phần này." : "Bấm nút bên cạnh để làm lại phần này."); if (rowRuns(r).hand) text += " Muốn đổi người thì bấm dấu ⋯ rồi Giao lại.";
+          button = r.key === "voice" ? voice(true) : rowRuns(r).go ? btn(`data-row-go="${r.key}" data-project="${pid}"`, drawsHere(r) ? "Vẽ tiếp" : "Tiếp tục") : r.clips?.plan ? btn(`data-clip-plan="${r.clips.open ? "resend" : "assemble"}" data-project="${pid}"`, r.clips.open ? "Giao lại phần chưa nộp" : "Ghép lại video") : btn(`data-part-redo="${r.keys.find((k) => parts[k]?.status === "error") || r.key}" data-project="${pid}"`, r.key === "video" ? "Ghép lại video" : `Làm lại ${r.name.toLowerCase()}`);
         } else if (status === "review") {
           const r = first("review"), more = rows.filter((x) => x.status === "review").length - 1;
-          title = `${r.name} đang chờ bạn duyệt`; text = more ? `Còn ${more} phần nữa cũng đang chờ duyệt.` : "Xem xong bấm Duyệt, hoặc Từ chối và ghi chỗ cần sửa.";
+          title = `${r.key === "illustrations" && castWaits(parts) ? "Dàn nhân vật" : r.name} đang chờ bạn duyệt`; text = r.key === "illustrations" && castWaits(parts) ? "Duyệt xong máy vẽ từng cảnh theo đúng các nhân vật này." : r.key === "illustrations" && drawnHere(parts) ? "Xem tranh, cảnh nào chưa ưng thì bấm Vẽ lại, xong bấm Duyệt." : more ? `Còn ${more} phần nữa cũng đang chờ duyệt.` : "Xem xong bấm Duyệt, hoặc Từ chối và ghi chỗ cần sửa.";
           if (r.clips?.plan && r.clips.open) {
             const { name, waits, total, slot } = r.clips;
             title = `${name[0].toUpperCase()}${name.slice(1)} ${waits.join(", ")} đang chờ bạn duyệt`;
@@ -18148,6 +18293,13 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           title = queued ? `Đã giao, chờ ${spWho(r)} nhận việc` : `${spWho(r)} đang làm ${r.name.toLowerCase()}${pct == null ? "" : `, ${pct}%`}`;
           text = needVoice ? "Trong lúc chờ, bạn có thể tạo voice." : `${queued ? "" : `${storyRowNote(r, info, view)}. `}Bạn chưa cần làm gì.`;
           icon = "doing"; if (needVoice) button = voice(true);
+          // Agent báo dở rồi im: đừng nói "chưa cần làm gì".
+          const quiet = isAgentValue(r.worker) || isAgentValue(r.part.provider) ? Math.floor((Date.now() - Date.parse(order?.pickedAt > r.part.updatedAt ? order.pickedAt : r.part.updatedAt || order?.at || "")) / 3_600_000) : 0;
+          if (quiet >= 2 && !r.clips) {
+            icon = "review"; title = `${spWho(r)} im lặng ${quiet >= 48 ? `${Math.floor(quiet / 24)} ngày` : `${quiet} giờ`} ở phần ${r.name.toLowerCase()}`;
+            text = `${view.part.progressNote ? `Lần cuối báo: ${view.part.progressNote}. ` : ""}Có thể đang kẹt hoặc hết lượt. Mở Chat xem, hoặc tạm dừng phần này rồi giao lại.`;
+            if (!button) button = btn(`data-chat-project="${pid}" data-agent="${escapeHtml(isAgentValue(r.part.provider) ? r.part.provider : r.worker)}"`, "Mở Chat");
+          }
           else if (r.clips?.open && r.worker === "me") { title = `Chờ bạn tải ${r.clips.name} ${r.clips.doings.join(", ")} lên`; text = "Bấm từng clip ở dòng Video rồi bấm Tải file lên ở khung bên phải."; button = btn(`data-clip-pick="${pid}" data-n="${r.clips.doings[0]}"`, "Tải file lên"); }
         } else if (first("paused")) {
           const r = first("paused"), view = partRowView(info.kind, project, parts, { key: r.key, label: r.name }), n = r.key === "illustrations" ? view.files.filter(isImageFile).length : 0;
@@ -18156,7 +18308,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           text = n ? `${n} tranh đã có vẫn giữ nguyên. Bấm Tiếp tục để làm nốt${project.sceneCount > n ? ` ${project.sceneCount - n} tranh` : ""}.` : "Phần đã làm vẫn giữ nguyên. Bấm Tiếp tục để làm nốt.";
           icon = "paused";
         } else if (status === "todo") {
-          title = "Dự án chưa bắt đầu"; text = open ? "Chọn định dạng và người làm ở bảng dưới, rồi bấm Bắt đầu làm ở góc trên bảng." : "Bấm Bắt đầu để làm theo Setup video đang lưu, hoặc mở Setup video để đổi.";
+          title = "Dự án chưa bắt đầu"; text = open ? "Chọn định dạng và người làm ở bảng dưới, bấm Lưu cài đặt, rồi bấm Bắt đầu." : "Bấm Bắt đầu để làm theo Setup video đang lưu, hoặc mở Setup video để đổi.";
           button = needVoice ? voice(false) : "";
         } else if (row("video").status === "done") {
           const missing = rows.filter((r) => ["todo", "cancelled"].includes(r.status)).map((r) => r.name.toLowerCase());
@@ -18232,23 +18384,24 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           lines.push({ ...r, parts: r.part ? [r.part] : [], clips: r.clip ? [r.clip] : [] });
         }
         const text = (r) => {
-          const p = r.slot && r.clips.length ? `${r.slot === "frame" ? "khung hình" : "clip"} ${r.clips.join(", ")}` : names(r.parts), w = whoName(r.who), pics = r.part === "illustrations";
+          const p = r.slot && r.clips.length ? `${r.slot === "frame" ? "khung hình" : "clip"} ${r.clips.join(", ")}` : r.cast ? "dàn nhân vật" : names(r.parts), w = whoName(r.who), pics = r.part === "illustrations" && !r.cast;
           if (r.slot && r.ev === "start") return r.for === "owner" ? "App chia clip, chờ bạn tải khung hình lên" : `App chia clip, giao ${whoName(r.for)} làm khung hình`;
           if (r.who === "owner" && r.ev === "submit") return `Bạn tải lên ${p}`;
           if (r.who === "exe" && r.ev === "submit" && r.part === "video") return `${w} ghép xong video final, chờ bạn duyệt`;
           switch (r.ev) {
-            case "start": return r.who === "exe" ? (r.part === "voice" ? `${w} bắt đầu đọc voice` : `${w} bắt đầu ghép video`) : `Bạn bấm Bắt đầu, giao ${whoName(r.for)} làm ${p}`;
+            case "start": return r.who === "exe" ? (r.part === "voice" ? `${w} bắt đầu đọc voice` : r.part === "illustrations" ? `${w} bắt đầu vẽ ${p}` : `${w} bắt đầu ghép video`) : info.kind === "affiliate" && r.parts.join() === "video" ? `Có voice, giao ${whoName(r.for)} làm video` : `Bạn bấm Bắt đầu, giao ${whoName(r.for)} làm ${p}`;
             case "pick": return `${w} nhận việc`;
             case "deliver": return `${w} nộp ${r.n} tranh${r.have > r.n ? `, được ${r.have}` : ""}${project.sceneCount ? ` trên ${project.sceneCount}` : ""}`;
             case "submit": return `${w} nộp ${pics && r.have ? `đủ ${r.have} tranh` : p}, chờ bạn duyệt`;
-            case "done": return r.who === "exe" ? (r.part === "voice" ? "Tạo xong voice" : "Ghép xong video") : `${w} nộp ${pics && r.have ? `đủ ${r.have} tranh` : p}`;
+            case "done": return r.who === "exe" && r.part !== "illustrations" ? (r.part === "voice" ? "Tạo xong voice" : "Ghép xong video") : `${w} nộp ${pics && r.have ? `đủ ${r.have} tranh` : p}`;
             case "approve": return `Bạn duyệt ${p}`;
             case "reject": return `Bạn từ chối ${p}${r.note ? `: ${r.note}` : ""}`;
-            case "redo": return `Bạn giao làm lại ${p}`;
+            case "redo": return r.n ? `Bạn giao vẽ lại ${r.n} tranh` : `Bạn giao làm lại ${p}`;
             case "error": return `${w} làm ${p} bị lỗi${r.note ? `: ${r.note}` : ""}`;
             case "cancel": return `Bạn hủy ${p}`;
             case "pause": return `Bạn bấm Tạm dừng, đang dở ${p}`;
-            case "resume": return "Bạn bấm Tiếp tục";
+            case "resume": return `Bạn bấm Tiếp tục ${p}`;
+            case "handover": return `Bạn giao lại ${p} cho ${whoName(r.for)}`;
             case "reset": return `Bạn đặt lại ${p}`;
             case "posted": return "Bạn đánh dấu đã đăng";
             default: return "";
@@ -18256,11 +18409,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         };
         // Dòng đang chạy: mỗi người làm một dòng, giờ tính từ lần cuối nhận việc hoặc nộp bài.
         const running = {};
-        for (const r of rows.filter((x) => (x.status === "doing" || x.clips?.running) && !(x.clips?.open && x.worker === "me"))) (running[r.clips?.plan ? (r.clips.open ? r.worker : "exe") : (["voice", "video"].includes(r.key) && !isAgentValue(r.worker)) ? "exe" : isAgentValue(r.part.provider) ? r.part.provider : isAgentValue(r.worker) ? r.worker : "exe"] ||= []).push(r);
+        for (const r of rows.filter((x) => (x.status === "doing" || x.clips?.running) && !waitsScript(x, parts) && !(x.clips?.open && x.worker === "me"))) (running[r.clips?.plan ? (r.clips.open ? r.worker : "exe") : (["voice", "video"].includes(r.key) && !isAgentValue(r.worker)) ? "exe" : isAgentValue(r.part.provider) ? r.part.provider : isAgentValue(r.worker) ? r.worker : "exe"] ||= []).push(r);
         const now = new Date().toISOString();
         const live = Object.entries(running).map(([who, list]) => {
           const waits = who !== "exe" && list.every((r) => r.keys.some((k) => project.partOrders?.[k] && !project.partOrders[k].pickedAt));
-          const mine = log.filter((x) => x.who === who || x.for === who), since = list.some((r) => r.keys.some((k) => mine.some((x) => x.part === k && ["start", "resume", "redo", "reject", "approve"].includes(x.ev)))) ? mine.map((x) => x.at).sort().at(-1) : "";
+          const mine = log.filter((x) => x.who === who || x.for === who), since = list.some((r) => r.keys.some((k) => mine.some((x) => x.part === k && ["start", "resume", "handover", "redo", "reject", "approve"].includes(x.ev)))) ? mine.map((x) => x.at).sort().at(-1) : "";
           const have = (parts.illustrations?.files || []).filter(isImageFile).length, left = list.some((r) => r.key === "illustrations") && project.sceneCount > have ? `, còn ${project.sceneCount - have} tranh` : "";
           return { at: now, text: waits ? `Chờ ${whoName(who)} nhận việc` : `${whoName(who)} đang làm ${list.map((r) => r.clips?.open ? `${r.clips.name} ${r.clips.doings.join(", ")}` : r.clips?.plan ? "ghép video final" : r.name.toLowerCase()).join(", ").replace("làm ghép", "ghép")}${left}`, since: waits ? "" : since };
         });
@@ -18288,7 +18441,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (has("paused")) return btn(`data-story-resume="${pid}"`, "▶ Tiếp tục", "primary", "Làm nốt phần còn thiếu, không làm lại cái đã có.");
         if (rows.filter((r) => r.status !== "off").every((r) => r.status === "done")) return btn("disabled", "✓ Đã xong");
         const open = (r) => ["todo", "error", "cancelled"].includes(r.status);
-        if (rows.some((r) => open(r) && !r.clips && isAgentValue(r.worker))) return btn(`data-story-start="${pid}"`, "▶ Bắt đầu", "primary", "Giao việc theo Setup video đang lưu. Phần đã xong giữ nguyên.");
+        if (rows.some((r) => open(r) && !r.clips && (isAgentValue(r.worker) || drawsHere(r)))) return btn(`data-story-start="${pid}"`, "▶ Bắt đầu", "primary", "Giao việc theo Setup video đang lưu. Phần đã xong giữ nguyên.");
         if (has("review")) return btn("disabled", `${spIcon("paused")}Tạm dừng`, "", "Không có việc nào đang chạy, dự án đang chờ bạn duyệt.");
         if (open(row("voice")) && project.sceneCount) return btn(`data-open-voice="${pid}"`, "▶ Bắt đầu", "primary", "Mở màn tạo voice cho dự án này");
         if (video.clips && !video.clips.plan && open(video) && row("voice").status === "done") return btn(`data-clip-plan="start" data-project="${pid}"`, "▶ Bắt đầu", "primary", "Chia clip và giao làm khung hình");
@@ -18321,7 +18474,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const chatAgent = Object.values(workConfigFromParts(parts, kind)).find(isAgentValue) || "Muse";
         const link = webUrl(product?.original_url);
         const work = open ? jobSettingsHtml(kind, project, parts) : `<div class="sp-two">
-            <div style="min-width:0;"><section class="panel" data-part-list><div class="sp-title jobs"><h3>Các phần việc</h3><em>${counted.filter((r) => r.status === "done").length}/${counted.length} xong</em><span class="sp-setup"><button class="btn" type="button" data-job-edit="${pid}">${spIcon("setup")}Setup video</button>${jobSettingsHtml(kind, project, parts)}</span>${storyRunHtml(info, rows, status)}</div>
+            <div style="min-width:0;"><section class="panel" data-part-list><div class="sp-title jobs"><h3>Các phần việc</h3><em>${counted.filter((r) => r.status === "done").length}/${counted.length} xong</em>${storyRunHtml(info, rows, status)}<span class="sp-setup"><button class="btn" type="button" data-job-edit="${pid}">${spIcon("setup")}Setup video</button>${jobSettingsHtml(kind, project, parts)}</span></div>
               ${rows.map((r) => storyRowHtml(r, info)).join("")}</section>${aff ? "" : voiceLangsHtml(info)}${storyLogHtml(info, rows)}</div>
             ${aff ? affSideHtml(info, rows, status) : storySideHtml(info, rows, status)}</div>`;
         return `<div class="sp-head"><div><h2>${escapeHtml(project.title || project.topic || "Dự án")}${projectCopyTag(project)}</h2><p>${projectAspect(project)} · ${durationLabel(projectDurationSec(project))}${project.sceneCount ? ` · ${project.sceneCount} cảnh` : ""} · tạo ${projectCreatedCell(project)}</p>${aff ? `<p>${product ? `Sản phẩm: ${escapeHtml(product.product_name)} · ${link ? webLink(link, "Mở link gốc sản phẩm") : "chưa có link gốc"}` : "Dự án chưa gắn sản phẩm trong kho"}</p>${project.error_message ? `<p class="bad">${escapeHtml(project.error_message)}</p>` : ""}` : ""}</div>
@@ -18336,7 +18489,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         const rows = [["Giá", escapeHtml(p.price_reference || "")], ["Shop", escapeHtml(p.shop_name || "")], ["Link gốc", link ? webLink(link, `Mở trên ${webHost(link)}`) : "Sản phẩm này chưa có link gốc"],
           ["Link AFF", aff ? webLink(aff, `Mở trên ${webHost(aff)}`) : ""], ["Điểm cần nhấn", escapeHtml(p.key_points || "").replace(/\n/g, "<br>")]].filter(([, v]) => v);
         return `<div class="sp-head"><div><h2>${escapeHtml(p.product_name)}</h2><p>Sản phẩm trong kho</p></div></div>
-          <div class="sp-next">${spIcon("todo")}<div><b>Chưa tạo dự án</b><span>Tạo xong, bảng Setup video mở ra để bạn chọn rồi bấm Bắt đầu làm.</span></div><button class="btn primary" type="button" data-sku-create="${escapeHtml(p.id)}">Tạo dự án</button></div>
+          <div class="sp-next">${spIcon("todo")}<div><b>Chưa tạo dự án</b><span>Tạo xong, bảng Setup video mở ra để bạn chọn, lưu lại rồi bấm Bắt đầu.</span></div><button class="btn primary" type="button" data-sku-create="${escapeHtml(p.id)}">Tạo dự án</button></div>
           <section class="panel"><div class="sp-title"><h3>Sản phẩm</h3></div><div class="sp-req">${img ? `<div class="sp-photos"><div class="main"><a href="${escapeHtml(img)}" target="_blank" rel="noopener noreferrer" title="Xem ảnh lớn"><img src="${escapeHtml(img)}" alt="Ảnh sản phẩm" /></a></div></div>` : ""}<div class="sp-kv">${rows.map(([k, v]) => `<span>${k}</span><div>${v}</div>`).join("")}</div></div></section>`;
       }
       function storyPageHtml(ui, infos, kind) {
@@ -18402,7 +18555,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           await loadProjects();
           selectProject(data.project, { skipPageSwitch: true });
           Object.assign(ui, { selectedId: data.project.id, stay: true });
-          toast("Đã tạo dự án. Kiểm tra Setup video rồi bấm Bắt đầu làm.");
+          toast("Đã tạo dự án. Kiểm tra Setup video, bấm Lưu cài đặt rồi bấm Bắt đầu.");
         });
         act("brief-save", async (pid) => { await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify(readBriefFrom(box, pid)) }); toast("Đã lưu yêu cầu."); });
         act("story-pause", async (pid) => {
@@ -18410,14 +18563,39 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           await api(`/api/projects/${pid}/pause`, { method: "POST", body: "{}" });
           toast("Đã tạm dừng. Cái đã làm vẫn giữ nguyên.");
         });
+        const rowOf = (btn) => { const project = ui.projects.find((p) => p.id === btn.dataset.project), info = productionProjectInfo(kind, project); return { info, row: storyRows(info).find((r) => r.key === (btn.dataset.rowPause || btn.dataset.rowGo || btn.dataset.rowHand)) }; };
+        const onRow = (name, run) => box.querySelectorAll(`[data-row-${name}]`).forEach((b) => b.addEventListener("click", async () => {
+          b.disabled = true;
+          try { await run(b.dataset.project, rowOf(b)); } catch (err) { showError(err); }
+          b.disabled = false;
+          await loadProductionProjects().catch(showError);
+        }));
+        const send = (pid, what, body) => api(`/api/projects/${pid}/${what}`, { method: "POST", body: JSON.stringify(body) });
+        onRow("pause", async (pid, { row }) => {
+          if (["voice", "video"].includes(row.key) && state.activeJobs) delete state.activeJobs[pid];
+          const d = await send(pid, "pause", { parts: rowParts(row.key) });
+          toast(d.paused.some((k) => !rowParts(row.key).includes(k)) ? "Đã tạm dừng. Chưa có kịch bản nên các phần sau cũng dừng theo." : `Đã tạm dừng ${row.name.toLowerCase()}. Phần khác vẫn chạy.`);
+        });
+        onRow("go", async (pid, { row }) => { await send(pid, "resume", { parts: rowParts(row.key) }); toast(`${drawsHere(row) ? "Máy này" : spWho(row)} làm tiếp ${row.name.toLowerCase()}.`); });
+        onRow("hand", async (pid, { row, info }) => {
+          if (row.key === "illustrations" && !state.drawer) await loadDrawer();
+          const pick = await askHandover(row, info);
+          if (!pick) return;
+          await send(pid, "resume", { parts: rowParts(row.key), ...pick });
+          toast(`Đã giao ${row.name.toLowerCase()} cho ${pick.worker === "me" ? "bạn" : jobWorkerName(pick.worker)}.`);
+        });
         act("story-resume", async (pid) => { await api(`/api/projects/${pid}/resume`, { method: "POST", body: "{}" }); toast("Đang làm tiếp phần còn thiếu."); });
         act("story-start", async (pid) => {
           const project = ui.projects.find((p) => p.id === pid), parts = parseProjectParts(project), workConfig = workConfigFromParts(parts, kind);
           await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ workConfig, approvalConfig: approvalConfigFromParts(parts), ...readBriefFrom(box, pid) }) });
           closeJobSettings(pid);
+          const left = storyRows(productionProjectInfo(kind, project)).filter((r) => ["todo", "error", "cancelled"].includes(r.status));
+          const draws = left.some(drawsHere), agents = left.some((r) => isAgentValue(r.worker));
+          if (draws) await api(`/api/projects/${pid}/draw`, { method: "POST", body: JSON.stringify({ action: "start" }) });
+          if (draws && !agents) { toast("Máy này đang vẽ dàn nhân vật, xong sẽ chờ bạn duyệt."); return; }
           await createClaudeRequest("story_production", productionPayload(kind, project, { parts: workConfig, aspectRatio: projectAspect(project), durationSec: projectDurationSec(project), character: characterConfigFromParts(parts), autoAssemble: autoAssembleFromParts(parts) }));
-          if (kind === "affiliate" && clipModeFromParts(parts).enabled) workConfig.video = "off";
-          toast(`Đã giao việc cho ${[...new Set(Object.values(workConfig).filter(isAgentValue).map(agentName))].join(", ")}.`);
+          if (kind === "affiliate" && (clipModeFromParts(parts).enabled || (!finishedParts(project, parts).voice && workConfig.voice !== "off"))) workConfig.video = "off";
+          toast(`Đã giao việc cho ${[...new Set(Object.values(workConfig).filter(isAgentValue).map(agentName))].join(", ")}.${draws ? " Máy này vẽ tranh cảnh." : ""}`);
         });
         box.querySelectorAll("[data-story-copy]").forEach((b) => b.addEventListener("click", () => copyText(box.querySelector(`[data-${b.dataset.storyCopy}]`).value)));
         box.querySelectorAll("[data-story-focus]").forEach((b) => b.addEventListener("click", () => {
@@ -18450,16 +18628,18 @@ const bodyHtml = chatAiBodyHtml(parts.body);
         if (!box) return;
         const infos = ui.projects.map((p) => productionProjectInfo(kind, p));
         const at = (sel, side = "scrollTop") => box.querySelector(sel)?.[side] || 0;
-        const kept = [[".sp-items", "scrollTop"], [".sp-lines", "scrollTop"], [".sp-reel", "scrollLeft"]].map(([sel, side]) => [sel, side, at(sel, side)]), was = box.dataset.shown;
+        const kept = [[".sp-items", "scrollTop"], [".sp-lines", "scrollTop"], [".sp-draws", "scrollTop"], [".sp-reel", "scrollLeft"]].map(([sel, side]) => [sel, side, at(sel, side)]), was = box.dataset.shown;
+        const typing = box.contains(document.activeElement) && document.activeElement.dataset.drawText ? [document.activeElement.dataset.drawText, document.activeElement.selectionStart] : null;
         box.innerHTML = storyPageHtml(ui, infos, kind);
         for (const [sel, side, value] of kept) { const el = box.querySelector(sel); if (el && value && (sel === ".sp-items" || was === ui.selectedId)) el[side] = value; }
         box.dataset.shown = ui.selectedId || "";
         bindStoryPage(box, ui, kind);
         bindProductionList(box, kind, ui);
+        if (typing) { const el = box.querySelector(`[data-draw-text="${CSS.escape(typing[0])}"]`); if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(typing[1], typing[1]); } }
         const reel = box.querySelector(".sp-reel"), on = reel?.querySelector(".on");
         if (on && (on.offsetLeft - reel.offsetLeft < reel.scrollLeft || on.offsetLeft - reel.offsetLeft + on.offsetWidth > reel.scrollLeft + reel.clientWidth)) reel.scrollLeft = on.offsetLeft - reel.offsetLeft - 20;
       }
-      /** Nội dung lệnh giao việc, dùng chung cho nút Bắt đầu ở màn chính và trong Setup video. */
+      /** Nội dung lệnh giao việc, cho nút Bắt đầu. */
       function productionPayload(kind, project, { parts, aspectRatio, durationSec, character, autoAssemble }) {
         const base = { projectId: project.id, mode: kind, title: project.title || project.topic || "", parts, aspectRatio, targetDurationSec: durationSec };
         if (kind !== "affiliate") return base;
@@ -18481,7 +18661,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           outfitAuto: !(character?.outfit || "").trim(),
           characterRule: "Nhân vật cố định mặt/tóc/dáng theo ảnh tham chiếu; trang phục trống thì tự chọn hợp sản phẩm/bối cảnh, có ghi thì làm đúng ghi chú. Sản phẩm giữ đúng ngoại hình ảnh gốc, quay như điện thoại thật.",
           autoAssembleAfterVoice: autoAssemble,
-          videoNote: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh do Muse tạo cùng video; voice clone do exe tạo rồi ghép." + (autoAssemble ? " Tự ghép: exe tạo voice xong server tự giao Muse ghép voice + video." : ""),
+          videoNote: "Video gồm nhạc nền + âm thanh phụ (SFX/tiếng môi trường) khớp cảnh tạo cùng video; voice do exe tạo rồi mới làm video, có lệnh riêng.",
         };
       }
       function bindProductionList(box, kind, ui) {
@@ -18546,6 +18726,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           toast(`Đã áp dụng dự án "${found.title || ""}" — bấm "Tạo voice MP3 từ kịch bản" để tạo voice.`);
         }));
         bindClipPanel(box, kind);
+        bindDrawPanel(box, kind);
         bindProductPhotos(box);
         box.querySelectorAll("[data-part-row]").forEach((row) => row.addEventListener("click", (ev) => {
           if (ev.target.closest("a,button,summary")) return;
@@ -18584,7 +18765,8 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           try {
             let r;
             for (const key of [btn.dataset.partApprove, ...(btn.dataset.also || "").split(",")].filter(Boolean)) r = await api(`/api/projects/${btn.dataset.project}/parts/${key}/approve`, { method: "POST" });
-            toast(r.status === "done" ? "Đã duyệt — phần này đã Xong." : "Đã duyệt — agent đang làm tiếp phần này.");
+            if (r.drawing) delete drawUi.show[btn.dataset.project];
+            toast(r.drawing ? "Đã duyệt nhân vật, máy bắt đầu vẽ từng cảnh." : r.status === "done" ? "Đã duyệt — phần này đã Xong." : "Đã duyệt — agent đang làm tiếp phần này.");
             await loadProductionProjects();
           } catch (err) { btn.disabled = false; showError(err); }
         }));
@@ -18626,43 +18808,6 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             await loadProductionProjects();
           } catch (err) { showError(err); }
         }));
-        box.querySelectorAll("[data-wc-delegate]").forEach((btn) => btn.addEventListener("click", async () => {
-          const pid = btn.dataset.wcDelegate;
-          try {
-            const settings = readJobSettings(box, pid, kind);
-            const cfg = settings.workConfig;
-            const chot = readChotFrom(box, pid);
-            const characterConfig = settings.characterConfig || null;
-            const autoAssemble = settings.autoAssemble ?? null;
-            await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify(settings) });
-            closeJobSettings(pid);
-            const splitsClips = !!settings.clipMode?.enabled;
-            const partsNow = parseProjectParts((ui.projects || []).find((p) => p.id === pid) || {});
-            if (pausedParts(partsNow).length) {
-              await api(`/api/projects/${pid}/resume`, { method: "POST", body: "{}" });
-              toast("Đang làm tiếp phần còn thiếu.");
-              await loadProductionProjects();
-              return;
-            }
-            const finished = (key) => (key === "metadata" ? ["title", "tags"] : [key]).every((k) => ["done", "review"].includes(partsNow[k]?.status));
-            const agentDefs = workPartDefsForKind(kind).filter((d) => isAgentValue(cfg[d.key]) && !(splitsClips && d.key === "video"));
-            if (agentDefs.length && agentDefs.every((d) => finished(d.key))) {
-              toast("Các phần giao cho agent đã Xong hoặc đang Chờ duyệt. Muốn làm lại phần nào thì bấm ↻ ở phần đó rồi giao việc.");
-              await loadProductionProjects();
-              return;
-            }
-            const claudeParts = agentDefs.filter((d) => !finished(d.key)).map((d) => `${d.label} → ${agentName(cfg[d.key])}`);
-            if (!claudeParts.length) {
-              toast("Chưa có phần nào giao cho agent — chọn agent cho ít nhất một phần trước.");
-              await loadProductionProjects();
-              return;
-            }
-            const proj = (ui.projects || []).find((p) => p.id === pid);
-            await createClaudeRequest("story_production", productionPayload(kind, proj || { id: pid }, { parts: cfg, aspectRatio: chot.aspectRatio, durationSec: chot.targetDurationSec || projectDurationSec(proj || {}), character: characterConfig, autoAssemble }));
-            toast(`Đã giao: ${claudeParts.join(" · ")}`);
-            await loadProductionProjects();
-          } catch (err) { showError(err); }
-        }));
         box.querySelectorAll("[data-part-redo]").forEach((btn) => btn.addEventListener("click", async () => {
           const pid = btn.dataset.project, key = btn.dataset.partRedo;
           const project = (ui.projects || []).find((p) => p.id === pid) || {};
@@ -18680,6 +18825,25 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             try { await startFullVideoRender(pid); } catch (err) { showError(err); btn.disabled = false; }
             return;
           }
+          // Máy này vẽ mà chưa bắt đầu (hoặc tranh cũ là của agent): bấm là chạy luôn, không cần tìm nút Bắt đầu.
+          if (key === "illustrations" && worker === "exe" && (!drawnHere(parts) || ["todo", "error", undefined].includes(parts.illustrations.status))) {
+            const all = !drawnHere(parts) && (parts.illustrations?.files || []).some((f) => /^(canh|nhip|scene)[-_ ]?\d/i.test(f.fileName || ""));
+            if (all && !confirm(`Máy này vẽ mới cả ${project.sceneCount} cảnh? Bạn duyệt dàn nhân vật trước. Tranh cũ giữ tới khi có tranh mới.`)) return;
+            btn.disabled = true;
+            try { const d = await api(`/api/projects/${pid}/draw`, { method: "POST", body: JSON.stringify({ action: "start", all }) }); toast(d.waits ? "Đã ghi nhận. Máy đang bận việc khác, xong sẽ vẽ." : "Máy đang vẽ dàn nhân vật, xong sẽ chờ bạn duyệt."); }
+            catch (err) { btn.disabled = false; showError(err); }
+            await loadProductionProjects();
+            return;
+          }
+          if (key === "illustrations" && worker === "exe" && drawnHere(parts)) {
+            const ready = parts.illustrations.cast.status === "ok", held = parts.illustrations.status === "cancelled";
+            if (!ready || held) { toast(held ? "Bấm Bắt đầu hoặc Tiếp tục để máy vẽ tiếp." : "Duyệt dàn nhân vật trước, rồi mới vẽ lại cảnh."); return; }
+            if (!confirm(`Vẽ lại tất cả ${project.sceneCount} cảnh trên máy này? Tranh cũ được thay dần. Chỉ muốn đổi vài cảnh thì mở "Xem và vẽ lại tranh".`)) return;
+            btn.disabled = true;
+            try { await api(`/api/projects/${pid}/draw`, { method: "POST", body: JSON.stringify({ action: "redo", all: true }) }); toast("Máy đang vẽ lại."); } catch (err) { showError(err); }
+            await loadProductionProjects();
+            return;
+          }
           if (name && isAgentValue(worker)) {
             const note = key === "script" ? "\n\nCó kịch bản mới thì voice và video phải làm lại theo." : "\n\nBản cũ vẫn giữ tới khi có bản mới.";
             if (!confirm(`Giao ${agentName(worker)} làm lại ${name}?${note}`)) return;
@@ -18689,7 +18853,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
             await loadProductionProjects();
             return;
           }
-          try { await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [key]: { status: "todo", note: "" } } }) }); toast(key === "illustrations" ? "Đã đặt lại phần này. Bấm ▶ Bắt đầu làm để làm lại." : "Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
+          try { await api(`/api/projects/${pid}/parts`, { method: "PUT", body: JSON.stringify({ parts: { [key]: { status: "todo", note: "" } } }) }); toast(key === "illustrations" ? "Đã đặt lại phần này. Bấm ▶ Bắt đầu để làm lại." : "Đã đặt lại phần này về 'Chưa làm' — chạy lại phần đó ở các màn Voice / Edit video / Video đã xuất như thường."); await loadProductionProjects(); }
           catch (err) { showError(err); }
         }));
         box.querySelectorAll("[data-part-cancel]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -18698,9 +18862,11 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           try {
             const pid = btn.dataset.project;
             // Hủy job thật đang chạy nếu có: voice (activeJobs) / render video.
-            const jobIds = new Set();
-            if (state.activeJobs && state.activeJobs[pid]) jobIds.add(state.activeJobs[pid]);
-            try {
+            const jobIds = new Set(), key = btn.dataset.partCancel, reading = parseProjectParts((ui.projects || []).find((p) => p.id === pid) || {}).voice?.status === "doing";
+            // Chỉ dừng job của đúng phần này: hủy thumbnail không được làm chết voice hay video.
+            const own = key === "voice" ? reading : key === "video" && !reading;
+            if (own && state.activeJobs && state.activeJobs[pid]) jobIds.add(state.activeJobs[pid]);
+            if (own) try {
               const jobsData = await api("/api/render-jobs");
               (jobsData.jobs || []).filter((j) => j.project_id === pid && ["queued", "running"].includes(j.status)).forEach((j) => jobIds.add(j.id));
             } catch { /* không đọc được job thì vẫn đặt trạng thái hủy */ }
@@ -20803,6 +20969,7 @@ const bodyHtml = chatAiBodyHtml(parts.body);
           setServer(true, "Server online");
           updateSyncStatus();
           state.webRenderDisabled = Boolean(me.webRenderDisabled);
+          void loadDrawer();
           state.desktopDownloadUrl = me.desktopDownloadUrl || "";
           wireDesktopConnectButton();
           if (!me.authenticated) {

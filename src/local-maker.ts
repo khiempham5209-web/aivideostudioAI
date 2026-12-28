@@ -6,13 +6,15 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export type MakerState = { ok: boolean; text: string };
-export type LocalMaker = { gpu: string; image: MakerState; acting: MakerState };
+export type LocalMaker = { gpu: string; image: MakerState; acting: MakerState; drawing: MakerState };
 type Gpu = { name: string; gb: number } | null;
 
 const ENGINE = "AI-tao-hinh/ComfyUI/python_embeded/python.exe";
+const KLEIN = ["diffusion_models/flux-2-klein-4b.safetensors", "text_encoders/qwen_3_4b_fp8_mixed.safetensors", "vae/flux2-vae.safetensors"].map((f) => `AI-tao-hinh/ComfyUI/ComfyUI/models/${f}`);
 const FILES = {
   image: ["diffusion_models/z_image_turbo_int8_convrot.safetensors", "text_encoders/qwen_3_4b_fp8_mixed.safetensors", "vae/ae.safetensors"].map((f) => `AI-tao-hinh/ComfyUI/ComfyUI/models/${f}`),
-  acting: ["diffusion_models/flux-2-klein-4b.safetensors", "text_encoders/qwen_3_4b_fp8_mixed.safetensors", "vae/flux2-vae.safetensors"].map((f) => `AI-tao-hinh/ComfyUI/ComfyUI/models/${f}`),
+  acting: KLEIN,
+  drawing: KLEIN,
 };
 
 export function parseGpu(out: string): Gpu {
@@ -24,7 +26,7 @@ export function parseGpu(out: string): Gpu {
 }
 
 /** 12 GB là mức đã đo thật (RTX 3060); 8–11 GB chưa thử; dưới 8 GB thì không. */
-export function judgeMaker(gpu: Gpu, installed: boolean, what: "hình" | "tranh cử động"): MakerState {
+export function judgeMaker(gpu: Gpu, installed: boolean, what: "hình" | "tranh cử động" | "tranh cảnh"): MakerState {
   if (!gpu) return { ok: false, text: `Không tạo được ${what}: máy không có card NVIDIA.` };
   if (gpu.gb < 8) return { ok: false, text: `Không tạo được ${what}: card chỉ có ${gpu.gb} GB, cần từ 8 GB, tốt nhất 12 GB.` };
   if (!installed) return { ok: false, text: `Card đủ sức nhưng chưa cài bộ tạo ${what}.` };
@@ -48,5 +50,6 @@ export async function checkLocalMaker(start = process.cwd()): Promise<LocalMaker
     gpu: gpu ? `${gpu.name}, ${gpu.gb} GB` : "không có card NVIDIA",
     image: judgeMaker(gpu, findMakerRoot(start, "image") !== null, "hình"),
     acting: judgeMaker(gpu, findMakerRoot(start, "acting") !== null, "tranh cử động"),
+    drawing: judgeMaker(gpu, findMakerRoot(start, "drawing") !== null, "tranh cảnh"),
   };
 }
