@@ -1,5 +1,5 @@
 {
-  "version": "1.4.28",
+  "version": "1.4.29",
   "downloadUrl": "https://github.com/khiempham5209-web/aivideostudioAI/releases/latest/download/AI-Video-Studio-Setup.exe",
-  "notes": "Story có thêm video tiếng khác: chọn ở Setup video ▸ Ngôn ngữ voice (Anh, Nhật, Hàn, Tây Ban Nha, Bồ Đào Nha, Pháp, Đức, Indonesia, Hindi, Nga). App giao dịch lời đọc, bạn sửa và duyệt, rồi máy đọc và ghép mỗi tiếng một video riêng, dùng lại tranh cũ. Bản tiếng Việt giữ nguyên. Tiếng Trung và Thái chưa tạo được trên máy."
+  "notes": "Mỗi phần việc có Tạm dừng, Tiếp tục và Giao lại riêng trong dấu ⋯: dừng một phần thì phần khác vẫn chạy, giao lại thì agent khác hoặc máy này làm nốt. Tranh cảnh Story chọn được \"Máy này\" vẽ (cần máy có bộ vẽ). Agent im lặng lâu hoặc bỏ lệnh thì app báo rõ, không treo \"Đang làm\". Voice minan đọc nhanh hơn. Làm lại tiêu đề thì làm lại cả mô tả."
 }
